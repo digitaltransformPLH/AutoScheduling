@@ -34,8 +34,8 @@ export function OverviewPage() {
   if (w) {
     if (w.status !== 'Nháp') title = `${w.storeCode} chưa xếp được lịch: ${w.errorCount} lỗi đầu vào cần xử lý.`
     else if (w.errorCount) title = `${w.storeCode} chưa duyệt được: ${w.errorCount} lỗi cần xử lý và thiếu ${fmt(missing)} giờ-người (${fmt(100 - (w.staffCoveragePct ?? 0), 1)}%).`
-    else if (!w.tcphInTarget) title = `${w.storeCode} đủ quản lý nhưng TCPH tuần ${fmt(w.weeklyTcph, 2)} chưa đạt target ${fmt(w.tcphTarget, 2)}; thiếu ${fmt(missing)} giờ-người.`
-    else title = `${w.storeCode} đạt TCPH ${fmt(w.weeklyTcph, 2)} (target ${fmt(w.tcphTarget, 2)}) và phủ đủ ${fmt(w.staffCoveragePct)}% giờ-người; có thể duyệt.`
+    else if (!w.tcphInTarget) title = `${w.storeCode} đủ quản lý nhưng TCPH tuần ${fmt(w.weeklyTcph, 2)} ngoài khoảng ${fmt(w.tcphMin, 2)}–${fmt(w.tcphMax, 2)} (target ${fmt(w.tcphTarget, 2)} ± 5%); thiếu ${fmt(missing)} giờ-người.`
+    else title = `${w.storeCode} đạt TCPH ${fmt(w.weeklyTcph, 2)} (khoảng ${fmt(w.tcphMin, 2)}–${fmt(w.tcphMax, 2)}) và phủ đủ ${fmt(w.staffCoveragePct)}% giờ-người; có thể duyệt.`
   }
   const selDay = data?.days.find((d) => d.workDate === day) ?? data?.days[0]
 
@@ -65,6 +65,10 @@ export function OverviewPage() {
         <>
       {!!ov.error && !notFound && <Alert type="error" showIcon message="Không tải được dữ liệu" description={String((ov.error as Error).message)} />}
       {notFound && <div className="card empty">Chưa có lịch gợi ý cho store-tuần này. Bấm <b>Tạo lịch</b> để chạy engine (khoảng 5–20 giây).</div>}
+      {w?.isStale && (
+        <Alert type="warning" showIcon style={{ marginBottom: 14 }} message="Lịch cũ, cần chạy lại"
+          description={`Điều động nhân viên của tuần này đã thay đổi lúc ${w.staleChangedAt} (sau khi tạo lịch lúc ${w.createdAt}). Bấm "Tạo lại lịch" để cập nhật.`} />
+      )}
       {data && w && w.status !== 'Nháp' && (
         <Alert type="error" showIcon style={{ marginBottom: 14 }} message="Không xếp được lịch"
           description={data.issues.filter((i) => i.severity === 'Lỗi').map((i) => i.message).join(' · ')} />
@@ -90,7 +94,7 @@ export function OverviewPage() {
           </section>
           <section className="card" style={{ marginBottom: 14 }}>
             <div className="card-head">
-              <div><div className="card-title">Độ phủ theo giờ</div><div className="card-sub">Mỗi ô = số người xếp / số người cần · bấm một ô để xem ai đang làm ngày đó</div></div>
+              <div><div className="card-title">Độ phủ theo giờ</div><div className="card-sub">Mỗi ô = số người xếp / số người cần · chấm đỏ = quầy bắt buộc chưa có level 3 · bấm một ô để xem ai đang làm ngày đó</div></div>
               <div className="legend">{Object.entries(coverageColors).map(([k, c]) => <span key={k}><i style={{ background: c.bg, border: '1px solid #ddd' }} />{k}</span>)}</div>
             </div>
             <CoverageHeatmap days={data.days} hourly={data.hourly} selected={selDay.workDate} onSelect={setDay} />

@@ -17,6 +17,8 @@ import { SchedulingShell } from '../features/scheduling/SchedulingShell'
 import { OverviewPage } from '../features/scheduling/pages/OverviewPage'
 import { RosterPage } from '../features/scheduling/pages/RosterPage'
 import { RunsPage } from '../features/scheduling/pages/RunsPage'
+import { SecondmentHoursPage } from '../features/scheduling/pages/SecondmentHoursPage'
+import { ProficiencyPage } from '../features/scheduling/pages/ProficiencyPage'
 
 const schedViewPerms = [PermissionCodes.PlanningOverviewView, PermissionCodes.PlanningAnalysisView]
 const basename = getPathBase() || undefined
@@ -112,6 +114,29 @@ export function AppRouter() {
                   <SchedulingShell>
                     <RosterPage />
                   </SchedulingShell>
+                </RequireAnyPermission>
+              }
+            />
+            <Route
+              path="/scheduling/secondment-hours"
+              element={
+                <RequireAnyPermission permissions={schedViewPerms}>
+                  <SchedulingShell>
+                    <SecondmentHoursPage />
+                  </SchedulingShell>
+                </RequireAnyPermission>
+              }
+            />
+            <Route
+              path="/proficiency"
+              element={
+                <RequireAnyPermission permissions={[PermissionCodes.EmployeeView, PermissionCodes.EmployeeManage]}>
+                  {/* store picker reads /sched/stores */}
+                  <RequireAnyPermission permissions={schedViewPerms}>
+                    <SchedulingShell>
+                      <ProficiencyPage />
+                    </SchedulingShell>
+                  </RequireAnyPermission>
                 </RequireAnyPermission>
               }
             />

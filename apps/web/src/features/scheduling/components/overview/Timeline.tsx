@@ -2,7 +2,7 @@
 // forecast TC per hour on top, headcount vs need at the bottom.
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import type { DaySummary, HourCoverage, RosterDay, ScheduleWeek } from '../../api/client'
-import { ddmm, fmt, hhmm, isManagerPos, shortName, toMin } from '../../lib/format'
+import { ddmm, fmt, fmtMillion, hhmm, isManagerPos, shortName, toMin } from '../../lib/format'
 import { Pill } from '../Pill'
 
 const barClass = (r: RosterDay) =>
@@ -14,18 +14,20 @@ const TL_DESIGN_WIDTH = 1000
 function TimelineScaler({ children }: { children: ReactNode }) {
   const hostRef = useRef<HTMLDivElement>(null)
   const innerRef = useRef<HTMLDivElement>(null)
-  const [fit, setFit] = useState({ scale: 1, height: 0 })
+  const [fit, setFit] = useState({ scale: 1, width: TL_DESIGN_WIDTH, height: 0 })
 
   useEffect(() => {
     const host = hostRef.current
     const inner = innerRef.current
     if (!host || !inner) return
 
+    // wide screen: stretch to the full card width (bars are % based); narrow screen: shrink the 1000px design
     const update = () => {
       const w = host.clientWidth
+      const width = w > TL_DESIGN_WIDTH ? w : TL_DESIGN_WIDTH
       const scale = w > 0 ? Math.min(1, w / TL_DESIGN_WIDTH) : 1
       const height = inner.offsetHeight * scale
-      setFit({ scale, height })
+      setFit((f) => (f.scale === scale && f.width === width && f.height === height ? f : { scale, width, height }))
     }
 
     update()
@@ -41,7 +43,7 @@ function TimelineScaler({ children }: { children: ReactNode }) {
         ref={innerRef}
         className="tl-fit-inner"
         style={{
-          width: TL_DESIGN_WIDTH,
+          width: fit.width,
           transform: `scale(${fit.scale})`,
         }}
       >
@@ -94,13 +96,19 @@ export function Timeline({ week, day, roster, hourly }: { week: ScheduleWeek; da
   const colW = (60 / span) * 100
   const hours = hourly.filter((h) => h.workDate === day.workDate)
   const maxTc = Math.max(1, ...hours.map((h) => h.forecastTc))
-  const others = roster.filter((r) => r.workDate === day.workDate && r.dayType !== 'Làm')
-  const groups: [string, RosterDay[], 'neutral' | 'warn' | 'good'][] = [
-    ['OFF', others.filter((r) => r.dayType === 'OFF'), 'neutral'],
+  const others = roster.filter((r) => r.workDate === day.workDate && r.dayType !== 'Làm' && r.dayType !== 'Ở store gốc')
+  // no shift: grouped by reason (OFF tuần / OFF bận / OFF do đã đủ người ...)
+  const offReason = (r: RosterDay) => r.offReason ?? (r.dayType === 'OFF' ? 'OFF tuần' : 'OFF do đã đủ người')
+  const isOff = (r: RosterDay) => r.dayType === 'OFF' || r.dayType === 'Không xếp ca'
+  const groups: [string, RosterDay[], 'neutral' | 'warn' | 'good' | 'bad'][] = [
+    ['OFF tuần', others.filter((r) => isOff(r) && offReason(r) === 'OFF tuần'), 'neutral'],
+    ['OFF bận', others.filter((r) => isOff(r) && offReason(r) === 'OFF bận'), 'bad'],
+    ['OFF do đã đủ người', others.filter((r) => isOff(r) && offReason(r) === 'OFF do đã đủ người'), 'neutral'],
+    ['Store đóng cửa', others.filter((r) => isOff(r) && offReason(r) === 'Store đóng cửa'), 'neutral'],
     ['Nghỉ phép', others.filter((r) => r.dayType === 'Nghỉ phép'), 'warn'],
     ['Đi hỗ trợ', others.filter((r) => r.dayType === 'Đi hỗ trợ'), 'good'],
-    ['Không xếp ca', others.filter((r) => r.dayType === 'Không xếp ca'), 'neutral'],
   ]
+  const gapSlots = (r: RosterDay) => (r.skillGapSlots ?? '').split(',').filter(Boolean).map(Number)
   const cols = []
   for (let m = a0; m < a1; m += 60) cols.push(m)
 
@@ -139,16 +147,20 @@ export function Timeline({ week, day, roster, hourly }: { week: ScheduleWeek; da
             {rows.map((r) => (
               <div key={r.employeeId} className="tl-row">
                 <div className="who">
-                  <b title={r.employeeName}>{r.employeeName}</b>
+                  <b title={r.employeeName}>{r.skillNote && <i className="skill-dot" title={`Thiếu skill: ${r.skillNote}`} />}{r.employeeName}</b>
                   <span>{r.position} · {r.employmentType}{r.laborGroup !== 'Regular' ? ` · ${r.laborGroup}` : ''}{r.homeStore ? ` · mượn ${r.homeStore}` : ''}</span>
                 </div>
                 <div className="lane">
                   <div className={`bar ${barClass(r)} ${r.homeStore ? 'borrowed' : ''}`} style={{ left: x(r.s), width: `${((r.e - r.s) / span) * 100}%` }}
-                    title={`${r.employeeName} · ${r.startTime}–${r.endTime} · mã ca ${r.shiftCode ?? '—'}${r.note ? ` · ${r.note}` : ''}`}>
+                    title={`${r.employeeName} · ${r.startTime}–${r.endTime} · mã ca ${r.shiftCode ?? '—'}${r.note ? ` · ${r.note}` : ''}${r.skillNote ? ` · thiếu skill: ${r.skillNote}` : ''}`}>
                     <b>{shortName(r.employeeName)}</b>
                     <span className="t">{r.startTime}–{r.endTime} · {fmt((r.e - r.s) / 60)}h</span>
                     {r.shiftRole && <span className="tag">{r.shiftRole}</span>}
                   </div>
+                  {gapSlots(r).map((h) => (
+                    // red dot in the middle of each hour this employee stands at a mandatory station below level 3
+                    <i key={h} className="skill-dot on-bar" style={{ left: x(h * 60 + 30) }} title={`${String(h).padStart(2, '0')}h · ${r.skillNote}`} />
+                  ))}
                 </div>
               </div>
             ))}
@@ -168,7 +180,11 @@ export function Timeline({ week, day, roster, hourly }: { week: ScheduleWeek; da
         {groups.filter(([, l]) => l.length).map(([label, list, tone]) => (
           <span key={label} style={{ display: 'contents' }}>
             <span className="lbl">{label}</span>
-            {list.map((r) => <Pill key={r.employeeId} tone={tone}>{shortName(r.employeeName)}{r.note && label === 'Đi hỗ trợ' ? ` → ${r.note.replace('Hỗ trợ store ', '')}` : ''}</Pill>)}
+            {list.map((r) => (
+              <span key={r.employeeId} title={`${r.employeeName} · ${r.offReason ?? r.dayType}${r.note ? ` · ${r.note}` : ''}`}>
+                <Pill tone={tone}>{shortName(r.employeeName)}{label === 'Đi hỗ trợ' && r.supportStore ? ` → ${r.supportStore}` : ''}</Pill>
+              </span>
+            ))}
           </span>
         ))}
       </div>
@@ -182,5 +198,7 @@ export function timelineSubtitle(day: DaySummary, roster: RosterDay[]) {
     `${fmt((day.regularHours ?? 0) + (day.trainingHours ?? 0) + (day.nsoHours ?? 0))} giờ công`, `TCPH ${fmt(day.tcph, 2)}`]
   if (day.hoursWithoutManager) parts.push(`${day.hoursWithoutManager} giờ không có quản lý`)
   if (day.missingStaffHours) parts.push(`thiếu ${day.missingStaffHours} giờ-người`)
+  if (day.estLaborCost != null)
+    parts.push(`chi phí NS ước tính ${fmtMillion(day.estLaborCost)}${day.estLaborCostPct == null ? '' : ` (${fmt(day.estLaborCostPct, 1)}%)`}`)
   return parts.join(' · ')
 }

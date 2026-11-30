@@ -99,9 +99,10 @@ def test_payload_secondment_away_day(cfg):
     res = _result(cfg, extra_busy=[BusyBlock("FT2", 0, None, None, away_to="2023")])   # FT2 at store 2023 on Monday
     roster = {(r["EmployeeId"], r["Weekday"]): r for r in build_payload(res, cfg, created_by="t", now=NOW)["ScheduleRoster"]}
     mon = roster[("FT2", "Thứ 2")]
-    assert mon["DayType"] == "Đi hỗ trợ" and mon["Note"] == "Hỗ trợ store 2023"
-    # still paid hours, never OFF [DECISION 19-Nov-2026]: 07:00-15:00, 8h, code 1180
-    assert (mon["StartTime"].hour, mon["EndTime"].hour, int(mon["Hours"]), mon["ShiftCode"]) == (7, 15, 8, "1180")
+    assert mon["DayType"] == "Đi hỗ trợ" and mon["Note"].startswith("Hỗ trợ store 2023")
+    # hours belong to the receiving store [DECISION 30-Nov-2026]: no hours / times here, SupportStore for File 2
+    assert (mon["StartTime"], mon["EndTime"], int(mon["Hours"]), mon["ShiftCode"], mon["SupportStore"]) == (None, None, 0, None, "2023")
+    assert mon["OffReason"] is None
 
 
 def test_payload_blocked_week(cfg):
@@ -113,3 +114,19 @@ def test_payload_blocked_week(cfg):
     week = p["ScheduleWeeks"][0]
     assert week["Status"] == "Không xếp được" and week["Assessment"] == "Rủi ro cao" and week["ErrorCount"] == 1
     assert not p["ScheduleRoster"] and not p["ScheduleHourlyCoverage"] and len(p["ScheduleIssues"]) == 1
+
+
+def test_payload_off_reason(cfg):
+    # PT1 busy all Monday, FT1 busy Tuesday 06:00-20:00 (no 8h window) -> "OFF bận"; FT weekly OFF -> "OFF tuần";
+    # a free employee without a shift -> "OFF do đã đủ người" [DECISION 30-Nov-2026]
+    from auto_scheduling.models import BusyBlock
+    res = _result(cfg, extra_busy=[BusyBlock("PT1", 0, 0, 1440), BusyBlock("FT1", 1, 6 * 60, 20 * 60)])
+    rows = build_payload(res, cfg, now=NOW)["ScheduleRoster"]
+    by = {(x["EmployeeId"], x["WorkDate"].weekday()): x for x in rows}
+    assert by[("PT1", 0)]["OffReason"] == "OFF bận" and by[("FT1", 1)]["OffReason"] == "OFF bận"
+    weekly = [x for x in rows if x["EmployeeId"] == "SM" and x["DayType"] == "OFF"]
+    assert len(weekly) == 1 and weekly[0]["OffReason"] == "OFF tuần"
+    assert all(x["OffReason"] is None for x in rows if x["DayType"] == "Làm")
+    idle = [x for x in rows if x["DayType"] == "Không xếp ca"]
+    assert idle and {x["OffReason"] for x in idle} <= {"OFF do đã đủ người", "OFF bận"}
+    assert "OFF do đã đủ người" in {x["OffReason"] for x in rows}

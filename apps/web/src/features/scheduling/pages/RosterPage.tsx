@@ -30,18 +30,24 @@ function Cell({ d }: { d?: RosterDay }) {
       return (
         <span className="cell-away roster-cell" title={d.note ?? ''}>
           HT
-          <small>
-            {d.startTime}–{d.endTime}
-          </small>
+          <small>{d.supportStore ?? ''}</small>
         </span>
       )
     case 'Ở store gốc':
-      return <span className="cell-off">·</span>
-    case 'OFF':
-      return <span className="cell-off">OFF</span>
-    default:
-      return <span className="cell-off">–</span>
+      return <span className="cell-off" title={d.note ?? ''}>·</span>
+    default: {
+      // OFF / Không xếp ca: show why (OFF bận / OFF tuần / OFF do đã đủ người / Store đóng cửa)
+      const r = offLabel[d.offReason ?? ''] ?? { text: d.dayType === 'OFF' ? 'OFF' : '–', cls: '' }
+      return <span className={`cell-off ${r.cls}`} title={d.offReason ?? d.dayType}>{r.text}</span>
+    }
   }
+}
+
+const offLabel: Record<string, { text: string; cls: string }> = {
+  'OFF bận': { text: 'Bận', cls: 'off-busy' },
+  'OFF tuần': { text: 'OFF', cls: 'off-weekly' },
+  'OFF do đã đủ người': { text: 'Đủ', cls: 'off-enough' },
+  'Store đóng cửa': { text: 'Đóng', cls: '' },
 }
 
 export function RosterPage() {
@@ -57,7 +63,8 @@ export function RosterPage() {
       const row = map.get(r.employeeId) ?? { key: r.employeeId, name: r.employeeName, position: r.position, type: r.employmentType,
         group: r.laborGroup, home: r.homeStore ?? null, days: {}, hours: 0, workDays: 0 }
       row.days[r.workDate] = r
-      if (r.dayType === 'Làm' || r.dayType === 'Đi hỗ trợ') { row.hours += r.hours; row.workDays += 1 }  // hỗ trợ store khác vẫn tính giờ công
+      // ngày đi hỗ trợ là ngày làm, nhưng giờ công tính cho store nhận (Hours = 0 ở đây)
+      if (r.dayType === 'Làm' || r.dayType === 'Đi hỗ trợ') { row.hours += r.hours; row.workDays += 1 }
       map.set(r.employeeId, row)
     }
     return { rows: [...map.values()], dates: [...dates.entries()].sort() }
@@ -78,7 +85,7 @@ export function RosterPage() {
           <b>{r.name}</b>
           <div className="roster-emp-meta">
             {r.key} · {r.position} · {r.type}
-            {r.home ? ` · ↑${r.home}` : ''}
+            {r.home && <span className="tag-borrowed">Mượn từ {r.home}</span>}
           </div>
         </div>
       ),
@@ -118,7 +125,8 @@ export function RosterPage() {
         <div>
           <div className="kicker">Roster tuần · {week ? `Tuần ${isoWeek(week)} · ${ddmm(week)} – ${ddmm(addDays(week, 6))}` : '—'}{store ? ` · Store ${store}` : ''}</div>
           <h1 className="action-title">{ov.data ? `${rows.length} nhân viên · ${fmt(rows.reduce((a, r) => a + r.hours, 0))} giờ đã xếp trong tuần` : 'Roster tuần'}</h1>
-          <div className="sub">Thứ tự giống file upload chấm công · ca in đậm xanh = quản lý · HT = đi hỗ trợ store khác</div>
+          <div className="sub">Thứ tự giống file upload chấm công · ca in đậm xanh = quản lý · HT = đi hỗ trợ store khác (giờ công tính cho store nhận) ·
+            OFF = OFF tuần · Bận = OFF bận (đăng ký lịch bận) · Đủ = OFF do đã đủ người</div>
         </div>
         <StoreWeekPicker />
       </div>

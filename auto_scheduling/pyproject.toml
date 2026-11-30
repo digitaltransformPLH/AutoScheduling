@@ -6,7 +6,7 @@ build-backend = "setuptools.build_meta"
 name = "auto-scheduling"
 version = "0.2.0"
 description = "PLH weekly auto-scheduling engine + ETL (SPEC v0.3)"
-requires-python = ">=3.12"
+requires-python = ">=3.11"
 dependencies = [
     "pandas>=2.2",
     "pyarrow>=14",

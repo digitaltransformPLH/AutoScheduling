@@ -44,29 +44,43 @@ def _xl_time(hhmm: str) -> time:
 
 
 def build_attendance_rows(schedule: pd.DataFrame, employees: list[Employee], store: StoreParams, week_start: date,
-                          codes: ShiftCodeTable, cfg: Config, away: dict[str, dict[date, str]] | None = None) -> tuple[list[list], list[str]]:
-    """-> (rows, errors). Errors = shifts (or the AL / secondment pair) without a code: 'id - name - dd.MM.yyyy: HH:mm-HH:mm'.
+                          codes: ShiftCodeTable, cfg: Config, away: dict[str, dict[date, str]] | None = None,
+                          support: dict[tuple[str, date], tuple[str, str]] | None = None,
+                          missing: list[str] | None = None) -> tuple[list[list], list[str]]:
+    """-> (rows, errors). Errors = shifts (or the AL pair) without a code: 'id - name - dd.MM.yyyy: HH:mm-HH:mm'.
 
-    away = {employee_id: {date: receiving_store}}: days lent to another store keep their paid hours (away shift), never OFF.
+    File 2 is uploaded by the employee's home store [DECISION 30-Nov-2026]: borrowed employees are left out here, and a
+    day lent to another store (away = {employee_id: {date: receiving_store}}) takes the shift worked there
+    (support = {(employee_id, date): (start, end)} from the receiving store's roster). Without it the row stays blank
+    and a message goes to `missing` (not blocking).
     """
     away = away or {}
-    aw_code = codes.lookup(parse_hhmm(cfg.away_shift_start), parse_hhmm(cfg.away_shift_end))
+    support = support or {}
     by_key = {(r.employee_id, r.date): r for r in schedule.itertuples(index=False)}
     al_code = codes.lookup(parse_hhmm(cfg.al_shift_start), parse_hhmm(cfg.al_shift_end))
     code_cell = attendance_store_code(store.store_id)
     rows, errors = [], []
-    for emp in sorted_employees(employees):
+    for emp in sorted_employees([e for e in employees if not e.is_borrowed]):
         for i in range(7):
             d = week_start + timedelta(days=i)
             ds = d.strftime("%d.%m.%Y")
             r = by_key.get((emp.employee_id, d))
             base = [code_cell, emp.employee_id, emp.name, TEMPLATE, ds, ds]
             if r is None and d in away.get(emp.employee_id, {}):
-                if aw_code is None:
-                    errors.append(f"{emp.employee_id} - {emp.name} - {ds}: hỗ trợ {cfg.away_shift_start}-{cfg.away_shift_end}")
+                to = away[emp.employee_id][d]
+                worked = support.get((emp.employee_id, d))
+                if worked is None:
+                    if missing is not None:
+                        missing.append(f"{emp.employee_id} - {emp.name} - {ds}: chưa có lịch store nhận {to}")
+                    rows.append(base + [None, None, None])
+                    continue
+                s, e = worked
+                code = codes.lookup(parse_hhmm(s), parse_hhmm(e) + (0 if parse_hhmm(e) > parse_hhmm(s) else 1440))
+                if code is None:
+                    errors.append(f"{emp.employee_id} - {emp.name} - {ds}: hỗ trợ store {to} {s}-{e}")
                     rows.append(base + ["OFF", None, None])
                 else:
-                    rows.append(base + [_cell_code(aw_code), _xl_time(cfg.away_shift_start), _xl_time(cfg.away_shift_end)])
+                    rows.append(base + [_cell_code(code), _xl_time(s), _xl_time(e)])
                 continue
             if r is None:
                 rows.append(base + ["OFF", None, None])
@@ -95,13 +109,16 @@ def format_errors(errors: list[str], limit: int = 20) -> str:
 
 def write_attendance_file(schedule: pd.DataFrame, employees: list[Employee], store: StoreParams, week_start: date,
                           codes: ShiftCodeTable, cfg: Config, out_dir: Path,
-                          away: dict[str, dict[date, str]] | None = None) -> tuple[Path | None, list[str]]:
-    """Writes the xlsx; returns (path, []) or (None, errors) when blocked (SPEC 7.2 blocking validation)."""
+                          away: dict[str, dict[date, str]] | None = None,
+                          support: dict[tuple[str, date], tuple[str, str]] | None = None,
+                          missing: list[str] | None = None) -> tuple[Path | None, list[str]]:
+    """Writes the xlsx; returns (path, []) or (None, errors) when blocked (SPEC 7.2 blocking validation).
+    Secondment days without the receiving store's shift are written blank and listed in `missing`."""
     if week_start.weekday() != 0:
         return None, [f"week_start {week_start} is not a Monday"]
     if schedule is None or schedule.empty:
         return None, ["no final roster"]
-    rows, errors = build_attendance_rows(schedule, employees, store, week_start, codes, cfg, away)
+    rows, errors = build_attendance_rows(schedule, employees, store, week_start, codes, cfg, away, support, missing)
     if errors:
         return None, errors
     wb = Workbook()

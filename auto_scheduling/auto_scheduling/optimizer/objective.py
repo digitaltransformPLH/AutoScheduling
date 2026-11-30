@@ -44,7 +44,7 @@ class DayScore:
 
 def day_score(dem: DayDemand, st: DayState, store, w: dict[str, float], evening_from: int) -> DayScore:
     hours_tcph = st.hours_reg + st.hours_train
-    target, ceiling = store.tcph_target, store.tcph_ceiling
+    target, ceiling = store.tcph_floor, store.tcph_ceiling
     if hours_tcph > 0:
         tcph = dem.adtc / hours_tcph
         out = max(0.0, target - tcph, tcph - ceiling)

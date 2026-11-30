@@ -23,7 +23,7 @@ def make_store(store_id="T001", opening=7 * 60, closing=22 * 60, is_24h=False, t
     base = dict(store_id=store_id, short_name="Test", opening_min=0 if is_24h else opening,
                 closing_min=1440 if is_24h else closing, is_24h=is_24h, closed_weekdays=frozenset(),
                 setup_minutes=0 if is_24h else 30, clean_minutes=0 if is_24h else 30, tcph_target=tcph,
-                tcph_ceiling_mult=1.05, open_staff=2, close_staff=2, min_staff_per_slot=2)
+                tcph_ceiling_mult=1.05, tcph_floor_mult=0.95, open_staff=2, close_staff=2, min_staff_per_slot=2)
     base.update(kw)
     return StoreParams(**base)
 

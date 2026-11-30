@@ -22,7 +22,8 @@ class StoreParams:
     setup_minutes: int
     clean_minutes: int
     tcph_target: float
-    tcph_ceiling_mult: float
+    tcph_ceiling_mult: float    # 1 + Config.tcph_band_pct
+    tcph_floor_mult: float      # 1 - Config.tcph_band_pct
     open_staff: int
     close_staff: int
     min_staff_per_slot: int
@@ -30,6 +31,14 @@ class StoreParams:
     @property
     def tcph_ceiling(self) -> float:
         return self.tcph_target * self.tcph_ceiling_mult
+
+    @property
+    def tcph_floor(self) -> float:
+        return self.tcph_target * self.tcph_floor_mult
+
+    @property
+    def band_label(self) -> str:
+        return f"{self.tcph_floor:.2f}-{self.tcph_ceiling:.2f}"
 
     @property
     def hours_label(self) -> str:

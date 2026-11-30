@@ -4,6 +4,11 @@
     python -m auto_scheduling run      --stores 2189,2184,2030 --week 2026-11-09
     python -m auto_scheduling check    --store 2184 --week 2026-11-09 --allow-past-weeks
     python -m auto_scheduling schedule --stores 2189,2184,2030 --week 2026-11-09 --allow-past-weeks --export-file2
+
+Back-test (so sánh lịch SM với engine trên TC thực tế):
+    python -m auto_scheduling backtest-template --stores 2184,2189,2030 --weeks 2026-10-26:2026-11-23 --out tc_template.xlsx
+    python -m auto_scheduling load-actuals --tc tc_thuc_te.xlsx --file2 "File2_2184_*.xlsx" --attendance cham_cong.xlsx
+    python -m auto_scheduling backtest --stores 2184,2189,2030 --weeks 2026-10-26:2026-11-23
 """
 from __future__ import annotations
 
@@ -75,7 +80,7 @@ def _cmd_check(args) -> int:
     if swi is not None:
         s, cal = swi.store, swi.calendar
         print(f"hours {s.hours_label} | window {cal.window_hours:g}h | slots/day {len(cal.operating_hours)} | "
-              f"tcph_target {s.tcph_target:g} (band {s.tcph_target:g}-{s.tcph_ceiling:.2f})")
+              f"tcph_target {s.tcph_target:g} (band {s.band_label})")
         print(f"employees {len(swi.employees)} (manager-group {sum(e.counts_as_mod for e in swi.employees)}, "
               f"FT {sum(e.employment_type == 'FT' for e in swi.employees)}, PT {sum(e.employment_type == 'PT' for e in swi.employees)}) "
               f"| busy rows {len(swi.busy)} | shift codes {len(swi.shift_codes)} | source {swi.employee_source}")
@@ -113,7 +118,7 @@ def print_run_summary(res: RunResult, verbose: bool = False) -> None:
         return
     swi, k = res.swi, res.kpi
     s = swi.store
-    print(f"hours {s.hours_label} | tcph_target {s.tcph_target:g} (band {s.tcph_target:g}-{s.tcph_ceiling:.2f}) | "
+    print(f"hours {s.hours_label} | tcph_target {s.tcph_target:g} (band {s.band_label}) | "
           f"employees {len(swi.employees)} | source {swi.employee_source}")
     print(f"planning status: {k.planning_status} ({k.status_label}) | weekly TCPH {k.weekly_tcph if k.weekly_tcph is None else round(k.weekly_tcph, 2)} "
           f"{'in band' if k.tcph_in_band else 'OUT of band'} | utilization {k.utilization and round(k.utilization, 2)} ({k.utilization_status}) | "
@@ -171,6 +176,220 @@ def _cmd_schedule(args) -> int:
     return rc
 
 
+def _weeks(spec: str) -> list:
+    """'2026-10-26:2026-11-23' (every Monday in between) or '2026-11-09,2026-11-16'."""
+    from datetime import timedelta
+
+    from .timeutil import monday_of
+    if ":" in spec:
+        a, b = (monday_of(to_date(x.strip())) for x in spec.split(":", 1))
+        out = []
+        while a <= b:
+            out.append(a)
+            a += timedelta(days=7)
+        return out
+    return [monday_of(to_date(x.strip())) for x in spec.split(",") if x.strip()]
+
+
+def _files(patterns: list[str] | None) -> list:
+    import glob
+    from pathlib import Path
+    out = []
+    for p in patterns or []:
+        hits = sorted(glob.glob(p))
+        out += [Path(h) for h in hits] if hits else [Path(p)]
+    return out
+
+
+def _concat(frames):
+    import pandas as pd
+    frames = [f for f in frames if f is not None and not f.empty]
+    return pd.concat(frames, ignore_index=True) if frames else None
+
+
+def _cmd_load_actuals(args) -> int:
+    """Actual TC / SM File 2 / attendance files -> sched.actual_tc_hourly / sched.actual_roster (replaces the same keys)."""
+    import getpass
+
+    from .backtest import actuals as act
+    from .db import get_engine
+    from .inputs.shift_codes import load_shift_codes
+    from .inputs.sql_source import load_sql_shift_codes
+
+    eng = get_engine()
+    user = args.user or getpass.getuser()
+    codes = load_shift_codes(load_sql_shift_codes(eng)).frame
+    rc = 0
+    jobs = [(f, "tc") for f in _files(args.tc)] + [(f, "file2") for f in _files(args.file2)] + \
+        [(f, "att") for f in _files(args.attendance)]
+    if not jobs:
+        print("Không có file nào (--tc / --file2 / --attendance)")
+        return 1
+    for f, kind in jobs:
+        try:
+            if kind == "tc":
+                df, rep = act.read_actual_tc(f)
+                n = 0 if args.dry_run else act.save_actual_tc(eng, df, f.name, user)
+            elif kind == "file2":
+                df, rep = act.read_file2(f, codes)
+                n = 0 if args.dry_run else act.save_actual_roster(eng, df, f.name, user)
+            else:
+                df, rep = act.read_attendance(f, args.store)
+                n = 0 if args.dry_run else act.save_actual_roster(eng, df, f.name, user)
+            print(("[thử] " if args.dry_run else f"[ghi {n}] ") + rep.line())
+            for w in rep.warnings[:20]:
+                print(f"   - {w}")
+        except Exception as exc:  # report and continue with the next file
+            print(f"[LỖI] {f.name}: {exc}")
+            rc = 1
+    return rc
+
+
+def _cmd_backtest(args) -> int:
+    from pathlib import Path
+
+    from .backtest import actuals as act
+    from .backtest.report import write_report
+    from .backtest.runner import SCENARIOS, FileInputs, run_backtest
+    from .db import get_engine
+    from .inputs.shift_codes import load_shift_codes
+    from .inputs.sql_source import load_sql_shift_codes
+    from .settings import get_settings
+
+    eng = get_engine()
+    files = None
+    if args.tc_file or args.file2_file or args.attendance_file:            # dry run on files, DB actuals ignored
+        codes = load_shift_codes(load_sql_shift_codes(eng)).frame
+        rosters = {}
+        if args.file2_file:
+            rosters["SM_PLAN"] = _concat([act.read_file2(f, codes)[0] for f in _files(args.file2_file)])
+        if args.attendance_file:
+            rosters["ATTENDANCE"] = _concat([act.read_attendance(f)[0] for f in _files(args.attendance_file)])
+        files = FileInputs(tc=_concat([act.read_actual_tc(f)[0] for f in _files(args.tc_file)]), rosters=rosters)
+    aw_s = args.availability_week or get_settings().default_availability_week
+    aw = to_date(aw_s) if aw_s else None
+    results = []
+    for week in _weeks(args.weeks):
+        for sid in [s.strip() for s in args.stores.split(",") if s.strip()]:
+            res = run_backtest(sid, week, DEFAULT_CONFIG, aw, eng, files)
+            results.append(res)
+            parts = [f"{SCENARIOS[k].split(' · ')[0]}: {sc.week['labor_hours']:g}h · đủ người {sc.week['coverage_pct']}% · "
+                     f"TCPH {sc.week['tcph']}" for k, sc in res.cards.items()]
+            print(f"{sid} {week:%d/%m}: " + " | ".join(parts) + (f"  [{'; '.join(res.notes)}]" if res.notes else ""))
+    if not results:
+        print("Không có store-tuần nào")
+        return 1
+    stores = "-".join(sorted({r.store_id for r in results}))
+    out = Path(args.out) if args.out else \
+        REPORTS_DIR / f"backtest_{stores}_{results[0].week_start:%Y%m%d}-{results[-1].week_start:%Y%m%d}.xlsx"
+    print(f"báo cáo: {write_report(results, out)}")
+    return 0
+
+
+def _cmd_backtest_template(args) -> int:
+    """Excel for the actual TC: one row per store x date x hour of the forecast, column 'TC' to fill (forecast shown)."""
+    from pathlib import Path
+
+    import pandas as pd
+    from sqlalchemy import text
+
+    from .db import get_engine
+    weeks = _weeks(args.weeks)
+    stores = [s.strip() for s in args.stores.split(",") if s.strip()]
+    names = {f"s{i}": s for i, s in enumerate(stores)}
+    with get_engine().connect() as conn:
+        res = conn.execute(text(
+            "SELECT store_id, forecast_date, hour, tc_p50 FROM sched.vw_engine_forecast "
+            f"WHERE store_id IN ({', '.join(':' + k for k in names)}) AND week_start BETWEEN :w0 AND :w1 "
+            "ORDER BY store_id, forecast_date, hour"),
+            {**names, "w0": min(weeks), "w1": max(weeks)})
+        df = pd.DataFrame([(r[0], r[1], int(r[2]), round(float(r[3]), 1), None) for r in res],
+                          columns=["Mã CH", "Ngày", "Giờ", "TC forecast (tham khảo)", "TC"])
+    out = Path(args.out)
+    df.to_excel(out, index=False)
+    print(f"{len(df)} dòng -> {out} (điền cột TC = số bill thực tế của giờ đó; giữ nguyên Mã CH / Ngày / Giờ)")
+    return 0
+
+
+def _cmd_labor_rates(args) -> int:
+    """SAP monthly labor cost (export of ACDOCA GL 641170*) -> sched.labor_cost_rate: FT cost per day, PT rate, avg ticket."""
+    import getpass
+    from pathlib import Path
+
+    import pandas as pd
+    from sqlalchemy import text
+
+    from .backtest.actuals import _bump, _now_vn
+    from .db import get_engine
+    from .inputs.loaders import load_employees
+    from .issues import IssueLog
+    from .labor_cost import compute_rates, read_sap_monthly
+
+    sap = read_sap_monthly(Path(args.sap_file))
+    if args.months:
+        m0, _, m1 = args.months.partition(":")
+        sap = sap[sap["month"].between(int(m0), int(m1 or m0))]
+    stores = [s.strip() for s in (args.stores or "").split(",") if s.strip()] or sorted(sap["store_id"].unique())
+    sap = sap[sap["store_id"].isin(stores)]
+    if sap.empty:
+        print("Không có dòng SAP nào cho các store / tháng đã chọn")
+        return 1
+    eng = get_engine()
+    year = to_date(args.effective_from).year
+    headcount: dict[str, tuple[int, int]] = {}
+    tickets: dict[str, float | None] = {}
+    with eng.connect() as conn:
+        for s in stores:
+            res = conn.execute(text("SELECT employee_id, store_id, name, position, employment_type, labor_group, status "
+                                    "FROM sched.vw_engine_employee WHERE store_id = :s"), {"s": s})
+            emps = load_employees(pd.DataFrame(res.fetchall(), columns=list(res.keys())), IssueLog(), store_id=s)
+            headcount[s] = (sum(e.is_fixed for e in emps), sum(not e.is_fixed for e in emps))
+            # average ticket = SAP revenue / bills (sched.actual_tc_hourly) over the months that have both
+            bills = {int(r[0]): float(r[1]) for r in conn.execute(text(
+                "SELECT MONTH(BusinessDate), SUM(Tc) FROM sched.vw_actual_tc_hourly WHERE StoreCode = :s AND YEAR(BusinessDate) = :y "
+                "GROUP BY MONTH(BusinessDate)"), {"s": s, "y": year})}
+            rows = sap[(sap["store_id"] == s) & sap["month"].isin(bills) & (sap["total_cost"] > 0)]
+            n = sum(bills[m] for m in rows["month"])
+            tickets[s] = float(rows["revenue"].sum() / n) if n else None
+    over = {}
+    for part in (args.pt_rate or "").split(","):
+        if "=" in part:
+            k, v = part.split("=", 1)
+            over[k.strip()] = float(v)
+    g = compute_rates(sap, headcount, args.pt_hours_per_week, over, args.ft_scope)
+    months = f"T{sap['month'].min()}-T{sap['month'].max()}/{year}"
+    print(f"Chi phí FT/QL bình quân chuỗi: {g.attrs['chain_ft_daily']:,.0f} đ/người/ngày "
+          f"({'đang dùng' if args.ft_scope == 'chain' else 'tham khảo'})")
+    print(f"Đơn giá giờ PT bình quân chuỗi: {g.attrs['chain_pt_rate']:,.0f} đ/giờ (giả định {args.pt_hours_per_week:g} giờ/PT/tuần)")
+    rows = []
+    for r in g.itertuples(index=False):
+        t = tickets.get(r.store_id)
+        basis = (f"SAP ACDOCA 641170* {months} ({r.months} tháng); FT/QL {'bình quân chuỗi' if args.ft_scope == 'chain' else 'theo store'}"
+                 f" ({r.ft_n} người ở store, 26 ngày/tháng); PT {r.pt_n} người, "
+                 f"đơn giá {r.pt_rate_source}" + (f" ({args.pt_hours_per_week:g}h/PT/tuần)" if r.pt_rate_source != "nhập tay" else "")
+                 + ("; bill/doanh thu: sched.actual_tc_hourly" if t else "; chưa có giá trị bill"))
+        rows.append({"s": r.store_id, "e": to_date(args.effective_from), "fd": round(r.ft_daily), "pr": round(r.pt_rate),
+                     "t": None if t is None else round(t), "fm": round(r.ft_monthly), "pm": round(r.pt_monthly), "fn": int(r.ft_n),
+                     "pn": int(r.pt_n), "b": basis[:500]})
+        print(f"{r.store_id}: FT/QL {r.ft_daily:,.0f} đ/người/ngày (riêng store {r.ft_daily_store:,.0f}: {r.ft_n} người, "
+              f"{r.ft_monthly / 1e6:,.1f} tr/tháng) · "
+              f"PT {r.pt_rate:,.0f} đ/giờ ({r.pt_n} người, {r.pt_monthly / 1e6:,.1f} tr/tháng) · "
+              f"giá trị bill {'-' if t is None else f'{t:,.0f} đ'}")
+    if args.dry_run:
+        print("[thử] không ghi DB")
+        return 0
+    user = args.user or getpass.getuser()
+    with eng.begin() as conn:
+        for x in rows:
+            conn.execute(text("DELETE FROM sched.labor_cost_rate WHERE StoreCode = :s AND EffectiveFrom = :e"), x)
+            conn.execute(text("INSERT INTO sched.labor_cost_rate (StoreCode, EffectiveFrom, FtDailyCost, PtHourlyRate, AvgTicket, "
+                              "FtMonthlyCost, PtMonthlyCost, FtHeadcount, PtHeadcount, Basis, LoadedAt, LoadedBy) "
+                              "VALUES (:s, :e, :fd, :pr, :t, :fm, :pm, :fn, :pn, :b, :at, :u)"), {**x, "at": _now_vn(), "u": user})
+        _bump(conn, user, f"labor_cost_rate {len(rows)} stores")
+    print(f"đã ghi {len(rows)} store vào sched.labor_cost_rate (áp dụng từ {args.effective_from}); chạy lại lịch để có chi phí ước tính")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     for stream in (sys.stdout, sys.stderr):
         if hasattr(stream, "reconfigure"):
@@ -214,6 +433,44 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--db-conn", default=None, help="ADO.NET or ODBC connection string (default: SCHED_SQL_CONN in .env)")
     common(s)
     s.set_defaults(func=_cmd_schedule)
+
+    la = sub.add_parser("load-actuals", help="back-test: actual TC / SM File 2 / attendance -> sched.actual_*")
+    la.add_argument("--tc", nargs="*", help="file(s) TC thực tế theo giờ (xlsx/csv; glob ok)")
+    la.add_argument("--file2", nargs="*", help="File 2 Upload Phân Công SM đã upload (glob ok)")
+    la.add_argument("--attendance", nargs="*", help="file chấm công (Mã NV, Ngày, Giờ vào, Giờ ra)")
+    la.add_argument("--store", default=None, help="Mã CH cho file chấm công không có cột Mã CH")
+    la.add_argument("--user", default=None, help="LoadedBy (email)")
+    la.add_argument("--dry-run", action="store_true", help="chỉ đọc và báo cáo, không ghi DB")
+    la.set_defaults(func=_cmd_load_actuals)
+
+    bt = sub.add_parser("backtest", help="so sánh lịch SM (A), chấm công (A2), engine (B), engine + TC thực tế (C) -> Excel")
+    bt.add_argument("--stores", required=True)
+    bt.add_argument("--weeks", required=True, help="2026-10-26:2026-11-23 or 2026-11-09,2026-11-16")
+    bt.add_argument("--availability-week", default=None, help="tuần lịch bận dùng lại khi chưa có lịch bận đúng tuần")
+    bt.add_argument("--out", default=None, help="đường dẫn file Excel")
+    bt.add_argument("--tc-file", nargs="*", help="đọc TC thực tế từ file thay vì DB (chạy thử)")
+    bt.add_argument("--file2-file", nargs="*", help="đọc File 2 SM từ file thay vì DB (chạy thử)")
+    bt.add_argument("--attendance-file", nargs="*", help="đọc chấm công từ file thay vì DB (chạy thử)")
+    bt.set_defaults(func=_cmd_backtest)
+
+    lr = sub.add_parser("labor-rates", help="đơn giá chi phí nhân sự (SAP 641170* theo tháng) -> sched.labor_cost_rate")
+    lr.add_argument("--sap-file", required=True, help="Excel chi phí theo tháng (Mã CH, Tháng, Doanh thu, Thời vụ, Tổng CP nhân viên)")
+    lr.add_argument("--stores", default=None, help="mặc định: mọi store trong file")
+    lr.add_argument("--months", default=None, help="tháng dùng tính bình quân, vd 1:10 (mặc định: mọi tháng trong file)")
+    lr.add_argument("--effective-from", default="2026-01-01", help="ngày áp dụng (engine lấy đơn giá mới nhất <= tuần xếp lịch)")
+    lr.add_argument("--pt-hours-per-week", type=float, default=20.0, help="giả định giờ/PT/tuần khi chưa có giờ PT thực tế")
+    lr.add_argument("--ft-scope", choices=("chain", "store"), default="chain",
+                    help="chi phí FT/QL bình quân chuỗi (mặc định) hay riêng từng store")
+    lr.add_argument("--pt-rate", default=None, help="đơn giá giờ PT nhập tay, vd 2184=32000,2030=30000")
+    lr.add_argument("--user", default=None, help="LoadedBy (email)")
+    lr.add_argument("--dry-run", action="store_true", help="chỉ tính và in, không ghi DB")
+    lr.set_defaults(func=_cmd_labor_rates)
+
+    tt = sub.add_parser("backtest-template", help="Excel mẫu để điền TC thực tế theo giờ (kèm forecast tham khảo)")
+    tt.add_argument("--stores", required=True)
+    tt.add_argument("--weeks", required=True)
+    tt.add_argument("--out", required=True)
+    tt.set_defaults(func=_cmd_backtest_template)
 
     args = p.parse_args(argv)
     return args.func(args)

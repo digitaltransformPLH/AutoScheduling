@@ -4,7 +4,7 @@
 
 [tool.ruff]
 line-length = 140
-target-version = "py312"
+target-version = "py311"
 extend-exclude = ["services/web", "src", ".venv"]
 
 [tool.ruff.lint]

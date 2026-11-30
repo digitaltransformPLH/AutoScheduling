@@ -64,6 +64,21 @@ public class ScheduleWeekDto
     public string CreatedBy { get; set; } = string.Empty;
     public string? RunStatus { get; set; }
     public string? RunFinishedAt { get; set; }
+    /// <summary>% mandatory station-hours with a level-3 employee (Proficiency Chart); null = not checked.</summary>
+    public double? SkillCoveragePct { get; set; }
+    /// <summary>TCPH band = target x [1 - pct, 1 + pct] (Scheduling:TcphBandPct, chain-wide).</summary>
+    public double? TcphMin { get; set; }
+    public double? TcphMax { get; set; }
+    /// <summary>A secondment of this store-week changed after the roster was made: re-run needed.</summary>
+    public bool IsStale { get; set; }
+    public string? StaleChangedAt { get; set; }
+    /// <summary>Estimated labor cost (VND) from SAP monthly averages: FT/manager per day worked + PT hours x rate; null = no rate.</summary>
+    public double? EstLaborCost { get; set; }
+    public double? EstFtCost { get; set; }
+    public double? EstPtCost { get; set; }
+    /// <summary>Forecast TC x average ticket (VND).</summary>
+    public double? EstRevenue { get; set; }
+    public double? EstLaborCostPct { get; set; }
 }
 
 public class DaySummaryDto
@@ -86,6 +101,13 @@ public class DaySummaryDto
     public int? HoursWithoutManager { get; set; }
     public int? Openers { get; set; }
     public int? Closers { get; set; }
+    /// <summary>Estimated labor cost (VND) from SAP monthly averages: FT/manager per day worked + PT hours x rate; null = no rate.</summary>
+    public double? EstLaborCost { get; set; }
+    public double? EstFtCost { get; set; }
+    public double? EstPtCost { get; set; }
+    /// <summary>Forecast TC x average ticket (VND).</summary>
+    public double? EstRevenue { get; set; }
+    public double? EstLaborCostPct { get; set; }
 }
 
 public class HourCoverageDto
@@ -101,6 +123,8 @@ public class HourCoverageDto
     public int ManagersOnDuty { get; set; }
     public int MissingStaff { get; set; }
     public string Status { get; set; } = string.Empty;
+    /// <summary>Mandatory stations without a level-3 employee this hour, e.g. "Cashier lv1, Topping lv2".</summary>
+    public string? SkillNote { get; set; }
 }
 
 public class RosterDayDto
@@ -121,6 +145,14 @@ public class RosterDayDto
     public string? ShiftRole { get; set; }
     public string? Note { get; set; }
     public int SortOrder { get; set; }
+    /// <summary>OFF bận / OFF tuần / OFF do đã đủ người / Store đóng cửa (null when the employee works).</summary>
+    public string? OffReason { get; set; }
+    /// <summary>Receiving store on a "Đi hỗ trợ" day.</summary>
+    public string? SupportStore { get; set; }
+    /// <summary>Mandatory station this employee stands at below level 3, e.g. "Lobby lv1 lúc 08h–11h".</summary>
+    public string? SkillNote { get; set; }
+    /// <summary>Slot start hours of those gaps, e.g. "8,9,10" (red dots on the timeline).</summary>
+    public string? SkillGapSlots { get; set; }
 }
 
 public class ScheduleIssueDto
@@ -168,4 +200,39 @@ public class File2ExportResult
 {
     public byte[] Content { get; set; } = Array.Empty<byte>();
     public string FileName { get; set; } = "upload_phan_cong.xlsx";
+    /// <summary>Rows left blank / OFF that need a check (e.g. secondment day without the receiving store's roster).</summary>
+    public List<string> Warnings { get; set; } = new();
+}
+
+public class SecondmentHoursRowDto
+{
+    public string WeekStart { get; set; } = string.Empty;
+    public string WorkDate { get; set; } = string.Empty;
+    public string Weekday { get; set; } = string.Empty;
+    /// <summary>"Cho mượn" (the requested store is the home store) or "Mượn về" (it is the receiving store).</summary>
+    public string Direction { get; set; } = string.Empty;
+    public string HomeStore { get; set; } = string.Empty;
+    public string ReceivingStore { get; set; } = string.Empty;
+    public string EmployeeId { get; set; } = string.Empty;
+    public string EmployeeName { get; set; } = string.Empty;
+    public string? Position { get; set; }
+    public string? EmploymentType { get; set; }
+    public string? ReceivingDayType { get; set; }
+    public string? StartTime { get; set; }
+    public string? EndTime { get; set; }
+    public string? ShiftCode { get; set; }
+    public double Hours { get; set; }
+    public bool ReceivingScheduled { get; set; }
+    public bool HomeScheduled { get; set; }
+}
+
+public class SecondmentHoursDto
+{
+    public string StoreCode { get; set; } = string.Empty;
+    public string WeekStart { get; set; } = string.Empty;
+    public double LentHours { get; set; }
+    public double BorrowedHours { get; set; }
+    public int LentDays { get; set; }
+    public int BorrowedDays { get; set; }
+    public List<SecondmentHoursRowDto> Rows { get; set; } = new();
 }

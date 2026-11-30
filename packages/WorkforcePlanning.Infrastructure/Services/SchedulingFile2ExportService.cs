@@ -19,8 +19,9 @@ public partial class SchedulingFile2ExportService : ISchedulingFile2ExportServic
     private const int Template = 2003;
     private static readonly HashSet<string> PaidDayTypes = new(StringComparer.Ordinal)
     {
-        "Làm", "Nghỉ phép", "Đi hỗ trợ"
+        "Làm", "Nghỉ phép"
     };
+    private const string AwayDayType = "Đi hỗ trợ";
 
     private readonly ISchedulingReadService _read;
 
@@ -31,9 +32,16 @@ public partial class SchedulingFile2ExportService : ISchedulingFile2ExportServic
         var week = await _read.GetScheduleWeekAsync(storeCode, weekStart, cancellationToken)
             ?? throw new KeyNotFoundException($"chưa có lịch cho store {storeCode} tuần {weekStart:yyyy-MM-dd}");
 
+        // File 2 is uploaded by the employee's home store [DECISION 30-Nov-2026]: borrowed employees are left out,
+        // and a "Đi hỗ trợ" day takes the shift worked at the receiving store (its hours belong to that store).
         var roster = (await _read.GetRosterAsync(storeCode, weekStart, cancellationToken))
             .Where(r => r.HomeStore is null)
             .ToList();
+        var support = (await _read.GetSecondmentHoursAsync(storeCode, weekStart, cancellationToken)).Rows
+            .Where(x => x.Direction == "Cho mượn")
+            .GroupBy(x => (x.EmployeeId, x.WorkDate))
+            .ToDictionary(g => g.Key, g => g.First());
+        var warnings = new List<string>();
 
         var missing = roster.Where(r => PaidDayTypes.Contains(r.DayType) && string.IsNullOrWhiteSpace(r.ShiftCode)).ToList();
         if (missing.Count > 0)
@@ -60,7 +68,35 @@ public partial class SchedulingFile2ExportService : ISchedulingFile2ExportServic
             ws.Cell(row, 4).Value = Template;
             ws.Cell(row, 5).Value = ds;
             ws.Cell(row, 6).Value = ds;
-            if (PaidDayTypes.Contains(r.DayType))
+            if (r.DayType == AwayDayType)
+            {
+                var to = r.SupportStore ?? "?";
+                support.TryGetValue((r.EmployeeId, r.WorkDate), out var s);
+                if (s is null || !s.ReceivingScheduled)
+                {
+                    warnings.Add($"{r.EmployeeId} - {r.EmployeeName} - {ds}: chưa có lịch store nhận {to} (để trống)");
+                }
+                else if (string.IsNullOrWhiteSpace(s.ShiftCode) || s.ReceivingDayType != "Làm")
+                {
+                    ws.Cell(row, 7).Value = "OFF";
+                    warnings.Add($"{r.EmployeeId} - {r.EmployeeName} - {ds}: store {to} không xếp ca ngày hỗ trợ (ghi OFF)");
+                }
+                else
+                {
+                    ws.Cell(row, 7).Value = int.TryParse(s.ShiftCode, out var n) ? n : s.ShiftCode;
+                    if (!string.IsNullOrWhiteSpace(s.StartTime))
+                    {
+                        ws.Cell(row, 8).Value = s.StartTime;
+                        ws.Cell(row, 8).Style.DateFormat.Format = "HH:mm";
+                    }
+                    if (!string.IsNullOrWhiteSpace(s.EndTime))
+                    {
+                        ws.Cell(row, 9).Value = s.EndTime;
+                        ws.Cell(row, 9).Style.DateFormat.Format = "HH:mm";
+                    }
+                }
+            }
+            else if (PaidDayTypes.Contains(r.DayType))
             {
                 var code = r.ShiftCode!;
                 ws.Cell(row, 7).Value = int.TryParse(code, out var n) ? n : code;
@@ -84,6 +120,15 @@ public partial class SchedulingFile2ExportService : ISchedulingFile2ExportServic
         for (var i = 0; i < ColWidths.Length; i++)
             ws.Column(i + 1).Width = ColWidths[i];
 
+        if (warnings.Count > 0)
+        {
+            var wn = wb.Worksheets.Add("Cần kiểm tra");
+            wn.Cell(1, 1).Value = "Dòng cần kiểm tra trước khi upload";
+            for (var i = 0; i < warnings.Count; i++)
+                wn.Cell(i + 2, 1).Value = warnings[i];
+            wn.Column(1).Width = 100;
+        }
+
         await using var buf = new MemoryStream();
         wb.SaveAs(buf);
         var shortName = AsciiSafe(week.StoreName ?? storeCode);
@@ -91,7 +136,7 @@ public partial class SchedulingFile2ExportService : ISchedulingFile2ExportServic
         var fileName =
             $"{storeCode}_{shortName}_Upload_Phan_Cong_{weekStart:yyyyMMdd}-{weekEnd:yyyyMMdd}.xlsx";
 
-        return new File2ExportResult { Content = buf.ToArray(), FileName = fileName };
+        return new File2ExportResult { Content = buf.ToArray(), FileName = fileName, Warnings = warnings };
     }
 
     private static string AttendanceStoreCode(string storeId)

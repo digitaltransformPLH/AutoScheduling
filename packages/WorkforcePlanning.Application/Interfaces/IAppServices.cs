@@ -250,6 +250,12 @@ public interface ISchedulingReadService
         CancellationToken cancellationToken = default);
 
     Task<SchedulingRunDto?> GetRunAsync(int runId, CancellationToken cancellationToken = default);
+
+    /// <summary>Hours lent / borrowed by a store in a week (sched.vw_secondment_hours).</summary>
+    Task<SecondmentHoursDto> GetSecondmentHoursAsync(
+        string storeCode,
+        DateOnly weekStart,
+        CancellationToken cancellationToken = default);
 }
 
 public interface ISchedulingRunService
@@ -263,4 +269,25 @@ public interface ISchedulingRunService
 public interface ISchedulingFile2ExportService
 {
     Task<File2ExportResult> ExportAsync(string storeCode, DateOnly weekStart, CancellationToken cancellationToken = default);
+}
+
+public interface IProficiencyService
+{
+    Task<IReadOnlyList<ProficiencyRowDto>> ListAsync(string storeCode, CancellationToken cancellationToken = default);
+
+    Task<ProficiencyRowDto?> GetAsync(int employeeDbId, CancellationToken cancellationToken = default);
+
+    Task<ProficiencyRowDto?> UpdateAsync(
+        int employeeDbId,
+        UpdateProficiencyRequest request,
+        string updatedBy,
+        CancellationToken cancellationToken = default);
+
+    Task<byte[]> ExportTemplateAsync(string storeCode, CancellationToken cancellationToken = default);
+
+    Task<ProficiencyImportResultDto> ImportExcelAsync(
+        string storeCode,
+        Stream content,
+        string updatedBy,
+        CancellationToken cancellationToken = default);
 }

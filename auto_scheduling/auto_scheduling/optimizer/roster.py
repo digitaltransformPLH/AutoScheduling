@@ -150,6 +150,27 @@ class Roster:
         kind = kind or self.template_kind(emp)
         return [t for t in self.templates.of_kind(kind) if self.available(emp_id, d, t.start_min, t.end_min, ignore_existing)]
 
+    def busy_blocks_all_shifts(self, emp_id: str, d: date) -> bool:
+        """Busy blocks of that weekday leave no coded shift of the employee's kind (FT / manager: 8h; PT: the
+        shortest PT shift is pt_min_hours, so a free window under 4h also counts) [DECISION 30-Nov-2026]."""
+        emp = self.emps[emp_id]
+        tpls = self.templates.fixed if emp.is_fixed else self.templates.of_kind(self.template_kind(emp))
+        return not any(not self.busy_conflict(emp_id, d, t.start_min, t.end_min) for t in tpls)
+
+    def off_reason(self, emp_id: str, d: date) -> str | None:
+        """Why an employee has no shift on d (None when there is a shift / AL / secondment day):
+        BUSY = registered busy, WEEKLY = the weekly OFF of FT / managers, ENOUGH = free but not needed,
+        CLOSED = store closed that day."""
+        if (emp_id, d) in self.shifts or self.unavailable_all_day(emp_id, d):
+            return None
+        if d not in self.open_dates:
+            return "CLOSED"
+        if self.busy_blocks_all_shifts(emp_id, d):
+            return "BUSY"
+        if self.emps[emp_id].is_fixed and d in self.off.get(emp_id, ()):
+            return "WEEKLY"
+        return "ENOUGH"
+
     def has_fixed_window(self, emp_id: str, d: date) -> bool:
         """Any coded 8h shift that fits the busy blocks of that weekday (OFF/AL/existing ignored)."""
         return any(not self.busy_conflict(emp_id, d, t.start_min, t.end_min) for t in self.templates.fixed)

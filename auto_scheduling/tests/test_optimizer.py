@@ -113,7 +113,7 @@ def test_band_first_weekly_tcph_in_band(cfg):
     for d in r.open_dates:
         st = r.day_state(d)
         tcph = daily.loc[d, "adtc"] / (st.hours_reg + st.hours_train)
-        in_band += swi.store.tcph_target - 1e-9 <= tcph <= swi.store.tcph_ceiling + 1e-9
+        in_band += swi.store.tcph_floor - 1e-9 <= tcph <= swi.store.tcph_ceiling + 1e-9
     assert in_band >= 5
     # any remaining gap is explained
     for d in r.open_dates:

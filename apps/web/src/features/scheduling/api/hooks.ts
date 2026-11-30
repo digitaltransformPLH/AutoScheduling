@@ -8,6 +8,7 @@ import type {
   Run,
   RunRequest,
   ScheduleWeek,
+  SecondmentHours,
   StoreItem,
 } from './client'
 import { getJson, sendJson } from './client'
@@ -59,6 +60,17 @@ export function useOverview(store: string | null, week: string | null) {
     enabled: !!store && !!week,
     placeholderData: keepPreviousData,
     retry: (n, e: unknown) => !(e instanceof ApiError && e.status === 404) && n < 1,
+  })
+}
+
+export function useSecondmentHours(store: string | null, week: string | null) {
+  const v = useDataVersion()
+  return useQuery({
+    queryKey: ['sched', 'secondment-hours', { store, week }, v],
+    queryFn: () => getJson<Envelope<SecondmentHours>>('/secondment-hours', { store, week }),
+    select: (r) => r.data,
+    enabled: !!store && !!week,
+    placeholderData: keepPreviousData,
   })
 }
 

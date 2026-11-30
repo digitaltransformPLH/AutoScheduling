@@ -34,7 +34,8 @@ def build_slot_demand(fc_slots: pd.DataFrame, store: StoreParams, cfg: Config) -
 def daily_demand(demand: pd.DataFrame, store: StoreParams, issues: IssueLog) -> pd.DataFrame:
     """Per date: ADTC, labor budget, TCPH band in hours, max achievable TCPH (2-person floor).
 
-    Band: TCPH in [target, target*mult]  <=>  hours in [TC/(target*mult), TC/target].
+    Band: TCPH in [floor, ceiling] = target x [1 - pct, 1 + pct]  <=>  hours in [TC/ceiling, TC/floor].
+    required_staff per slot still uses the target itself.
     max_achievable_tcph = TC_day / (min_staff * n_slots): if target > it -> TCPH_TARGET_INFEASIBLE.
     """
     g = demand.groupby("date").agg(
@@ -46,14 +47,14 @@ def daily_demand(demand: pd.DataFrame, store: StoreParams, issues: IssueLog) -> 
         day_type=("day_type", "first"),
     ).reset_index()
     g["band_min_hours"] = g["adtc"] / store.tcph_ceiling
-    g["band_max_hours"] = g["adtc"] / store.tcph_target
+    g["band_max_hours"] = g["adtc"] / store.tcph_floor
     g["floor_hours"] = store.min_staff_per_slot * g["n_slots"]
     g["max_achievable_tcph"] = g["adtc"] / g["floor_hours"]
-    g["target_feasible"] = store.tcph_target <= g["max_achievable_tcph"] + 1e-9
+    g["target_feasible"] = store.tcph_floor <= g["max_achievable_tcph"] + 1e-9
     for r in g[~g["target_feasible"]].itertuples():
         issues.warning(
             "TCPH_TARGET_INFEASIBLE",
-            f"{r.date} ({WEEKDAYS[r.date.weekday()]}): tcph_target {store.tcph_target:g} > max achievable {r.max_achievable_tcph:.2f} "
+            f"{r.date} ({WEEKDAYS[r.date.weekday()]}): band floor {store.tcph_floor:.2f} > max achievable {r.max_achievable_tcph:.2f} "
             f"(TC {r.adtc:.0f} / floor {store.min_staff_per_slot}x{r.n_slots} slots); band cannot be met even with a perfect roster",
             date=r.date,
         )

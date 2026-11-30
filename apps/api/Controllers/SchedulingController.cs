@@ -115,6 +115,9 @@ public class SchedulingController : ControllerBase
         {
             var wk = ParseWeek(week);
             var file = await _file2.ExportAsync(store, wk, cancellationToken);
+            // rows to check (secondment day without the receiving store's roster ...), also listed in sheet "Cần kiểm tra"
+            Response.Headers["X-File2-Warnings"] = file.Warnings.Count.ToString();
+            Response.Headers.AccessControlExposeHeaders = "X-File2-Warnings";
             return File(
                 file.Content,
                 "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
@@ -128,6 +131,19 @@ public class SchedulingController : ControllerBase
         {
             return Conflict(new { detail = ex.Message });
         }
+    }
+
+    /// <summary>Tracking giờ công mượn: hours lent / borrowed by the store in the week.</summary>
+    [HttpGet("secondment-hours")]
+    public async Task<ActionResult<SchedulingEnvelope<SecondmentHoursDto>>> SecondmentHours(
+        [FromQuery] string store,
+        [FromQuery] string week,
+        CancellationToken cancellationToken)
+    {
+        await EnsureScheduleViewAsync(cancellationToken);
+        await EnsureStoreAsync(store, cancellationToken);
+        var data = await _read.GetSecondmentHoursAsync(store, ParseWeek(week), cancellationToken);
+        return Ok(await EnvelopeAsync(data, cancellationToken));
     }
 
     [HttpGet("runs")]

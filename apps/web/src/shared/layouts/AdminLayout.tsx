@@ -67,6 +67,9 @@ export function AdminLayout() {
           <NavLink to="/scheduling/roster" className={navClass}>
             Roster tuần
           </NavLink>
+          <NavLink to="/scheduling/secondment-hours" className={navClass}>
+            Giờ công mượn
+          </NavLink>
           <NavLink to="/scheduling/runs" className={navClass}>
             Lịch sử engine
           </NavLink>
@@ -76,6 +79,11 @@ export function AdminLayout() {
           {showEmployees && (
             <NavLink to="/employees" className={navClass}>
               Nhân viên
+            </NavLink>
+          )}
+          {showEmployees && showSchedView && (
+            <NavLink to="/proficiency" className={navClass}>
+              Proficiency (skill)
             </NavLink>
           )}
           {showEmployeeAvailability && (

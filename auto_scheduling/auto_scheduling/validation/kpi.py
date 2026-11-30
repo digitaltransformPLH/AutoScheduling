@@ -40,6 +40,7 @@ class WeekKPI:
     planning_status: str
     status_label: str
     recommendations: list[dict] = field(default_factory=list)
+    skill_coverage_pct: float | None = None     # mandatory station-hours with a level-3 employee (validation.skills)
 
     def as_dict(self) -> dict:
         d = {k: v for k, v in self.__dict__.items() if k != "recommendations"}
@@ -56,7 +57,7 @@ def compute_kpi(coverage: pd.DataFrame, schedule: pd.DataFrame, daily: pd.DataFr
     mgr_pct = 100.0 * float((coverage["scheduled_manager"] >= 1).mean()) if len(coverage) else 100.0
     tcph_hours = float(daily["labor_reg"].sum() + daily["labor_train"].sum()) if len(daily) else 0.0
     wk_tcph = float(daily["adtc"].sum()) / tcph_hours if tcph_hours > 0 else None
-    in_band = wk_tcph is not None and store.tcph_target - 1e-9 <= wk_tcph <= store.tcph_ceiling + 1e-9
+    in_band = wk_tcph is not None and store.tcph_floor - 1e-9 <= wk_tcph <= store.tcph_ceiling + 1e-9
 
     u_st, c_st, m_st = utilization_status(util), coverage_status(cov_pct), coverage_status(mgr_pct)
     # warnings about system reference data (e.g. the shift-code CSV) say nothing about this roster

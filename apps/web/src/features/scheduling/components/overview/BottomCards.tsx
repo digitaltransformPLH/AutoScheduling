@@ -55,13 +55,16 @@ export function IssuesCard({ ov }: { ov: Overview }) {
 export function TargetTable({ ov }: { ov: Overview }) {
   const w = ov.week
   const days = ov.days.filter((d) => d.dayStatus === 'Mở cửa')
-  const ceil = (w.tcphTarget ?? 0) * 1.05
+  // same band as the KPI tile / engine: target x [1 - pct, 1 + pct] (Config.tcph_band_pct = Scheduling:TcphBandPct)
+  const floor = w.tcphMin ?? (w.tcphTarget ?? 0) * 0.95
+  const ceil = w.tcphMax ?? (w.tcphTarget ?? 0) * 1.05
+  const tcph = w.weeklyTcph ?? 0
   const daysIn = days.filter((d) => d.tcphInTarget).length
   const openOk = days.filter((d) => (d.openers ?? 0) >= 2).length
   const closeOk = days.filter((d) => (d.closers ?? 0) >= 2).length
   const st = (ok: boolean, risk: boolean) => (ok ? <Pill tone="good">Đạt</Pill> : risk ? <Pill tone="warn">Cần chú ý</Pill> : <Pill tone="bad">Chưa đạt</Pill>)
   const rowsData: [string, string, string, ReactNode][] = [
-    ['TCPH tuần', `${fmt(w.tcphTarget, 2)}–${fmt(ceil, 2)}`, fmt(w.weeklyTcph, 2), st(!!w.tcphInTarget, Math.abs((w.weeklyTcph ?? 0) - (w.tcphTarget ?? 0)) < 0.3)],
+    ['TCPH tuần', `${fmt(floor, 2)}–${fmt(ceil, 2)}`, fmt(w.weeklyTcph, 2), st(!!w.tcphInTarget, tcph > floor - 0.3 && tcph < ceil + 0.3)],
     ['Ngày TCPH đạt', `${days.length}/${days.length}`, `${daysIn}/${days.length}`, st(daysIn === days.length, daysIn >= days.length - 2)],
     ['Đủ người', '100%', `${fmt(w.staffCoveragePct, 1)}%`, st((w.staffCoveragePct ?? 0) >= 100, (w.staffCoveragePct ?? 0) >= 95)],
     ['Có quản lý trực', '100%', `${fmt(w.managerCoveragePct, 1)}%`, st((w.managerCoveragePct ?? 0) >= 100, (w.managerCoveragePct ?? 0) >= 95)],

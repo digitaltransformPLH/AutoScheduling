@@ -25,19 +25,24 @@ COVERAGE_VI = {"OK": "Đủ người", "OVERSTAFF": "Dư người", "STAFF_GAP":
 SHIFT_ROLE_VI = {"OPEN": "Mở cửa", "CLOSE": "Đóng cửa", "MOD_FILL": "Quản lý giữa ca", "PAIR": "Kèm quản lý", "FLOOR": "Bù đủ 2 người"}
 DAYTYPE_WORK, DAYTYPE_OFF, DAYTYPE_AL, DAYTYPE_NONE = "Làm", "OFF", "Nghỉ phép", "Không xếp ca"
 DAYTYPE_AWAY, DAYTYPE_HOME = "Đi hỗ trợ", "Ở store gốc"
+# why an employee has no shift [DECISION 30-Nov-2026]
+OFF_REASON_VI = {"BUSY": "OFF bận", "WEEKLY": "OFF tuần", "ENOUGH": "OFF do đã đủ người", "CLOSED": "Store đóng cửa"}
 # issues that describe system data, not the roster: kept in validation_issues.csv only
 from ..validation.kpi import SYSTEM_DATA_CODES as HIDDEN_CODES  # noqa: E402
 
 WEEK_COLS = ["StoreCode", "WeekStart", "WeekEnd", "StoreName", "OpeningTime", "ClosingTime", "Status", "Assessment", "TcphTarget",
              "WeeklyTcph", "TcphInTarget", "ForecastTc", "LaborHours", "NsoHours", "StaffCoveragePct", "ManagerCoveragePct",
-             "EmployeeCount", "ErrorCount", "WarningCount", "AvailabilityWeek", "RunId", "Note", "CreatedAt", "CreatedBy"]
+             "EmployeeCount", "ErrorCount", "WarningCount", "AvailabilityWeek", "RunId", "Note", "CreatedAt", "CreatedBy",
+             "SkillCoveragePct", "EstLaborCost", "EstFtCost", "EstPtCost", "EstRevenue", "EstLaborCostPct"]
 ROSTER_COLS = ["StoreCode", "WeekStart", "WorkDate", "Weekday", "EmployeeId", "EmployeeName", "Position", "EmploymentType",
-               "LaborGroup", "HomeStore", "DayType", "StartTime", "EndTime", "Hours", "ShiftCode", "ShiftRole", "Note", "SortOrder"]
+               "LaborGroup", "HomeStore", "DayType", "StartTime", "EndTime", "Hours", "ShiftCode", "ShiftRole", "Note", "SortOrder",
+               "OffReason", "SupportStore", "SkillNote", "SkillGapSlots"]
 DAILY_COLS = ["StoreCode", "WeekStart", "WorkDate", "Weekday", "DayStatus", "ForecastTc", "RegularHours", "TrainingHours", "NsoHours",
               "Tcph", "TcphInclNso", "TcphInTarget", "TargetHoursMin", "TargetHoursMax", "NeededStaffHours", "ScheduledStaffHours",
-              "MissingStaffHours", "HoursWithoutManager", "Openers", "Closers"]
+              "MissingStaffHours", "HoursWithoutManager", "Openers", "Closers", "EstLaborCost", "EstFtCost", "EstPtCost", "EstRevenue",
+              "EstLaborCostPct"]
 HOURLY_COLS = ["StoreCode", "WeekStart", "WorkDate", "Weekday", "Slot", "TimeSlot", "ForecastTc", "IsPeakHour", "NeededStaff",
-               "ScheduledStaff", "ManagersOnDuty", "MissingStaff", "Status"]
+               "ScheduledStaff", "ManagersOnDuty", "MissingStaff", "Status", "SkillNote"]
 ISSUE_COLS = ["StoreCode", "WeekStart", "Severity", "WorkDate", "EmployeeId", "EmployeeName", "Message", "IssueCode"]
 
 TABLE_COLS = {"ScheduleWeeks": WEEK_COLS, "ScheduleRoster": ROSTER_COLS, "ScheduleDailySummary": DAILY_COLS,
@@ -69,6 +74,12 @@ def _bool(v):
     return bool(v)
 
 
+def _text(v) -> str | None:
+    if v is None or (isinstance(v, float) and v != v) or str(v) == "":
+        return None
+    return str(v)
+
+
 def _time(minutes: int) -> time:
     m = int(minutes) % DAY_MINUTES
     return time(m // 60, m % 60)
@@ -76,6 +87,13 @@ def _time(minutes: int) -> time:
 
 def _hhmm(minutes: int) -> str:
     return "24:00" if minutes >= DAY_MINUTES else f"{minutes // 60:02d}:{minutes % 60:02d}"
+
+
+def _cost(c: dict | None) -> tuple:
+    """labor_cost.LaborCost day / week dict -> EstLaborCost, EstFtCost, EstPtCost, EstRevenue, EstLaborCostPct."""
+    if not c:
+        return (None,) * 5
+    return _dec(c["total"], 0), _dec(c["ft"], 0), _dec(c["pt"], 0), _dec(c["revenue"], 0), _dec(c["pct"])
 
 
 def _weekday(d: date) -> str:
@@ -127,6 +145,8 @@ def build_payload(res, cfg, created_by: str | None = None, now: datetime | None 
         _dec(forecast_tc), _dec(labor), _dec(nso), _dec(k.coverage_pct) if k else None, _dec(k.manager_coverage_pct) if k else None,
         len(emps), sum(i.severity == CRITICAL for i in issues), sum(i.severity == WARNING for i in issues),
         aw, run_id, "; ".join(notes) or None, now.replace(tzinfo=None, microsecond=0), created_by or getpass.getuser(),
+        _dec(k.skill_coverage_pct) if k else None,
+        *_cost(getattr(res, "labor_cost", None) and res.labor_cost.week),
     ), strict=True))
 
     roster_rows: list[dict] = []
@@ -135,13 +155,15 @@ def build_payload(res, cfg, created_by: str | None = None, now: datetime | None 
     if not blocked:
         r = res.roster
         codes = swi.shift_codes
+        skills = getattr(res, "skills", None)
         al_s, al_e = parse_hhmm(cfg.al_shift_start), parse_hhmm(cfg.al_shift_end)
-        aw_s, aw_e = parse_hhmm(cfg.away_shift_start), parse_hhmm(cfg.away_shift_end)
         for order, emp in enumerate(sorted_employees(list(r.emps.values())), start=1):
             eid = emp.employee_id
             for d in r.dates:
                 sh = r.shift_of(eid, d)
-                note = None
+                note = support = None
+                reason = OFF_REASON_VI.get(r.off_reason(eid, d) or "")
+                skill_note, skill_slots = skills.employee_note(eid, d) if skills is not None else (None, None)
                 if sh is not None:
                     row = (DAYTYPE_WORK, _time(sh.start_min), _time(sh.end_min), _dec(sh.hours), codes.lookup(sh.start_min, sh.end_min),
                            shift_role(sh.tags))
@@ -152,8 +174,11 @@ def build_payload(res, cfg, created_by: str | None = None, now: datetime | None 
                 elif d in r.al.get(eid, ()):
                     row = (DAYTYPE_AL, _time(al_s), _time(al_e), _dec(cfg.al_paid_hours), codes.lookup(al_s, al_e), None)
                 elif d in r.away.get(eid, {}):
-                    row = (DAYTYPE_AWAY, _time(aw_s), _time(aw_e), _dec(cfg.ft_shift_hours), codes.lookup(aw_s, aw_e), None)
-                    note = f"Hỗ trợ store {r.away[eid][d]}"
+                    # hours belong to the receiving store [DECISION 30-Nov-2026]: no hours here; File 2 (uploaded by
+                    # the home store) takes the shift from the receiving store's roster via SupportStore
+                    support = r.away[eid][d]
+                    row = (DAYTYPE_AWAY, None, None, Decimal("0"), None, None)
+                    note = f"Hỗ trợ store {support} (giờ công tính cho store {support})"
                 elif d in r.not_here.get(eid, ()):
                     row = (DAYTYPE_HOME, None, None, Decimal("0"), None, None)
                     note = f"Nhân viên store {emp.home_store}"
@@ -164,9 +189,11 @@ def build_payload(res, cfg, created_by: str | None = None, now: datetime | None 
                 day_type, st, en, hrs, code, role = row
                 roster_rows.append(dict(zip(ROSTER_COLS, (
                     sid, week, d, _weekday(d), eid, emp.name, emp.position_display, emp.employment_type, emp.labor_group,
-                    emp.home_store, day_type, st, en, hrs, code, role, note, order), strict=True)))
+                    emp.home_store, day_type, st, en, hrs, code, role, note, order, reason, support,
+                    skill_note[:300] if skill_note else None, skill_slots), strict=True)))
 
     daily_rows: list[dict] = []
+    lc = getattr(res, "labor_cost", None)
     if daily is not None:
         for x in daily.to_dict("records"):
             g = x.get
@@ -175,7 +202,8 @@ def build_payload(res, cfg, created_by: str | None = None, now: datetime | None 
                 sid, week, d, _weekday(d), "Mở cửa" if g("status") == "OPEN" else "Đóng cửa", _dec(g("adtc")),
                 _dec(g("labor_reg")), _dec(g("labor_train")), _dec(g("labor_nso")), _dec(g("tcph"), 2), _dec(g("tcph_nso"), 2),
                 _bool(g("tcph_in_band")), _dec(g("band_min_hours")), _dec(g("band_max_hours")), _int(g("required_hours")),
-                _int(g("scheduled_hours")), _int(g("staff_gap_hours")), _int(g("manager_gap_slots")), opens.get(d, 0), closes.get(d, 0)), strict=True)))
+                _int(g("scheduled_hours")), _int(g("staff_gap_hours")), _int(g("manager_gap_slots")), opens.get(d, 0), closes.get(d, 0),
+                *_cost(lc.days.get(d) if lc is not None else None)), strict=True)))
 
     hourly_rows: list[dict] = []
     if res.coverage is not None:
@@ -184,7 +212,7 @@ def build_payload(res, cfg, created_by: str | None = None, now: datetime | None 
             hourly_rows.append(dict(zip(HOURLY_COLS, (
                 sid, week, c.date, _weekday(c.date), h, f"{h:02d}:00-{(h + 1) % 24:02d}:00", _dec(c.forecast_tc), bool(c.is_peak),
                 int(c.required_staff), int(c.scheduled_staff), int(c.scheduled_manager), int(c.staff_gap),
-                COVERAGE_VI.get(str(c.status), str(c.status))), strict=True)))
+                COVERAGE_VI.get(str(c.status), str(c.status)), (_text(getattr(c, "skill_note", None)) or "")[:300] or None), strict=True)))
 
     issue_rows: list[dict] = []
     for i in issues:

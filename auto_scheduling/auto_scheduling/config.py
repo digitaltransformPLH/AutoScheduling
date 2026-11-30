@@ -41,17 +41,18 @@ class Config:
     al_shift_start: str = "07:00"               # AL uploaded as 07:00-15:00 (code 1180), SPEC 7.2
     al_shift_end: str = "15:00"
     al_paid_hours: int = 8
-    # Secondment day at the home store: still paid hours, never OFF [DECISION 19-Nov-2026]; recorded as ft_shift_hours
-    # on this shift (no times in employee_secondment), same 07:00-15:00 / code 1180 as AL
-    away_shift_start: str = "07:00"
-    away_shift_end: str = "15:00"
+    # Secondment day at the home store: a working day, never OFF; the hours belong to the receiving store and File 2
+    # (uploaded by the home store) takes that day's shift from the receiving store's roster [DECISION 30-Nov-2026].
+    # The home store's 48h / 6-day rules still count the day as one ft_shift_hours shift.
 
     # --- coverage / ops_input defaults (chain-wide) ---
     min_staff_per_slot: int = 2                 # [DECISION 05-Nov-2026]
     required_manager_per_slot: int = 1          # [DECISION 05-Nov-2026]
     open_staff: int = 2
     close_staff: int = 2
-    tcph_ceiling_mult: float = 1.05
+    # TCPH band = target x [1 - pct, 1 + pct], one value for the whole chain [DECISION 30-Nov-2026: +-5%];
+    # the per-store dbo.ops_store_config.tcph_ceiling_mult is no longer used by the engine
+    tcph_band_pct: float = 0.05
     max_manager_gap_fill_shifts: int = 2        # SPEC 4.4
 
     # --- optimizer ---

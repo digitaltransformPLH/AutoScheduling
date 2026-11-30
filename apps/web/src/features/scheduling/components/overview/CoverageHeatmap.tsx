@@ -23,7 +23,8 @@ export function CoverageHeatmap({ days, hourly, selected, onSelect }: {
                 const c = coverageColors[h.status] ?? { bg: '#fff', fg: 'inherit' }
                 return (
                   <td key={s} style={{ background: c.bg, color: c.fg }} onClick={() => onSelect(d.workDate)}
-                    title={`${d.weekday} ${h.timeSlot} · TC ${fmt(h.forecastTc, 1)} · cần ${h.neededStaff}, xếp ${h.scheduledStaff}, quản lý ${h.managersOnDuty} · ${h.status}`}>
+                    className={h.skillNote ? 'skill-gap' : undefined}
+                    title={`${d.weekday} ${h.timeSlot} · TC ${fmt(h.forecastTc, 1)} · cần ${h.neededStaff}, xếp ${h.scheduledStaff}, quản lý ${h.managersOnDuty} · ${h.status}${h.skillNote ? ` · chưa có level 3: ${h.skillNote}` : ''}`}>
                     {h.scheduledStaff}/{h.neededStaff}
                   </td>
                 )

@@ -173,7 +173,7 @@ def test_tcph_infeasible_warning():
     log = IssueLog()
     d = daily_demand(build_slot_demand(df, store, Config()), store, log).iloc[0]
     assert d["max_achievable_tcph"] == pytest.approx(150 / 30) and not d["target_feasible"]
-    assert d["band_max_hours"] == pytest.approx(150 / 8) and d["band_min_hours"] == pytest.approx(150 / 8.4)
+    assert d["band_max_hours"] == pytest.approx(150 / 7.6) and d["band_min_hours"] == pytest.approx(150 / 8.4)
     assert "TCPH_TARGET_INFEASIBLE" in log.codes("WARNING")
 
 

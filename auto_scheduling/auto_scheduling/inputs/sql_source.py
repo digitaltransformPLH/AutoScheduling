@@ -15,7 +15,9 @@ from datetime import date, timedelta
 
 import pandas as pd
 from sqlalchemy import Engine, text
+from sqlalchemy.exc import DBAPIError
 
+from ..labor_cost import LaborRate
 from ..timeutil import WEEKDAYS
 
 INACTIVE_SECONDMENT = {"cancelled", "canceled", "inactive", "rejected", "deleted", "huy", "huỷ", "hủy"}
@@ -43,6 +45,9 @@ class SqlInputs:
     availability_week: date
     secondments_out: list[Secondment] = field(default_factory=list)   # this store's employees lent elsewhere
     secondments_in: list[Secondment] = field(default_factory=list)    # employees borrowed by this store
+    proficiency: dict[str, dict[str, int]] = field(default_factory=dict)   # employee_id -> {station: level 1..3}
+    labor_rate: LaborRate | None = None                                  # sched.labor_cost_rate (None = not loaded)
+    labor_weights: dict[str, float] = field(default_factory=dict)        # position -> weight
 
 
 def _df(conn, sql: str, **params) -> pd.DataFrame:
@@ -104,7 +109,43 @@ def load_sql_inputs(engine: Engine, store_id: str, week_start: date, availabilit
             continue
         s = Secondment(str(r.employee_id), r.name, r.position, r.employment_type, r.labor_group, str(r.home_store), str(r.receiving_store), dates)
         (out_ if s.home_store == store_id else in_).append(s)
-    return SqlInputs(dim_store, ops, employees, busy, forecast, aw, out_, in_)
+    rate, weights = load_sql_labor_cost(engine, store_id, week_start)
+    return SqlInputs(dim_store, ops, employees, busy, forecast, aw, out_, in_,
+                     load_sql_proficiency(engine, store_id, [s.employee_id for s in in_]), rate, weights)
+
+
+def load_sql_labor_cost(engine: Engine, store_id: str, week_start: date) -> tuple[LaborRate | None, dict[str, float]]:
+    """Rate in force for the week (latest EffectiveFrom <= week end, else the earliest one) + position weights.
+    Tables come with migration 0009; an older schema gives (None, {})."""
+    try:
+        with engine.connect() as conn:
+            rates = _df(conn, "SELECT * FROM sched.vw_engine_labor_cost_rate WHERE store_id = :s ORDER BY effective_from", s=store_id)
+            w = _df(conn, "SELECT position, weight FROM sched.vw_engine_labor_cost_weight")
+    except DBAPIError:
+        return None, {}
+    weights = {str(p): float(x) for p, x in zip(w["position"], w["weight"], strict=True)}
+    if not len(rates):
+        return None, weights
+    rates["effective_from"] = [pd.Timestamp(v).date() for v in rates["effective_from"]]
+    ok = rates[rates["effective_from"] <= week_start + timedelta(days=6)]
+    r = (ok if len(ok) else rates.head(1)).iloc[-1]
+    ticket = None if r["avg_ticket"] is None or pd.isna(r["avg_ticket"]) else float(r["avg_ticket"])
+    return LaborRate(store_id, r["effective_from"], float(r["ft_daily_cost"]), float(r["pt_hourly_rate"]), ticket), weights
+
+
+def load_sql_proficiency(engine: Engine, store_id: str, extra_employee_ids: list[str]) -> dict[str, dict[str, int]]:
+    """Proficiency Chart levels (dbo.employee_proficiency) of the store's employees + borrowed employees."""
+    sql = "SELECT employee_id, station, level FROM sched.vw_engine_proficiency WHERE store_id = :s"
+    params: dict = {"s": store_id}
+    if extra_employee_ids:
+        names = [f"e{i}" for i in range(len(extra_employee_ids))]
+        sql += f" OR employee_id IN ({', '.join(':' + n for n in names)})"
+        params.update(dict(zip(names, extra_employee_ids, strict=True)))
+    out: dict[str, dict[str, int]] = {}
+    with engine.connect() as conn:
+        for r in conn.execute(text(sql), params):
+            out.setdefault(str(r.employee_id), {})[str(r.station)] = int(r.level)
+    return out
 
 
 def load_sql_shift_codes(engine: Engine) -> pd.DataFrame:

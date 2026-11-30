@@ -108,7 +108,7 @@ def test_resolve_store_defaults():
     log = IssueLog()
     s = resolve_store("2001", ds, ops, Config(), log)
     assert (s.opening_min, s.closing_min, s.setup_minutes, s.clean_minutes) == (420, 1320, 30, 30)
-    assert (s.open_staff, s.close_staff, s.min_staff_per_slot, s.tcph_ceiling_mult) == (2, 2, 2, 1.05)
+    assert (s.open_staff, s.close_staff, s.min_staff_per_slot, s.tcph_ceiling_mult, s.tcph_floor_mult) == (2, 2, 2, 1.05, 0.95)
 
 
 def test_store_hours_missing():

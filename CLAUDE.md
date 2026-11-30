@@ -1,42 +1,65 @@
 # PLH Auto Scheduling — Phúc Long
 
-Repo có 2 phần chạy song song trên cùng DB SQL Server `AutoScheduling`:
-- `src/` — app ASP.NET (Workforce Planning, EF): sở hữu các bảng `dbo.*` (dim_store, dim_store_detail, dim_employee,
-  employee_availability_slot, employee_secondment, ops_store_config, forecast_tc_hourly, Users/Roles). Người khác đang phát triển;
-  code mới nhất của họ có thể chưa có trên GitHub.
-- Platform xếp lịch (Python + React, theo `auto_scheduling/auto_scheduling/web_platform_blueprint.md`): sở hữu schema `sched`.
+Repo dùng chung DB SQL Server `AutoScheduling`:
+- App .NET (Workforce Planning, ASP.NET + EF, chị Tiền phát triển chính) — **UI chính thức** (quyết định 30/11):
+  - `apps/api` (controllers, host, `wwwroot` = bản build web), `apps/web` (Vite + React + AntD + TanStack Query, build ra `apps/api/wwwroot`)
+  - `packages/WorkforcePlanning.{Domain,Application,Infrastructure}` — EF sở hữu các bảng `dbo.*` (dim_store, dim_store_detail, dim_employee,
+    employee_availability_slot, employee_secondment, ops_store_config, forecast_tc_hourly, Users/Roles)
+  - Màn xếp lịch .NET (`/api/v1/sched/*`, `SchedulingReadService` …) đọc view `sched.vw_*` bằng Dapper và chạy engine Python qua
+    `auto_scheduling.service.execute_run(run_id, store, week, availability_week, user, None, engine)` (`SchedulingRunService`).
+- Engine + schema `sched` (Python, phần mình làm):
   - `auto_scheduling/` — engine + ETL (package `auto_scheduling`, SPEC: `auto_scheduling/PLH_Auto_Scheduling_SPEC.md`)
   - `db/` — Alembic + DDL đóng băng `db/sql/000N_*.sql` (schema `sched`: bảng lịch, engine_run, meta_build, view `vw_*`)
-  - `services/api` — FastAPI `/api/v1/sched` (package `sched_api`)
-  - `services/web` — Vite + React + TS + AntD + TanStack Query + ECharts
+- `services/api` (FastAPI) + `services/web` — bản demo 18–19/11, **không phát triển tiếp** (chỉ giữ chạy được).
 
 User: Thanh (OPS, Phúc Long). Trả lời bằng tiếng Việt, giữ thuật ngữ kỹ thuật tiếng Anh.
 
 ## Rules
-- Đăng nhập + phân quyền dùng tài khoản .NET (`dbo.Users/Roles/Permissions/UserStores`, chỉ đọc qua `sched.vw_auth_*`); quản lý user/role vẫn ở .NET.
-  Mọi API (trừ `/auth/login`) cần đăng nhập và chỉ trả store của user. Quyền theo mã .NET: xem `services/api/src/sched_api/auth.py`.
-- Sửa input đã chuyển sang platform (19/11, màn hình sửa bên .NET ngưng dùng): chỉ ghi `dbo` qua `sched_api/input_edit.py`, `excel_io.py`
-  và lệnh `load-inputs` — bảng dim_employee, employee_availability_slot, employee_secondment, ops_store_config, dim_store_detail (Open/CloseTime).
-  Không xóa nhân viên (chuyển Inactive). Mỗi lần ghi tăng `sched.meta_build` (BuiltBy = email). Không sửa migration / code .NET.
-- Engine chỉ đọc input qua view `sched.vw_engine_*`; API đọc qua `sched.vw_*`. Sửa view/bảng = migration mới.
+- UI làm trên .NET (`apps/web` + `apps/api` + `packages/*`); được sửa code .NET nhưng **không thêm/sửa EF migration** — bảng/view mới
+  tạo bằng Alembic (`db/`), .NET đọc/ghi bằng Dapper. Giữ nguyên chữ ký `execute_run` và không xóa/đổi tên cột trong view .NET đang đọc
+  (thêm cột thì được; view `SELECT *` phải `sp_refreshview` trong migration).
+- Đăng nhập + phân quyền: tài khoản .NET (`dbo.Users/Roles/Permissions/UserStores`); API chỉ trả store của user (`ICurrentUserService`).
+- Sửa input trên .NET (màn Employees / Availability / Secondment / StoreConfig / Proficiency). Không xóa nhân viên (chuyển Inactive).
+  Ghi input từ platform (`load-inputs`, Proficiency) tăng `sched.meta_build` (BuiltBy = email).
+- Engine chỉ đọc input qua view `sched.vw_engine_*`; .NET đọc qua `sched.vw_*`. Sửa view/bảng = migration mới.
 - Mỗi store-week chỉ có 1 lịch: chạy lại thì thay lịch cũ (DELETE ScheduleWeeks → cascade). Giá trị hiển thị cho user bằng tiếng Việt.
 - "Bận từ / Bận đến" là giờ bận; bận cả ngày = không xếp ca. Forecast ngoài giờ mở cửa bị bỏ qua (INFO).
-- Secondment: store gốc coi ngày đi hỗ trợ là ngày làm (không xếp ca, không phải OFF; vẫn ghi giờ công 07:00–15:00 · 1180 trong roster + File 2); store nhận chỉ xếp ca ngày được mượn.
+- Band TCPH tuần = target × [0.95, 1.05] (`Config.tcph_band_pct`, toàn chuỗi; .NET `Scheduling:TcphBandPct` phải cùng giá trị).
+  `ops_store_config.tcph_ceiling_mult` không còn dùng. Số người cần mỗi giờ vẫn tính theo target.
+- Lý do OFF (`ScheduleRoster.OffReason`): OFF bận (đăng ký bận cả ngày / còn rảnh < 4h với PT, < 8h với FT), OFF tuần (FT/quản lý 1 ngày/tuần),
+  OFF do đã đủ người (rảnh nhưng không được xếp), Store đóng cửa.
+- Secondment (30/11): store gốc ghi "Đi hỗ trợ" (ngày làm, không OFF, Hours = 0, `SupportStore` = store nhận); **giờ công tính cho store nhận**;
+  File 2 do store gốc upload, ngày hỗ trợ lấy ca ở lịch store nhận (chưa có lịch → để trống + sheet "Cần kiểm tra"); File 2 store nhận bỏ
+  nhân viên mượn. Store nhận chỉ xếp ca ngày được mượn. Điều động đổi sau khi tạo lịch → `sched.vw_schedule_stale` → cảnh báo "Lịch cũ, cần chạy lại"
+  (không tự chạy lại). Tracking: `sched.vw_secondment_hours` (trang "Giờ công mượn", theo tuần + store).
+- Skill (Proficiency Chart, 6 quầy, bảng `dbo.employee_proficiency` do migration 0006 tạo, SM import trang "Proficiency"): engine chỉ kiểm tra +
+  cảnh báo, không đổi lịch. Mỗi giờ: ≥ 6 người → đủ 6 quầy; < 6 → Cashier > Topping > Presenter; mỗi người 1 quầy (MOD tính),
+  ưu tiên level 3 > 2 > 1, chưa đánh giá = level 1. Thiếu level 3: level 1 → WARNING `SKILL_GAP`, level 2 → INFO.
+- Chi phí nhân sự ước tính (chỉ hiển thị, engine không tối ưu theo chi phí): `sched.labor_cost_rate` (migration 0009), nạp bằng
+  `labor-rates --sap-file …` từ SAP ACDOCA TK 641170* theo tháng (Databricks `udp_plh_pro.udp_staging_silver.saps4plh_acdoca`,
+  khử trùng lặp snapshot, VND = hsl × 100). FT/QL = bình quân chuỗi / người / 26 ngày, tính theo ngày đi làm + ngày phép; PT = giờ ×
+  đơn giá giờ (chưa có giờ PT thật: chi phí 3P ÷ (số PT × 20h/tuần), `--pt-rate` để nhập tay). Hệ số vị trí `sched.labor_cost_position_weight`
+  (mặc định 1). Doanh thu ước tính = TC dự báo × giá trị bill (doanh thu SAP ÷ bill `sched.actual_tc_hourly`). Người mượn tính cho store nhận.
 - Back-test (demo): forecast chỉ có đến tuần 09/11/2026; lịch bận tuần `SCHED_DEFAULT_AVAILABILITY_WEEK` được dùng lại theo thứ.
-- Type web sinh từ OpenAPI (`npm run gen:api`), không viết tay. Màu/font chỉ ở `services/web/src/theme/tokens.ts` (template deck).
-- Không commit `.env`, `data/*.xlsx`, `reports/`, `dist`, `openapi.json`. Không để lại `__pycache__`.
-- Xong mỗi thay đổi: `pytest -q`, `ruff check` file đã sửa, `npm run typecheck` + `npm run build` (build từ PowerShell).
+- Không commit `.env`, `data/*.xlsx`, `reports/`, `dist`, `openapi.json`, `appsettings.Development.json`. Không để lại `__pycache__`.
+- Xong mỗi thay đổi: `pytest -q`, `ruff check` file đã sửa, `dotnet build apps/api`, `cd apps/web; npx tsc -b` + `npm run build` (PowerShell).
+- Không chạy cả app .NET vào DB dùng chung khi chưa cần: startup tự `MigrateAsync` + seed user/role. Kiểm tra service bằng harness gọi thẳng class.
+- PowerShell 5.1 `Get-Content`/`Set-Content` làm hỏng file UTF-8 không BOM — sửa file bằng Edit/Python, không bằng PowerShell.
 
 ## Commands (từ gốc repo, PowerShell)
 - Python: `.venv\Scripts\python` (3.13). Cài: `.venv\Scripts\python -m pip install -e auto_scheduling -e services/api`
-- DB migrate: `.venv\Scripts\python -m alembic -c db/alembic.ini upgrade head`
+- DB: `.env` trỏ **10.235.64.126** (`AutoScheduling`, từ 30/11; .125 cũ không dùng nữa). Migrate: `.venv\Scripts\python -m alembic -c db/alembic.ini upgrade head` (đang ở 0009)
+- Back-test (A lịch SM / A2 chấm công / B engine + forecast / C engine + TC thực tế, xem `auto_scheduling/BACKTEST.md`):
+  `load-actuals --tc … --file2 … --attendance …` → `sched.actual_tc_hourly` / `sched.actual_roster`; `backtest --stores … --weeks 2026-10-26:2026-11-23`
+  → `reports/backtest_*.xlsx` (engine chạy trong bộ nhớ, không ghi Schedule*); `backtest-template` = file mẫu điền TC thực tế.
 - Nạp input: `cd auto_scheduling; ..\.venv\Scripts\python -m auto_scheduling load-inputs --stores 2189,2030 --week 2026-11-16 --tcph 2189=5.75,2184=6.08,2030=5.64`
 - Chạy engine → DB: `..\.venv\Scripts\python -m auto_scheduling run --stores 2189,2184,2030 --week 2026-11-09`
-- API: `.venv\Scripts\python -m uvicorn sched_api.main:app --port 8010` → http://127.0.0.1:8010 (web build) · /docs (cổng 8000 đang bị app khác dùng)
-- Web dev: `cd services/web; npm run dev` (5173, proxy /api → 8010). Build: `npm run build` (API tự phục vụ `dist`).
-- Types: `.venv\Scripts\python -c "import json; from sched_api.main import app; json.dump(app.openapi(), open('services/web/openapi.json','w', encoding='utf-8'))"` rồi `cd services/web; npm run gen:api`
-- Test: `.venv\Scripts\python -m pytest -q` · DB thật: `-m integration` (đăng nhập giả bằng dependency override, không ghi dữ liệu)
-- `.env` cần `SCHED_SQL_CONN`, `SCHED_SESSION_SECRET` (ký cookie đăng nhập); back-test: `SCHED_ALLOW_PAST_WEEKS=true` +
-  `SCHED_DEFAULT_AVAILABILITY_WEEK`; production: `SCHED_ALLOW_PAST_WEEKS=false`, `SCHED_API_DOCS=false`, `SCHED_COOKIE_SECURE=true`
-- Mã ca chấm công ở bảng `dbo.dim_shift_code` (platform tạo, migration 0005; engine đọc `sched.vw_engine_shift_code`, API
-  `GET /inputs/shift-codes`). Không còn file CSV; test dùng `auto_scheduling/tests/fixtures/shift_codes.csv`. Health: `GET /api/v1/sched/health`
+- .NET SDK 10: `$env:USERPROFILE\.dotnet\dotnet.exe` (cài user-local, không có trong PATH). Build: `& "$env:USERPROFILE\.dotnet\dotnet.exe" build apps/api/WorkforcePlanning.Api.csproj`
+- Deploy .NET (IIS): DB đích phải ở Alembic head (0009) trước; `Scheduling:EngineRoot` = thư mục chứa
+  `auto_scheduling/auto_scheduling/service.py` (bản publish không có engine), `Scheduling:PythonExecutable` = python đã cài
+  `auto_scheduling` deps; app pool phải đăng nhập được DB (engine dùng cùng connection string). Python không chạy được → run "failed" kèm lý do.
+- Web .NET: `cd apps/web; npm ci; npm run build` (ra `apps/api/wwwroot`, commit cùng code). Dev: `npm run dev`.
+- Test: `.venv\Scripts\python -m pytest -q` · DB thật: `-m integration`
+- `.env` cần `SCHED_SQL_CONN` (chuỗi ADO, cùng `ConnectionStrings:DefaultConnection` của .NET); back-test: `SCHED_ALLOW_PAST_WEEKS=true` + `SCHED_DEFAULT_AVAILABILITY_WEEK`
+- Mã ca chấm công ở bảng `dbo.dim_shift_code` (platform tạo, migration 0005; engine đọc `sched.vw_engine_shift_code`).
+  Test dùng `auto_scheduling/tests/fixtures/shift_codes.csv`.

@@ -1,6 +1,9 @@
 export const fmt = (v: number | null | undefined, d = 0) =>
   v === null || v === undefined || Number.isNaN(v) ? '—' : v.toLocaleString('vi-VN', { minimumFractionDigits: d, maximumFractionDigits: d })
 
+/** VND -> "24,8 tr" */
+export const fmtMillion = (v: number | null | undefined, d = 1) => (v === null || v === undefined ? '—' : `${fmt(v / 1e6, d)} tr`)
+
 export const ddmm = (iso: string) => `${iso.slice(8, 10)}/${iso.slice(5, 7)}`
 export const ddmmyyyy = (iso: string) => `${ddmm(iso)}/${iso.slice(0, 4)}`
 

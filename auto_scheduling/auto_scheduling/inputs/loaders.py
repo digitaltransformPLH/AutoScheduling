@@ -257,7 +257,7 @@ def resolve_store(store_id: str, dim_store: Source, ops_input: Source, cfg: Conf
         opening_min=opening, closing_min=closing, is_24h=is_24h,
         closed_weekdays=closed, setup_minutes=setup, clean_minutes=clean,
         tcph_target=target,
-        tcph_ceiling_mult=_opt("tcph_ceiling_mult", cfg.tcph_ceiling_mult, float),
+        tcph_ceiling_mult=1 + cfg.tcph_band_pct, tcph_floor_mult=1 - cfg.tcph_band_pct,
         open_staff=_opt("open_staff", cfg.open_staff, int),
         close_staff=_opt("close_staff", cfg.close_staff, int),
         min_staff_per_slot=_opt("min_staff_per_slot", cfg.min_staff_per_slot, int),

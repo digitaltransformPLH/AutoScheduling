@@ -74,7 +74,7 @@ def build_daily_kpi(swi, r: Roster, coverage: pd.DataFrame) -> pd.DataFrame:
         d = pd.concat([d, pd.DataFrame(rows)], ignore_index=True)
     d.insert(0, "store_id", r.store.store_id)
     d["weekday"] = [WEEKDAYS[x.weekday()] for x in d["date"]]
-    d["tcph_in_band"] = d["tcph"].between(r.store.tcph_target - 1e-9, r.store.tcph_ceiling + 1e-9)
+    d["tcph_in_band"] = d["tcph"].between(r.store.tcph_floor - 1e-9, r.store.tcph_ceiling + 1e-9)
     for c in ("publish_id", "publish_version", "published_at"):
         d[c] = None
     cols = ["store_id", "date", "weekday", "status", "day_type", "adtc", "labor_reg", "labor_train", "labor_nso", "tcph", "tcph_nso",

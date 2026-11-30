@@ -23,6 +23,21 @@ public class SchedulingReadService : ISchedulingReadService
 
     private SqlConnection Connect() => new(_connectionString);
 
+    // schedule week + "lịch cũ" flag (a secondment of the store-week changed after the roster was made)
+    private const string WeekSelect =
+        "SELECT w.*, st.ChangedAt AS StaleChangedAt FROM sched.vw_schedule_week w "
+        + "LEFT JOIN sched.vw_schedule_stale st ON st.StoreCode = w.StoreCode AND st.WeekStart = w.WeekStart";
+
+    private ScheduleWeekDto WithBand(ScheduleWeekDto w)
+    {
+        if (w.TcphTarget is { } t)
+        {
+            w.TcphMin = Math.Round(t * (1 - _options.TcphBandPct), 2);
+            w.TcphMax = Math.Round(t * (1 + _options.TcphBandPct), 2);
+        }
+        return w;
+    }
+
     public async Task<SchedulingMetaDto> GetMetaAsync(CancellationToken cancellationToken = default)
     {
         await using var conn = Connect();
@@ -90,9 +105,9 @@ public class SchedulingReadService : ISchedulingReadService
         bool allStores,
         CancellationToken cancellationToken = default)
     {
-        var sql = "SELECT * FROM sched.vw_schedule_week"
-            + (string.IsNullOrWhiteSpace(storeCode) ? "" : " WHERE StoreCode = @s")
-            + " ORDER BY WeekStart DESC, StoreCode";
+        var sql = WeekSelect
+            + (string.IsNullOrWhiteSpace(storeCode) ? "" : " WHERE w.StoreCode = @s")
+            + " ORDER BY w.WeekStart DESC, w.StoreCode";
         await using var conn = Connect();
         await conn.OpenAsync(cancellationToken);
         var rows = await conn.QueryAsync(new CommandDefinition(sql, new { s = storeCode }, cancellationToken: cancellationToken));
@@ -101,7 +116,7 @@ public class SchedulingReadService : ISchedulingReadService
         {
             var code = (string)r.StoreCode;
             if (!allStores && !allowedStoreCodes.Contains(code)) continue;
-            list.Add(MapScheduleWeek(r));
+            list.Add(WithBand(MapScheduleWeek(r)));
         }
         return list;
     }
@@ -114,10 +129,10 @@ public class SchedulingReadService : ISchedulingReadService
         await using var conn = Connect();
         await conn.OpenAsync(cancellationToken);
         var row = await conn.QuerySingleOrDefaultAsync(new CommandDefinition(
-            "SELECT * FROM sched.vw_schedule_week WHERE StoreCode = @s AND WeekStart = @w",
+            WeekSelect + " WHERE w.StoreCode = @s AND w.WeekStart = @w",
             new { s = storeCode, w = weekStart.ToDateTime(TimeOnly.MinValue) },
             cancellationToken: cancellationToken));
-        return row is null ? null : MapScheduleWeek(row);
+        return row is null ? null : WithBand(MapScheduleWeek(row));
     }
 
     public async Task<OverviewDto> GetOverviewAsync(
@@ -203,6 +218,60 @@ public class SchedulingReadService : ISchedulingReadService
         return row is null ? null : MapRun(row);
     }
 
+    public async Task<SecondmentHoursDto> GetSecondmentHoursAsync(
+        string storeCode,
+        DateOnly weekStart,
+        CancellationToken cancellationToken = default)
+    {
+        await using var conn = Connect();
+        await conn.OpenAsync(cancellationToken);
+        var rows = await conn.QueryAsync(new CommandDefinition(
+            """
+            SELECT * FROM sched.vw_secondment_hours
+            WHERE WeekStart = @w AND (HomeStore = @s OR ReceivingStore = @s)
+            ORDER BY WorkDate, EmployeeName
+            """,
+            new { s = storeCode, w = weekStart.ToDateTime(TimeOnly.MinValue) },
+            cancellationToken: cancellationToken));
+        var list = new List<SecondmentHoursRowDto>();
+        foreach (var r in rows)
+        {
+            var home = (string)r.HomeStore;
+            list.Add(new SecondmentHoursRowDto
+            {
+                WeekStart = SchedulingValueFormatter.DateToString(r.WeekStart) ?? "",
+                WorkDate = SchedulingValueFormatter.DateToString(r.WorkDate) ?? "",
+                Weekday = r.Weekday ?? "",
+                Direction = string.Equals(home, storeCode, StringComparison.OrdinalIgnoreCase) ? "Cho mượn" : "Mượn về",
+                HomeStore = home,
+                ReceivingStore = r.ReceivingStore ?? "",
+                EmployeeId = r.EmployeeId ?? "",
+                EmployeeName = r.EmployeeName ?? "",
+                Position = r.Position,
+                EmploymentType = r.EmploymentType,
+                ReceivingDayType = r.ReceivingDayType,
+                StartTime = SchedulingValueFormatter.TimeToString(r.StartTime),
+                EndTime = SchedulingValueFormatter.TimeToString(r.EndTime),
+                ShiftCode = r.ShiftCode,
+                Hours = SchedulingValueFormatter.ToDouble(r.Hours) ?? 0,
+                ReceivingScheduled = SchedulingValueFormatter.ToBool(r.ReceivingScheduled),
+                HomeScheduled = SchedulingValueFormatter.ToBool(r.HomeScheduled)
+            });
+        }
+        var lent = list.Where(x => x.Direction == "Cho mượn").ToList();
+        var borrowed = list.Where(x => x.Direction == "Mượn về").ToList();
+        return new SecondmentHoursDto
+        {
+            StoreCode = storeCode,
+            WeekStart = weekStart.ToString("yyyy-MM-dd"),
+            LentHours = lent.Sum(x => x.Hours),
+            BorrowedHours = borrowed.Sum(x => x.Hours),
+            LentDays = lent.Count,
+            BorrowedDays = borrowed.Count,
+            Rows = list
+        };
+    }
+
     private static SchedulingStoreItemDto MapStoreItem(dynamic r) => new()
     {
         StoreCode = r.StoreCode,
@@ -251,7 +320,15 @@ public class SchedulingReadService : ISchedulingReadService
         CreatedAt = SchedulingValueFormatter.DateTimeToString(r.CreatedAt) ?? "",
         CreatedBy = r.CreatedBy ?? "",
         RunStatus = r.RunStatus,
-        RunFinishedAt = SchedulingValueFormatter.DateTimeToString(r.RunFinishedAt)
+        RunFinishedAt = SchedulingValueFormatter.DateTimeToString(r.RunFinishedAt),
+        SkillCoveragePct = SchedulingValueFormatter.ToDouble(r.SkillCoveragePct),
+        IsStale = r.StaleChangedAt is not null,
+        StaleChangedAt = SchedulingValueFormatter.DateTimeToString(r.StaleChangedAt),
+        EstLaborCost = SchedulingValueFormatter.ToDouble(r.EstLaborCost),
+        EstFtCost = SchedulingValueFormatter.ToDouble(r.EstFtCost),
+        EstPtCost = SchedulingValueFormatter.ToDouble(r.EstPtCost),
+        EstRevenue = SchedulingValueFormatter.ToDouble(r.EstRevenue),
+        EstLaborCostPct = SchedulingValueFormatter.ToDouble(r.EstLaborCostPct)
     };
 
     private static DaySummaryDto MapDaySummary(dynamic r) => new()
@@ -273,7 +350,12 @@ public class SchedulingReadService : ISchedulingReadService
         MissingStaffHours = r.MissingStaffHours is null ? null : SchedulingValueFormatter.ToInt(r.MissingStaffHours),
         HoursWithoutManager = r.HoursWithoutManager is null ? null : SchedulingValueFormatter.ToInt(r.HoursWithoutManager),
         Openers = r.Openers is null ? null : SchedulingValueFormatter.ToInt(r.Openers),
-        Closers = r.Closers is null ? null : SchedulingValueFormatter.ToInt(r.Closers)
+        Closers = r.Closers is null ? null : SchedulingValueFormatter.ToInt(r.Closers),
+        EstLaborCost = SchedulingValueFormatter.ToDouble(r.EstLaborCost),
+        EstFtCost = SchedulingValueFormatter.ToDouble(r.EstFtCost),
+        EstPtCost = SchedulingValueFormatter.ToDouble(r.EstPtCost),
+        EstRevenue = SchedulingValueFormatter.ToDouble(r.EstRevenue),
+        EstLaborCostPct = SchedulingValueFormatter.ToDouble(r.EstLaborCostPct)
     };
 
     private static HourCoverageDto MapHourCoverage(dynamic r) => new()
@@ -288,7 +370,8 @@ public class SchedulingReadService : ISchedulingReadService
         ScheduledStaff = SchedulingValueFormatter.ToInt(r.ScheduledStaff),
         ManagersOnDuty = SchedulingValueFormatter.ToInt(r.ManagersOnDuty),
         MissingStaff = SchedulingValueFormatter.ToInt(r.MissingStaff),
-        Status = r.Status ?? ""
+        Status = r.Status ?? "",
+        SkillNote = r.SkillNote
     };
 
     private static RosterDayDto MapRosterDay(dynamic r) => new()
@@ -308,7 +391,11 @@ public class SchedulingReadService : ISchedulingReadService
         ShiftCode = r.ShiftCode,
         ShiftRole = r.ShiftRole,
         Note = r.Note,
-        SortOrder = SchedulingValueFormatter.ToInt(r.SortOrder)
+        SortOrder = SchedulingValueFormatter.ToInt(r.SortOrder),
+        OffReason = r.OffReason,
+        SupportStore = r.SupportStore,
+        SkillNote = r.SkillNote,
+        SkillGapSlots = r.SkillGapSlots
     };
 
     private static ScheduleIssueDto MapIssue(dynamic r) => new()

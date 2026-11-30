@@ -21,6 +21,7 @@ from .inputs.forecast import load_store_week_forecast, read_forecast
 from .inputs.loaders import load_busy, load_employees, resolve_store
 from .inputs.shift_codes import ShiftCodeTable, load_shift_codes
 from .issues import IssueLog
+from .labor_cost import LaborCost, LaborRate, estimate_labor_cost
 from .models import BusyBlock, Employee, StoreParams
 from .optimizer.greedy import optimise
 from .optimizer.preflight import TemplateSet, build_templates
@@ -31,6 +32,7 @@ from .output.tables import build_daily_kpi, build_schedule, build_slot_coverage,
 from .planning_window import can_publish, check_planning_window
 from .validation.kpi import WeekKPI, compute_kpi
 from .validation.rules import validate_roster
+from .validation.skills import SkillResult, evaluate_skills
 
 
 @dataclass(frozen=True)
@@ -64,6 +66,8 @@ class SqlSource:
     availability_week: busy data of that week is reused for the schedule week (back-test); None = same week."""
     conn: str | None = None
     availability_week: date | None = None
+    # back-test scenario C: {(date, hour): actual bills} replaces the forecast quantile column for the week
+    tc_override: dict | None = field(default=None, compare=False, hash=False)
 
 
 @dataclass
@@ -79,6 +83,9 @@ class StoreWeekInput:
     peak_windows: list[PeakWindow] = field(default_factory=list)
     employee_source: str = ""
     availability_week: date | None = None
+    proficiency: dict[str, dict[str, int]] | None = None   # None = no Proficiency source (file mode): skill check skipped
+    labor_rate: LaborRate | None = None                    # sched.labor_cost_rate (None = no estimate)
+    labor_weights: dict[str, float] = field(default_factory=dict)
 
 
 @dataclass
@@ -98,6 +105,8 @@ class RunResult:
     out_dir: Path | None = None
     files: dict[str, Path] = field(default_factory=dict)
     file2_errors: list[str] = field(default_factory=list)
+    skills: SkillResult | None = None
+    labor_cost: LaborCost | None = None
 
     @property
     def blocked(self) -> bool:
@@ -128,7 +137,7 @@ def check_manager_capacity(cal: StoreCalendar, week_start: date, employees: list
 def check_fixed_labor_vs_band(daily: pd.DataFrame, employees: list[Employee], busy: list[BusyBlock], store: StoreParams,
                               cfg: Config, issues: IssueLog) -> None:
     """Band-first sanity check: fixed employees (FT / manager) always work 6 x 8h. If that alone exceeds the
-    weekly band max hours (TC / tcph_target), the band cannot be met and PT get no hours."""
+    weekly band max hours (TC / band floor), the band cannot be met and PT get no hours."""
     fixed = [e for e in employees if e.is_fixed]
     away_days = {e.employee_id: sum(1 for b in busy if (b.is_al or b.away_to) and b.employee_id == e.employee_id) for e in fixed}
 
@@ -145,7 +154,7 @@ def check_fixed_labor_vs_band(daily: pd.DataFrame, employees: list[Employee], bu
         tcph = adtc / fixed_hours if fixed_hours else float("nan")
         issues.warning("FIXED_LABOR_EXCEEDS_TCPH_BAND",
                        f"{len(fixed)} fixed employees give {fixed_hours:g}h/week before any PT, but the band allows "
-                       f"{band_min:.0f}-{band_max:.0f}h (TC {adtc:.0f} / tcph {store.tcph_target:g}); weekly TCPH <= {tcph:.2f} "
+                       f"{band_min:.0f}-{band_max:.0f}h (TC {adtc:.0f} / band floor {store.tcph_floor:.2f}); weekly TCPH <= {tcph:.2f} "
                        f"even with 0 PT hours. Band-first will leave PT unused; review headcount or tcph_target")
 
 
@@ -157,6 +166,8 @@ def prepare_store_week(store_id: str, week_start: date, cfg: Config, paths: Inpu
         return None, issues
 
     availability_week = None
+    proficiency = None
+    labor_rate, labor_weights = None, {}
     if isinstance(paths, SqlSource):
         from .db import get_engine
         from .inputs.sql_source import load_sql_inputs, load_sql_shift_codes
@@ -165,12 +176,20 @@ def prepare_store_week(store_id: str, week_start: date, cfg: Config, paths: Inpu
         shift_codes = load_shift_codes(load_sql_shift_codes(engine), issues)          # dbo.dim_shift_code
         sql = load_sql_inputs(engine, store_id, week_start, paths.availability_week)
         availability_week = sql.availability_week
+        proficiency = sql.proficiency
+        labor_rate, labor_weights = sql.labor_rate, sql.labor_weights
         store = resolve_store(store_id, sql.dim_store, sql.ops, cfg, issues)
         employees = load_employees(sql.employees, issues, store_id=store_id)
         employees += borrowed_employees(sql.secondments_in, store_id, issues)
         busy = load_busy(sql.busy, employees, issues, store_id=store_id)
         busy += away_blocks(sql.secondments_out, {e.employee_id for e in employees}, issues)
         forecast_frame = read_forecast(sql.forecast) if len(sql.forecast) else None
+        if forecast_frame is not None and paths.tc_override is not None:
+            q = cfg.forecast_quantile
+            forecast_frame = forecast_frame.copy()
+            forecast_frame[q] = [float(paths.tc_override.get((d, int(h)), 0.0))
+                                 for d, h in zip(forecast_frame["forecast_date"], forecast_frame["hour"], strict=True)]
+            issues.info("FORECAST_REPLACED_BY_ACTUAL", "back-test: forecast replaced by actual TC (scenario C)")
         src_label = "SQL Server" + (f" (lịch bận tuần {availability_week})" if availability_week != week_start else "")
     else:
         if paths.shift_codes is None:
@@ -201,7 +220,8 @@ def prepare_store_week(store_id: str, week_start: date, cfg: Config, paths: Inpu
     return StoreWeekInput(
         store=store, calendar=cal, week_start=week_start, employees=employees, busy=busy,
         shift_codes=shift_codes, demand=demand, daily=daily, peak_windows=week_peak_windows(demand, cfg, store.min_staff_per_slot),
-        employee_source=src_label, availability_week=availability_week,
+        employee_source=src_label, availability_week=availability_week, proficiency=proficiency,
+        labor_rate=labor_rate, labor_weights=labor_weights,
     ), issues
 
 
@@ -257,9 +277,20 @@ def run_store_week(store_id: str, week_start: date, cfg: Config, paths: InputPat
     res.roster = roster
     res.schedule = build_schedule(roster, swi.shift_codes, cfg)                        # 7.1
     res.coverage = build_slot_coverage(swi, roster, cfg)
+    res.skills = evaluate_skills(roster, swi.proficiency, issues)                      # Proficiency Chart (check only)
+    res.coverage["skill_note"] = [res.skills.notes.get((d, int(h))) for d, h in zip(res.coverage["date"], res.coverage["slot"], strict=True)]
     res.daily_kpi = build_daily_kpi(swi, roster, res.coverage)
+    if swi.labor_rate is not None:                                                     # display only, not optimised
+        tc = dict(zip(res.daily_kpi["date"], res.daily_kpi["adtc"].fillna(0.0), strict=True)) if "adtc" in res.daily_kpi else {}
+        res.labor_cost = estimate_labor_cost(roster, swi.labor_rate, swi.labor_weights, tc)
+        for key, col in (("ft", "est_ft_cost"), ("pt", "est_pt_cost"), ("total", "est_labor_cost"), ("revenue", "est_revenue"),
+                         ("pct", "est_labor_cost_pct")):
+            res.daily_kpi[col] = [res.labor_cost.days.get(d, {}).get(key) for d in res.daily_kpi["date"]]
+    elif isinstance(paths, SqlSource):
+        issues.info("LABOR_COST_RATE_MISSING", f"no labor cost rate for store {store_id} (sched.labor_cost_rate): cost estimate skipped")
     res.grid = roster_grid(roster, cfg)
     res.kpi = compute_kpi(res.coverage, res.schedule, res.daily_kpi, swi.store, issues)
+    res.kpi.skill_coverage_pct = res.skills.coverage_pct
     res.validation_issues = build_validation_issues(issues)
 
     if write_outputs:
@@ -281,8 +312,11 @@ def run_store_week(store_id: str, week_start: date, cfg: Config, paths: InputPat
         if export_file2:
             if not can_publish(cfg):
                 issues.warning("FILE2_EXPORT_BACKTEST", "File 2 written in back-test mode (allow_past_weeks) for review only; publishing is blocked")
+            missing: list[str] = []
             p, errs = write_attendance_file(res.schedule, swi.employees, swi.store, week_start, swi.shift_codes, cfg, out,
-                                           away=res.roster.away if res.roster is not None else None)
+                                           away=res.roster.away if res.roster is not None else None, missing=missing)
+            for m in missing:
+                issues.warning("FILE2_SUPPORT_SHIFT_MISSING", f"File 2 để trống ngày đi hỗ trợ: {m}")
             if p is not None:
                 res.files["file2"] = p
             else:

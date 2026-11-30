@@ -431,7 +431,7 @@ class GreedyScheduler:
             if any_available and hours_tcph + cfg.pt_min_hours > dem.band_max_hours + 1e-6:
                 self.issues.warning(
                     "COVERAGE_SACRIFICED_FOR_TCPH_BAND",
-                    f"{lab}: {gap_hours} staff-hour gap left open at slot(s) {slots} to keep TCPH >= {self.store.tcph_target:g} "
+                    f"{lab}: {gap_hours} staff-hour gap left open at slot(s) {slots} to keep TCPH >= {self.store.tcph_floor:.2f} "
                     f"(labor {hours_tcph:g}h, band max {dem.band_max_hours:.1f}h; a {cfg.pt_min_hours}h PT shift would breach it)",
                     date=d, slot=min(gaps))
             elif any_available:
@@ -503,13 +503,13 @@ class GreedyScheduler:
                 self.issues.warning(
                     "TCPH_OUT_OF_BAND",
                     f"{d} ({WEEKDAYS[d.weekday()]}): daily TCPH {ds.tcph if ds.tcph is not None else 0:.2f} outside "
-                    f"[{store.tcph_target:g}, {store.tcph_ceiling:.2f}] (labor {st.hours_reg + st.hours_train:g}h, band "
+                    f"[{store.band_label}] (labor {st.hours_reg + st.hours_train:g}h, band "
                     f"{dem.band_min_hours:.1f}-{dem.band_max_hours:.1f}h, FT alone {self._fixed_hours(d):g}h)",
                     date=d)
         if tot_h > 0:
             wk = tot_tc / tot_h
-            if not (store.tcph_target - 1e-9 <= wk <= store.tcph_ceiling + 1e-9):
-                self.issues.warning("TCPH_OUT_OF_BAND", f"weekly TCPH {wk:.2f} outside [{store.tcph_target:g}, {store.tcph_ceiling:.2f}]")
+            if not (store.tcph_floor - 1e-9 <= wk <= store.tcph_ceiling + 1e-9):
+                self.issues.warning("TCPH_OUT_OF_BAND", f"weekly TCPH {wk:.2f} outside [{store.band_label}]")
 
     def _fixed_hours(self, d: date) -> float:
         return sum(s.hours for s in self.r.shifts_on(d) if self.r.emps[s.employee_id].is_fixed and not s.is_paid_leave)

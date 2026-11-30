@@ -89,9 +89,16 @@ public class SchedulingRunService : ISchedulingRunService
         string user)
     {
         await GlobalEngineLock.WaitAsync();
+        string? failure = null;
         try
         {
-            var repoRoot = FindRepoRoot();
+            var repoRoot = FindRepoRoot(_options.EngineRoot);
+            if (repoRoot is null)
+            {
+                failure = "Không tìm thấy engine Python: đặt Scheduling:EngineRoot = thư mục chứa auto_scheduling/auto_scheduling/service.py.";
+                _logger.LogError("Run {RunId}: {Failure} (app folder {Dir})", runId, failure, AppContext.BaseDirectory);
+                return;
+            }
             var weekIso = week.ToString("yyyy-MM-dd");
             var storeEsc = store.Replace("'", "\\'");
             var userEsc = user.Replace("'", "\\'");
@@ -128,15 +135,21 @@ public class SchedulingRunService : ISchedulingRunService
             using var proc = Process.Start(psi);
             if (proc is null)
             {
+                failure = $"Không chạy được Python ({_options.PythonExecutable}).";
                 _logger.LogError("Failed to start Python engine for run {RunId}", runId);
                 return;
             }
 
-            var stdout = await proc.StandardOutput.ReadToEndAsync();
-            var stderr = await proc.StandardError.ReadToEndAsync();
+            var stdoutTask = proc.StandardOutput.ReadToEndAsync();
+            var stderrTask = proc.StandardError.ReadToEndAsync();
             await proc.WaitForExitAsync();
+            var stdout = await stdoutTask;
+            var stderr = await stderrTask;
             if (proc.ExitCode != 0)
+            {
                 _logger.LogWarning("Python run {RunId} exit {Code}: {Err} {Out}", runId, proc.ExitCode, stderr, stdout);
+                failure = $"Engine Python lỗi (exit {proc.ExitCode}): {LastLine(stderr) ?? LastLine(stdout) ?? "không có thông báo"}";
+            }
             }
             finally
             {
@@ -145,13 +158,40 @@ public class SchedulingRunService : ISchedulingRunService
         }
         catch (Exception ex)
         {
+            failure = $"Không chạy được engine Python: {ex.Message}";
             _logger.LogError(ex, "Python engine run {RunId} failed", runId);
         }
         finally
         {
+            // Python marks the run failed itself once it is running; this covers a Python that never got that far
+            // (wrong PythonExecutable / EngineRoot, missing packages, DB login) so the store-week is not left "queued".
+            if (failure is not null)
+                await MarkFailedAsync(runId, failure);
             GlobalEngineLock.Release();
         }
     }
+
+    private async Task MarkFailedAsync(int runId, string message)
+    {
+        try
+        {
+            await using var conn = new SqlConnection(_connectionString);
+            await conn.OpenAsync();
+            await conn.ExecuteAsync(
+                """
+                UPDATE sched.engine_run SET Status = 'failed', FinishedAt = @t, Message = @m
+                WHERE RunId = @id AND Status IN ('queued', 'running')
+                """,
+                new { id = runId, t = DateTime.Now, m = message.Length > 2000 ? message[..2000] : message });
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Could not mark run {RunId} failed", runId);
+        }
+    }
+
+    private static string? LastLine(string? text) =>
+        text?.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).LastOrDefault();
 
     private static DateOnly ParseWeekMonday(string week)
     {
@@ -162,15 +202,21 @@ public class SchedulingRunService : ISchedulingRunService
         return d;
     }
 
-    private static string FindRepoRoot()
+    private static bool HasEngine(string root) =>
+        File.Exists(Path.Combine(root, "auto_scheduling", "auto_scheduling", "service.py"));
+
+    /// <summary>Scheduling:EngineRoot if set, else the first parent of the app folder (or the working directory) that
+    /// holds the engine package; null when not found.</summary>
+    private static string? FindRepoRoot(string? configured)
     {
-        var dir = new DirectoryInfo(AppContext.BaseDirectory);
-        while (dir is not null)
+        if (!string.IsNullOrWhiteSpace(configured))
+            return HasEngine(configured) ? Path.GetFullPath(configured) : null;
+        foreach (var start in new[] { AppContext.BaseDirectory, Directory.GetCurrentDirectory() })
         {
-            if (Directory.Exists(Path.Combine(dir.FullName, "auto_scheduling")))
-                return dir.FullName;
-            dir = dir.Parent;
+            for (var dir = new DirectoryInfo(start); dir is not null; dir = dir.Parent)
+                if (HasEngine(dir.FullName))
+                    return dir.FullName;
         }
-        return Directory.GetCurrentDirectory();
+        return null;
     }
 }

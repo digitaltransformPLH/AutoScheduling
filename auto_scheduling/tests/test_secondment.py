@@ -33,16 +33,31 @@ def test_home_store_away_days_count_as_work_days(cfg):
     assert "INVALID_FT_WEEKLY_RULE" not in issues.codes() and "EMPLOYEE_BUSY_CONFLICT" not in issues.codes()
 
 
-def test_file2_secondment_day_keeps_hours(cfg):
-    # File 2: a day lent to another store is uploaded with the away shift (07:00-15:00, 1180), never OFF [DECISION 19-Nov-2026]
+def test_file2_secondment_day_uses_receiving_store_shift(cfg):
+    # File 2 is uploaded by the home store; the day lent out takes the shift worked at the receiving store, blank +
+    # message while that store has no roster [DECISION 30-Nov-2026]
     from auto_scheduling.output.attendance import build_attendance_rows
     from auto_scheduling.output.tables import build_schedule
     swi, r, issues = _run(cfg, team_a(), [BusyBlock("FT2", 0, None, None, away_to="2023")])
-    rows, errors = build_attendance_rows(build_schedule(r, swi.shift_codes, cfg), swi.employees, swi.store, WEEK,
-                                         swi.shift_codes, cfg, away=r.away)
-    assert not errors
+    sched = build_schedule(r, swi.shift_codes, cfg)
+    missing: list[str] = []
+    rows, errors = build_attendance_rows(sched, swi.employees, swi.store, WEEK, swi.shift_codes, cfg, away=r.away, missing=missing)
     mon = next(x for x in rows if x[1] == "FT2" and x[4] == WEEK.strftime("%d.%m.%Y"))
-    assert mon[6] == 1180 and mon[7].hour == 7 and mon[8].hour == 15
+    assert not errors and mon[6:] == [None, None, None] and len(missing) == 1 and "2023" in missing[0]
+    rows, errors = build_attendance_rows(sched, swi.employees, swi.store, WEEK, swi.shift_codes, cfg, away=r.away,
+                                         support={("FT2", WEEK): ("07:00", "15:00")})
+    mon = next(x for x in rows if x[1] == "FT2" and x[4] == WEEK.strftime("%d.%m.%Y"))
+    assert not errors and mon[6] == 1180 and mon[7].hour == 7 and mon[8].hour == 15
+
+
+def test_file2_leaves_out_borrowed_employees(cfg):
+    from auto_scheduling.output.attendance import build_attendance_rows
+    from auto_scheduling.output.tables import build_schedule
+    log = IssueLog()
+    borrowed = borrowed_employees([Secondment("B1", "Mượn A", "Crew member", "PT", "Regular", "9999", "T001", [WEEK])], "T001", log)
+    swi, r, issues = _run(cfg, team_a() + borrowed)
+    rows, _ = build_attendance_rows(build_schedule(r, swi.shift_codes, cfg), swi.employees, swi.store, WEEK, swi.shift_codes, cfg)
+    assert not any(x[1] == "B1" for x in rows)
 
 
 def test_receiving_store_uses_borrowed_employee_only_on_loan_days(cfg):

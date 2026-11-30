@@ -53,6 +53,21 @@ export type ScheduleWeek = {
   createdBy?: string
   runStatus?: string | null
   runFinishedAt?: string | null
+  /** % giờ quầy bắt buộc có nhân viên level 3 (Proficiency Chart); null = chưa kiểm tra */
+  skillCoveragePct?: number | null
+  /** khoảng TCPH = target x (1 ± 5%) */
+  tcphMin?: number | null
+  tcphMax?: number | null
+  /** điều động của store-tuần đã đổi sau khi tạo lịch -> cần chạy lại */
+  isStale?: boolean
+  staleChangedAt?: string | null
+  /** chi phí nhân sự ước tính (VND, đơn giá bình quân SAP): FT/QL theo ngày đi làm + giờ PT x đơn giá; null = chưa có đơn giá */
+  estLaborCost?: number | null
+  estFtCost?: number | null
+  estPtCost?: number | null
+  /** TC dự báo x giá trị bill bình quân */
+  estRevenue?: number | null
+  estLaborCostPct?: number | null
 }
 
 export type DaySummary = {
@@ -74,6 +89,13 @@ export type DaySummary = {
   hoursWithoutManager?: number | null
   openers?: number | null
   closers?: number | null
+  /** chi phí nhân sự ước tính (VND, đơn giá bình quân SAP): FT/QL theo ngày đi làm + giờ PT x đơn giá; null = chưa có đơn giá */
+  estLaborCost?: number | null
+  estFtCost?: number | null
+  estPtCost?: number | null
+  /** TC dự báo x giá trị bill bình quân */
+  estRevenue?: number | null
+  estLaborCostPct?: number | null
 }
 
 export type HourCoverage = {
@@ -88,6 +110,8 @@ export type HourCoverage = {
   managersOnDuty: number
   missingStaff: number
   status: string
+  /** quầy bắt buộc chưa có level 3, vd "Cashier lv1, Topping lv2" */
+  skillNote?: string | null
 }
 
 export type RosterDay = {
@@ -107,6 +131,44 @@ export type RosterDay = {
   shiftRole?: string | null
   note?: string | null
   sortOrder: number
+  /** OFF bận / OFF tuần / OFF do đã đủ người / Store đóng cửa */
+  offReason?: string | null
+  /** store nhận trong ngày "Đi hỗ trợ" */
+  supportStore?: string | null
+  /** quầy bắt buộc nhân viên này đứng nhưng chưa đạt level 3, vd "Lobby lv1 lúc 08h–11h" */
+  skillNote?: string | null
+  /** giờ bắt đầu các slot thiếu skill, vd "8,9,10" */
+  skillGapSlots?: string | null
+}
+
+export type SecondmentHoursRow = {
+  weekStart: string
+  workDate: string
+  weekday: string
+  direction: 'Cho mượn' | 'Mượn về' | string
+  homeStore: string
+  receivingStore: string
+  employeeId: string
+  employeeName: string
+  position?: string | null
+  employmentType?: string | null
+  receivingDayType?: string | null
+  startTime?: string | null
+  endTime?: string | null
+  shiftCode?: string | null
+  hours: number
+  receivingScheduled: boolean
+  homeScheduled: boolean
+}
+
+export type SecondmentHours = {
+  storeCode: string
+  weekStart: string
+  lentHours: number
+  borrowedHours: number
+  lentDays: number
+  borrowedDays: number
+  rows: SecondmentHoursRow[]
 }
 
 export type Issue = {
