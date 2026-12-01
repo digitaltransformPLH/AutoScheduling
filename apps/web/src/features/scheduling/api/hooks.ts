@@ -1,6 +1,7 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ApiError } from '../../../shared/api/http'
 import type {
+  AreaReport,
   Envelope,
   ForecastWeek,
   Meta,
@@ -112,5 +113,17 @@ export function useEditShift(store: string | null, week: string | null) {
   return useMutation({
     mutationFn: (req: ShiftEditRequest) => sendJson<ShiftEditResult>(`/schedules/${store}/${week}/shifts`, req),
     onSuccess: () => qc.invalidateQueries({ queryKey: ['sched'] }),
+  })
+}
+
+/** Báo cáo khu vực: tuần chọn + 7 tuần trước, lọc OM / AM (null = tất cả store của user). */
+export function useAreaReport(week: string | null, om: string | null, am: string | null) {
+  const v = useDataVersion()
+  return useQuery({
+    queryKey: ['sched', 'area', { week, om, am }, v],
+    queryFn: () => getJson<Envelope<AreaReport>>('/area', { week, om, am }),
+    select: (r) => r.data,
+    enabled: !!week,
+    placeholderData: keepPreviousData,
   })
 }

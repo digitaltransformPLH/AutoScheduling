@@ -3,6 +3,7 @@ import { Navigate, useLocation, useNavigate } from 'react-router-dom'
 import { PageLoading } from '../../shared/components/PageLoading'
 import { useAuth } from './AuthContext'
 import { defaultAdminPath } from './routing'
+import logoUrl from '../../assets/phuclong-logo.png'
 
 export function LoginPage() {
   const { me, loading, login } = useAuth()
@@ -49,6 +50,7 @@ export function LoginPage() {
   return (
     <div className="login-page">
       <form className="login-card" onSubmit={onSubmit}>
+        <img className="login-brand-logo" src={logoUrl} alt="Phúc Long" />
         <h1>Đăng nhập</h1>
         <p className="sub">Phúc Long — Quản trị hệ thống</p>
         <div className="field">

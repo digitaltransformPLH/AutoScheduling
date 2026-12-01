@@ -119,8 +119,15 @@ function Cell({ d }: { d?: RosterDay }) {
   }
 }
 
-function DayHead({ date, wd, s, b, hourly, week, isToday }: {
-  date: string; wd: string; s?: DaySummary; b?: BoardDay; hourly: HourCoverage[]; week: ScheduleWeek; isToday: boolean
+/** Ca sáng = bắt đầu trước 14:00 (gồm ca giữa của màu chip), ca chiều = từ 14:00; đếm người làm ca tại store này trong ngày. */
+const PM_FROM = 14 * 60
+const isPmShift = (start: string) => {
+  const [h, m] = start.split(':').map(Number)
+  return h * 60 + m >= PM_FROM
+}
+
+function DayHead({ date, wd, s, b, hourly, week, isToday, rows }: {
+  date: string; wd: string; s?: DaySummary; b?: BoardDay; hourly: HourCoverage[]; week: ScheduleWeek; isToday: boolean; rows: BoardRow[]
 }) {
   const wx = weatherInfo(b?.weatherCode)
   const ev = eventLabel(b?.dayType, b?.eventKey)
@@ -131,6 +138,9 @@ function DayHead({ date, wd, s, b, hourly, week, isToday }: {
   const needPeak = Math.max(0, ...hourly.map((h) => h.neededStaff))
   const schedPeak = Math.max(0, ...hourly.map((h) => h.scheduledStaff))
   const inBand = s?.tcphInTarget
+  const starts = rows.map((r) => r.days[date]).filter((x) => x?.dayType === 'Làm' && x.startTime).map((x) => x!.startTime!)
+  const pm = starts.filter(isPmShift).length
+  const am = starts.length - pm
   return (
     <div className={`rb-dayhd ${isToday ? 'today' : ''}`}>
       <div className="rb-dayhd-top">
@@ -152,8 +162,9 @@ function DayHead({ date, wd, s, b, hourly, week, isToday }: {
       <Tooltip title={`TCPH ngày · giờ công (khung ${fmt(s?.targetHoursMin, 0)}–${fmt(s?.targetHoursMax, 0)}h; TCPH ${fmt(week.tcphMin, 2)}–${fmt(week.tcphMax, 2)})`}>
         <div className="rb-tcph"><span className={inBand === false ? 'out' : ''}>{fmt(s?.tcph, 2)}</span> · {fmt(hours, 0)}h</div>
       </Tooltip>
-      <Tooltip title="Số người cần / số người đã xếp ở giờ cao điểm">
-        <div className="rb-peak"><span>{needPeak}</span><span className={schedPeak < needPeak ? 'short' : ''}>{schedPeak}</span></div>
+      <Tooltip title={<>Ca sáng (bắt đầu trước 14:00): {am} người · Ca chiều (từ 14:00): {pm} người
+        <br />Giờ cao điểm: cần {needPeak} / đã xếp {schedPeak} người</>}>
+        <div className="rb-peak"><span className="am">{am}</span><span className="pm">{pm}</span></div>
       </Tooltip>
     </div>
   )
@@ -241,7 +252,7 @@ export function BoardTable(p: Props) {
               <th key={d} className={`rb-dayth ${d === p.today ? 'today' : ''} ${d === p.selectedDay ? 'sel' : ''}`}
                 onClick={() => p.onDayClick(d)} title="Bấm để xem timeline ai làm lúc nào trong ngày">
                 <DayHead date={d} wd={p.weekdays[d]} s={p.daySummary[d]} b={p.board[d]} hourly={p.hourly.filter((h) => h.workDate === d)}
-                  week={week} isToday={d === p.today} />
+                  week={week} isToday={d === p.today} rows={rows} />
               </th>
             ))}
           </tr>

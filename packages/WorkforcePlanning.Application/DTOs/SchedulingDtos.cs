@@ -346,4 +346,93 @@ public class WeekTrendDto
     public double? TcphTarget { get; set; }
     public double? TcphMin { get; set; }
     public double? TcphMax { get; set; }
+    /// <summary>Regular / Training split of LaborHours (daily summary of the schedule).</summary>
+    public double? RegularHours { get; set; }
+    public double? TrainingHours { get; set; }
+    public double? EstLaborCost { get; set; }
+    public double? EstLaborCostPct { get; set; }
+    public double? StaffCoveragePct { get; set; }
+    /// <summary>Forecast TC of the scheduled stores only (base of target hours; = ForecastTc for one store).</summary>
+    public double? ScheduledForecastTc { get; set; }
+    /// <summary>Area trend: stores with a schedule / stores in scope (1 / 1 for a store).</summary>
+    public int ScheduledStores { get; set; }
+    public int StoreCount { get; set; }
+}
+
+/// <summary>Báo cáo khu vực (OM / AM): KPI theo store của tuần chọn, trạng thái 8 tuần, xu hướng khu vực, giờ công mượn.</summary>
+public class AreaReportDto
+{
+    public string WeekStart { get; set; } = string.Empty;
+    /// <summary>OM in scope (the first assigned OM when none was asked); null = all OMs ("*").</summary>
+    public string? OperationManager { get; set; }
+    /// <summary>Selected week and the 7 weeks before it (oldest first).</summary>
+    public List<string> Weeks { get; set; } = new();
+    /// <summary>OM / AM pairs of the stores the user may see (filter options).</summary>
+    public List<AreaOrgOptionDto> Org { get; set; } = new();
+    public List<AreaStoreRowDto> Stores { get; set; } = new();
+    /// <summary>Area total per week (same shape as the store trend).</summary>
+    public List<WeekTrendDto> Trend { get; set; } = new();
+    public List<SecondmentHoursRowDto> Secondments { get; set; } = new();
+    public double TcphBandPct { get; set; }
+}
+
+public class AreaOrgOptionDto
+{
+    public string OperationManager { get; set; } = string.Empty;
+    public string AreaManager { get; set; } = string.Empty;
+    public int StoreCount { get; set; }
+}
+
+public class AreaStoreRowDto
+{
+    public string StoreCode { get; set; } = string.Empty;
+    public string StoreName { get; set; } = string.Empty;
+    public string OperationManager { get; set; } = string.Empty;
+    public string AreaManager { get; set; } = string.Empty;
+    public string? Region { get; set; }
+    public bool ReadyToSchedule { get; set; }
+    /// <summary>Missing inputs (Vietnamese, "; "-joined) when the store cannot be scheduled yet.</summary>
+    public string? NotReadyReason { get; set; }
+    public int EmployeeCount { get; set; }
+    /// <summary>Có lịch / Lịch cũ / Không xếp được / Chưa có lịch.</summary>
+    public string Status { get; set; } = string.Empty;
+    public string? CreatedAt { get; set; }
+    public string? CreatedBy { get; set; }
+    public string? StaleChangedAt { get; set; }
+    public int ManualEdits { get; set; }
+    public int ErrorCount { get; set; }
+    public int WarningCount { get; set; }
+    public double? ForecastTc { get; set; }
+    public double? ActualTc { get; set; }
+    public int ActualDays { get; set; }
+    public double? RegularHours { get; set; }
+    public double? TrainingHours { get; set; }
+    public double? NsoHours { get; set; }
+    public double? AlHours { get; set; }
+    public double? LaborHours { get; set; }
+    public double? TargetHoursMin { get; set; }
+    public double? TargetHoursMax { get; set; }
+    public double? Tcph { get; set; }
+    public double? ActualTcph { get; set; }
+    public double? TcphTarget { get; set; }
+    public double? TcphMin { get; set; }
+    public double? TcphMax { get; set; }
+    public bool? TcphInTarget { get; set; }
+    public int OpenDays { get; set; }
+    public int DaysInTarget { get; set; }
+    /// <summary>Open hour slots of the week (base of manager coverage when summing stores).</summary>
+    public int Slots { get; set; }
+    public int NeededStaffHours { get; set; }
+    public int MissingStaffHours { get; set; }
+    public int HoursWithoutManager { get; set; }
+    public double? StaffCoveragePct { get; set; }
+    public double? ManagerCoveragePct { get; set; }
+    public double? SkillCoveragePct { get; set; }
+    public double? EstLaborCost { get; set; }
+    public double? EstRevenue { get; set; }
+    public double? EstLaborCostPct { get; set; }
+    /// <summary>Status of each week of AreaReportDto.Weeks (same order).</summary>
+    public List<string> WeekStatus { get; set; } = new();
+    /// <summary>Weeks without a usable schedule among the 8 weeks.</summary>
+    public int MissingWeeks { get; set; }
 }

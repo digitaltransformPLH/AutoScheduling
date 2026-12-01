@@ -237,6 +237,15 @@ public interface ISchedulingReadService
         DateOnly weekStart,
         CancellationToken cancellationToken = default);
 
+    /// <summary>Báo cáo khu vực: stores of the user (optionally one OM / AM) for a week + 7 weeks before.</summary>
+    Task<AreaReportDto> GetAreaReportAsync(
+        DateOnly weekStart,
+        string? operationManager,
+        string? areaManager,
+        IReadOnlySet<string> allowedStoreCodes,
+        bool allStores,
+        CancellationToken cancellationToken = default);
+
     Task<IReadOnlyList<RosterDayDto>> GetRosterAsync(
         string storeCode,
         DateOnly weekStart,

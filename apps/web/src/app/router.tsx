@@ -15,6 +15,7 @@ import { EmployeeAvailabilityPage } from '../features/employee-availability/Empl
 import { StoreConfigPage } from '../features/store-config/StoreConfigPage'
 import { SchedulingShell } from '../features/scheduling/SchedulingShell'
 import { OverviewPage } from '../features/scheduling/pages/OverviewPage'
+import { AreaPage } from '../features/scheduling/pages/AreaPage'
 import { RosterPage } from '../features/scheduling/pages/RosterPage'
 import { RunsPage } from '../features/scheduling/pages/RunsPage'
 import { ProficiencyPage } from '../features/scheduling/pages/ProficiencyPage'
@@ -102,6 +103,16 @@ export function AppRouter() {
                 <RequireAnyPermission permissions={schedViewPerms}>
                   <SchedulingShell>
                     <OverviewPage />
+                  </SchedulingShell>
+                </RequireAnyPermission>
+              }
+            />
+            <Route
+              path="/scheduling/area"
+              element={
+                <RequireAnyPermission permissions={schedViewPerms}>
+                  <SchedulingShell>
+                    <AreaPage />
                   </SchedulingShell>
                 </RequireAnyPermission>
               }

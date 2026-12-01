@@ -134,6 +134,20 @@ public class SchedulingController : ControllerBase
         return Ok(await EnvelopeAsync(data, cancellationToken));
     }
 
+    /// <summary>Báo cáo khu vực (OM / AM): stores of the user, week + 7 weeks before. om empty = first assigned OM, "*" = all OMs.</summary>
+    [HttpGet("area")]
+    public async Task<ActionResult<SchedulingEnvelope<AreaReportDto>>> Area(
+        [FromQuery] string week,
+        [FromQuery] string? om,
+        [FromQuery] string? am,
+        CancellationToken cancellationToken)
+    {
+        await EnsureScheduleViewAsync(cancellationToken);
+        var (allowed, allStores) = await GetStoreScopeAsync(cancellationToken);
+        var data = await _read.GetAreaReportAsync(ParseWeek(week), om, am, allowed, allStores, cancellationToken);
+        return Ok(await EnvelopeAsync(data, cancellationToken));
+    }
+
     /// <summary>Roster tuần board extras (weather, day events, actual TC, proficiency, month hours, previous week).</summary>
     [HttpGet("schedules/{store}/{week}/board")]
     public async Task<ActionResult<SchedulingEnvelope<RosterBoardDto>>> Board(

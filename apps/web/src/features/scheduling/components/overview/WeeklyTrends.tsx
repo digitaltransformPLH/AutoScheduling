@@ -69,7 +69,8 @@ export function WeeklyTrends({ data, loading, week, tcphMin, tcphMax, tcphTarget
 
   const target = (d: WeekTrend) => d.tcphTarget ?? tcphTarget ?? null
   const totalHours = data.map((d) => (d.hasSchedule ? (d.laborHours ?? 0) + (d.nsoHours ?? 0) + (d.alHours ?? 0) : null))
-  const targetHours = data.map((d) => { const t = target(d); return t && d.forecastTc ? Math.round(d.forecastTc / t) : null })
+  const targetHours = data.map((d) => { const t = target(d); const fc = d.scheduledForecastTc ?? d.forecastTc
+    return t && fc && (d.hasSchedule || d.scheduledForecastTc == null) ? Math.round(fc / t) : null })
   const hours = {
     ...base(labels, sel),
     series: [

@@ -22,6 +22,15 @@
   letter-spacing: 0.02em;
 }
 
+/* logo Phúc Long (nền xanh sẵn trong ảnh) */
+.admin-brand-logo {
+  display: block;
+  width: 150px;
+  height: auto;
+  border-radius: 10px;
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.18);
+}
+
 .admin-brand p {
   margin: 4px 0 0;
   font-size: 11px;
@@ -487,6 +496,14 @@
   border-radius: 18px;
   padding: 28px 26px;
   box-shadow: 0 18px 50px rgba(0, 0, 0, 0.28);
+}
+
+.login-brand-logo {
+  display: block;
+  width: 168px;
+  height: auto;
+  margin: 0 auto 18px;
+  border-radius: 12px;
 }
 
 .login-card h1 {

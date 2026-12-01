@@ -238,6 +238,102 @@ export type WeekTrend = {
   tcphTarget?: number | null
   tcphMin?: number | null
   tcphMax?: number | null
+  /** giờ Regular / Training của lịch */
+  regularHours?: number | null
+  trainingHours?: number | null
+  estLaborCost?: number | null
+  estLaborCostPct?: number | null
+  staffCoveragePct?: number | null
+  /** TC dự báo của các store đã có lịch (gốc tính giờ công target) */
+  scheduledForecastTc?: number | null
+  /** báo cáo khu vực: số store có lịch / số store */
+  scheduledStores?: number
+  storeCount?: number
+}
+
+/** Báo cáo khu vực (OM / AM) */
+export type AreaStatus = 'Có lịch' | 'Lịch cũ' | 'Không xếp được' | 'Chưa có lịch'
+
+export type AreaStoreRow = {
+  storeCode: string
+  storeName: string
+  operationManager: string
+  areaManager: string
+  region?: string | null
+  readyToSchedule: boolean
+  /** thiếu input (TCPH target / giờ mở cửa / NV / forecast) */
+  notReadyReason?: string | null
+  employeeCount: number
+  status: AreaStatus
+  createdAt?: string | null
+  createdBy?: string | null
+  staleChangedAt?: string | null
+  manualEdits: number
+  errorCount: number
+  warningCount: number
+  forecastTc?: number | null
+  actualTc?: number | null
+  actualDays: number
+  regularHours?: number | null
+  trainingHours?: number | null
+  nsoHours?: number | null
+  alHours?: number | null
+  laborHours?: number | null
+  targetHoursMin?: number | null
+  targetHoursMax?: number | null
+  tcph?: number | null
+  actualTcph?: number | null
+  tcphTarget?: number | null
+  tcphMin?: number | null
+  tcphMax?: number | null
+  tcphInTarget?: boolean | null
+  openDays: number
+  daysInTarget: number
+  slots: number
+  neededStaffHours: number
+  missingStaffHours: number
+  hoursWithoutManager: number
+  staffCoveragePct?: number | null
+  managerCoveragePct?: number | null
+  skillCoveragePct?: number | null
+  estLaborCost?: number | null
+  estRevenue?: number | null
+  estLaborCostPct?: number | null
+  /** trạng thái từng tuần trong AreaReport.weeks */
+  weekStatus: AreaStatus[]
+  missingWeeks: number
+}
+
+export type SecondmentRow = {
+  weekStart: string
+  workDate: string
+  weekday: string
+  direction: string
+  homeStore: string
+  receivingStore: string
+  employeeId: string
+  employeeName: string
+  position?: string | null
+  employmentType?: string | null
+  receivingDayType?: string | null
+  startTime?: string | null
+  endTime?: string | null
+  shiftCode?: string | null
+  hours: number
+  receivingScheduled: boolean
+  homeScheduled: boolean
+}
+
+export type AreaReport = {
+  weekStart: string
+  /** OM đang xem (API chọn OM đầu tiên khi chưa lọc); null = tất cả OM */
+  operationManager?: string | null
+  weeks: string[]
+  org: { operationManager: string; areaManager: string; storeCount: number }[]
+  stores: AreaStoreRow[]
+  trend: WeekTrend[]
+  secondments: SecondmentRow[]
+  tcphBandPct: number
 }
 
 export type Run = {

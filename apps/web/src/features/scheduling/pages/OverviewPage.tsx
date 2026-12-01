@@ -1,10 +1,14 @@
-// Tổng quan tuần: KPI, ngày thường / cuối tuần / holiday / double day, TC dự báo và giờ công theo ngày.
+// Tổng quan tuần (cho SM): KPI, ngày thường / cuối tuần / holiday / double day, TC dự báo và giờ công theo ngày,
+// dự báo vs thực tế, việc cần xử lý, xu hướng + bảng số theo tuần (vẫn hiện khi tuần chưa có lịch).
 // Chi tiết theo giờ / theo người nằm ở trang Roster tuần.
 import { Alert } from 'antd'
 import { PageLoading } from '../../../shared/components/PageLoading'
 import { useOverview, useRosterBoard, useWeeklyTrend } from '../api/hooks'
 import { DailyChart } from '../components/overview/DailyChart'
+import { ForecastVsActual } from '../components/overview/ForecastVsActual'
+import { IssueSummary } from '../components/overview/IssueSummary'
 import { DayTypeSummary, KpiTiles } from '../components/overview/KpiTiles'
+import { WeekTable } from '../components/overview/WeekTable'
 import { WeeklyTrends } from '../components/overview/WeeklyTrends'
 import { StoreWeekPicker } from '../components/StoreWeekPicker'
 import { addDays, ddmm, isoWeek } from '../lib/format'
@@ -36,7 +40,13 @@ export function OverviewPage() {
       ) : (
         <>
           {!!ov.error && !notFound && <Alert type="error" showIcon message="Không tải được dữ liệu" description={String((ov.error as Error).message)} />}
-          {notFound && <div className="card empty">Chưa có lịch cho store-tuần này. Bấm <b>Tạo lịch</b> để chạy engine (khoảng 5–20 giây).</div>}
+          {notFound && <div className="card empty" style={{ marginBottom: 14 }}>Chưa có lịch cho store-tuần này. Bấm <b>Tạo lịch</b> để chạy engine (khoảng 5–20 giây).</div>}
+          {notFound && week && (
+            <>
+              <WeeklyTrends data={trend.data} loading={trend.isLoading} week={week} />
+              <WeekTable data={trend.data} week={week} title="Số liệu theo tuần" fileName={`so-lieu-tuan_${store}_${week}`} />
+            </>
+          )}
           {w?.isStale && (
             <Alert type="warning" showIcon style={{ marginBottom: 14 }} message="Lịch cũ, cần chạy lại"
               description={`Điều động nhân viên của tuần này đã thay đổi lúc ${w.staleChangedAt} (sau khi tạo lịch lúc ${w.createdAt}). Bấm "Tạo lại lịch" để cập nhật.`} />
@@ -69,8 +79,13 @@ export function OverviewPage() {
                   <DailyChart days={data.days} />
                 </div>
               </section>
+              <section className="row two">
+                <ForecastVsActual ov={data} board={board?.days} />
+                <IssueSummary ov={data} rosterLink={`/scheduling/roster?store=${store}&week=${week}`} />
+              </section>
               <WeeklyTrends data={trend.data} loading={trend.isLoading} week={w.weekStart} tcphMin={w.tcphMin} tcphMax={w.tcphMax}
                 tcphTarget={w.tcphTarget} />
+              <WeekTable data={trend.data} week={w.weekStart} title="Số liệu theo tuần" fileName={`so-lieu-tuan_${store}_${week}`} />
             </>
           )}
         </>

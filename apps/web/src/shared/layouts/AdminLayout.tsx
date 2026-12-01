@@ -2,6 +2,7 @@ import type { ReactNode } from 'react'
 import { NavLink, Outlet } from 'react-router-dom'
 import { useAuth } from '../../features/auth/AuthContext'
 import { PermissionCodes } from '../api/types'
+import logoUrl from '../../assets/phuclong-logo.png'
 
 function navClass({ isActive }: { isActive: boolean }) {
   return isActive ? 'active' : ''
@@ -51,8 +52,7 @@ export function AdminLayout() {
     <div className="admin-shell">
       <aside className="admin-sidebar">
         <div className="admin-brand">
-          <h1>Phúc Long</h1>
-          <p>Workforce Planning</p>
+          <h1><img className="admin-brand-logo" src={logoUrl} alt="Phúc Long Workforce Planning" /></h1>
         </div>
 
         <AdminNavSection title="Lịch làm việc" show={showSchedView}>
@@ -87,6 +87,9 @@ export function AdminLayout() {
         <AdminNavSection title="Báo cáo" show={showSchedView}>
           <NavLink to="/scheduling" end className={navClass}>
             Tổng quan
+          </NavLink>
+          <NavLink to="/scheduling/area" className={navClass}>
+            Khu vực (OM / AM)
           </NavLink>
         </AdminNavSection>
 

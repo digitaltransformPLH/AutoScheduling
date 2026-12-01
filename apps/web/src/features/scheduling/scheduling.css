@@ -191,9 +191,10 @@ table.rb-table { border-collapse: separate; border-spacing: 0; width: 100%; min-
 .rb-tcph { font-weight: 700; color: var(--text); cursor: help; }
 .rb-tcph .out { color: var(--rust); }
 .rb-peak { display: grid; grid-template-columns: 1fr 1fr; gap: 3px; cursor: help; }
-.rb-peak span { text-align: center; font-weight: 800; border-radius: 4px; padding: 1px 0; background: var(--warm); color: var(--dark); }
-.rb-peak span + span { background: var(--dark); color: var(--cream); }
-.rb-peak span.short { background: var(--rust); }
+/* số NV ca sáng (bắt đầu < 14:00) / ca chiều, cùng màu chip ca */
+.rb-peak span { text-align: center; font-weight: 800; border-radius: 4px; padding: 1px 0; border: 1px solid transparent; }
+.rb-peak span.am { background: #FFF4D6; color: #7A5306; border-color: #F0D9A0; }
+.rb-peak span.pm { background: #E8EBF8; color: #2B3A7A; border-color: #C5CCEC; }
 
 .rb-group th { position: sticky; left: 0; text-align: left; padding: 6px 10px; font-size: 12.5px; font-weight: 800; letter-spacing: .2px; }
 .rb-group th small { font-weight: 600; font-size: 11px; margin-left: 10px; opacity: .85; }
@@ -360,3 +361,27 @@ tr.rb-week-row:hover td { background: var(--tint-green); }
 .tl-count .tl-lab { position: absolute; left: calc(-1 * var(--tl-lab)); width: var(--tl-lab); top: 5px; padding: 0 10px;
   font-style: normal; font-size: 11px; font-weight: 800; color: var(--muted); }
 .tl-count.tl-tcph span { color: var(--dark); font-weight: 700; }
+
+/* Tổng quan SM: dự báo vs thực tế, cần xử lý, bảng tuần */
+.row.two { grid-template-columns: 1fr 1fr; }
+.mini-table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+.mini-table th { text-align: right; font-size: 11px; font-weight: 800; color: var(--muted); padding: 6px 8px; border-bottom: 1px solid var(--line); }
+.mini-table td { text-align: right; padding: 6px 8px; border-bottom: 1px solid var(--warm); }
+.mini-table th:first-child, .mini-table td:first-child { text-align: left; }
+.issue-list { display: flex; flex-direction: column; gap: 6px; }
+.issue-row { display: grid; grid-template-columns: 78px 1fr auto; gap: 4px 10px; align-items: center; font-size: 12.5px;
+  padding: 6px 0; border-bottom: 1px solid var(--warm); }
+.issue-row small { grid-column: 2 / 4; color: var(--muted); font-size: 11.5px; }
+.issue-row .ant-tag { justify-self: start; margin: 0; }
+.row-selected-week > td { background: var(--tint-green, #EAF1D4) !important; }
+
+/* Báo cáo khu vực (OM) */
+.area-filters { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.area-tree .lvl-0 > td { font-weight: 800; background: #f6f2e9; }
+.area-tree .lvl-1 > td { font-weight: 700; }
+.status-cell { display: inline-block; min-width: 26px; height: 22px; line-height: 22px; border-radius: 4px; text-align: center; font-size: 11px; font-weight: 800; }
+.st-ok { background: #EAF1D4; color: #035F1D; }
+.st-stale { background: #FFF3D6; color: #7A5306; }
+.st-fail { background: #F8E7DF; color: #9A3F22; }
+.st-none { background: #F2EBE7; color: #5D6B5F; }
+@media (max-width: 1100px) { .row.two { grid-template-columns: 1fr; } }

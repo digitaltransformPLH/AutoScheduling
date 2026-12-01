@@ -324,11 +324,13 @@ public class SchedulingReadService : ISchedulingReadService
         static string Key(object? d) => SchedulingValueFormatter.DateToString(d) ?? "";
 
         var sched = (await conn.QueryAsync(new CommandDefinition(
-            "SELECT WeekStart, WeeklyTcph, LaborHours, NsoHours, ForecastTc, TcphTarget, Status FROM sched.vw_schedule_week "
+            "SELECT WeekStart, WeeklyTcph, LaborHours, NsoHours, ForecastTc, TcphTarget, Status, EstLaborCost, EstLaborCostPct, StaffCoveragePct "
+            + "FROM sched.vw_schedule_week "
             + "WHERE StoreCode = @s AND WeekStart BETWEEN @a AND @b", p, cancellationToken: cancellationToken)))
             .ToDictionary(r => Key(r.WeekStart));
         var band = (await conn.QueryAsync(new CommandDefinition(
-            "SELECT WeekStart, SUM(TargetHoursMin) AS HMin, SUM(TargetHoursMax) AS HMax FROM sched.vw_schedule_daily "
+            "SELECT WeekStart, SUM(TargetHoursMin) AS HMin, SUM(TargetHoursMax) AS HMax, SUM(RegularHours) AS Reg, SUM(TrainingHours) AS Train "
+            + "FROM sched.vw_schedule_daily "
             + "WHERE StoreCode = @s AND WeekStart BETWEEN @a AND @b GROUP BY WeekStart", p, cancellationToken: cancellationToken)))
             .ToDictionary(r => Key(r.WeekStart));
         var al = (await conn.QueryAsync(new CommandDefinition(
@@ -393,8 +395,16 @@ public class SchedulingReadService : ISchedulingReadService
                 TargetHoursMin = scheduled && bd is not null ? SchedulingValueFormatter.ToDouble(bd.HMin) : null,
                 TargetHoursMax = scheduled && bd is not null ? SchedulingValueFormatter.ToDouble(bd.HMax) : null,
                 Tcph = scheduled ? SchedulingValueFormatter.ToDouble(sc!.WeeklyTcph) : null,
-                TcphTarget = sc is null ? null : SchedulingValueFormatter.ToDouble(sc.TcphTarget)
+                TcphTarget = sc is null ? null : SchedulingValueFormatter.ToDouble(sc.TcphTarget),
+                RegularHours = scheduled && bd is not null ? SchedulingValueFormatter.ToDouble(bd.Reg) : null,
+                TrainingHours = scheduled && bd is not null ? SchedulingValueFormatter.ToDouble(bd.Train) : null,
+                EstLaborCost = scheduled ? SchedulingValueFormatter.ToDouble(sc!.EstLaborCost) : null,
+                EstLaborCostPct = scheduled ? SchedulingValueFormatter.ToDouble(sc!.EstLaborCostPct) : null,
+                StaffCoveragePct = scheduled ? SchedulingValueFormatter.ToDouble(sc!.StaffCoveragePct) : null,
+                ScheduledStores = scheduled ? 1 : 0,
+                StoreCount = 1
             };
+            t.ScheduledForecastTc = scheduled ? t.ForecastTc : null;
             if (t.TcphTarget is { } tt)
             {
                 t.TcphMin = Math.Round(tt * (1 - _options.TcphBandPct), 2);
@@ -405,6 +415,302 @@ public class SchedulingReadService : ISchedulingReadService
             list.Add(t);
         }
         return list;
+    }
+
+    public const string NoOm = "Chưa phân công OM";
+    public const string NoAm = "Chưa phân công AM";
+
+    public async Task<AreaReportDto> GetAreaReportAsync(
+        DateOnly weekStart,
+        string? operationManager,
+        string? areaManager,
+        IReadOnlySet<string> allowedStoreCodes,
+        bool allStores,
+        CancellationToken cancellationToken = default)
+    {
+        var a = weekStart.AddDays(-49);
+        var weeks = Enumerable.Range(0, 8).Select(i => a.AddDays(7 * i).ToString("yyyy-MM-dd")).ToList();
+        var report = new AreaReportDto
+        {
+            WeekStart = weekStart.ToString("yyyy-MM-dd"),
+            Weeks = weeks,
+            TcphBandPct = _options.TcphBandPct
+        };
+        static string Key(object? d) => SchedulingValueFormatter.DateToString(d) ?? "";
+        static double? D(object? v) => SchedulingValueFormatter.ToDouble(v);
+        static int I(object? v) => v is null ? 0 : SchedulingValueFormatter.ToInt(v);
+
+        await using var conn = Connect();
+        await conn.OpenAsync(cancellationToken);
+
+        var org = (await conn.QueryAsync(new CommandDefinition(
+                "SELECT * FROM sched.vw_store_org", cancellationToken: cancellationToken)))
+            .Where(r => allStores || allowedStoreCodes.Contains((string)r.StoreCode))
+            .ToList();
+        string Om(dynamic r) => (string?)r.OperationManager ?? NoOm;
+        string Am(dynamic r) => (string?)r.AreaManager ?? NoAm;
+        report.Org = org
+            .GroupBy(r => (Om(r), Am(r)))
+            .Select(g => new AreaOrgOptionDto { OperationManager = g.Key.Item1, AreaManager = g.Key.Item2, StoreCount = g.Count() })
+            .OrderBy(o => o.OperationManager == NoOm).ThenBy(o => o.OperationManager)
+            .ThenBy(o => o.AreaManager == NoAm).ThenBy(o => o.AreaManager)
+            .ToList();
+
+        // no OM given: first assigned OM (opening the page stays fast); "*" = every store of the user
+        if (string.IsNullOrEmpty(operationManager))
+            operationManager = report.Org.FirstOrDefault()?.OperationManager;
+        if (operationManager == "*") operationManager = null;
+        report.OperationManager = operationManager;
+        var scope = org
+            .Where(r => string.IsNullOrEmpty(operationManager) || Om(r) == operationManager)
+            .Where(r => string.IsNullOrEmpty(areaManager) || Am(r) == areaManager)
+            .ToList();
+        var codes = scope.Select(r => (string)r.StoreCode).ToList();
+        if (codes.Count == 0) return report;
+
+        var p = new
+        {
+            c = codes,
+            a = a.ToDateTime(TimeOnly.MinValue),
+            w = weekStart.ToDateTime(TimeOnly.MinValue),
+            wEnd = weekStart.AddDays(6).ToDateTime(TimeOnly.MinValue)
+        };
+        var sk = (Func<dynamic, string>)(r => $"{(string)r.StoreCode}|{Key(r.WeekStart)}");
+
+        var sched = (await conn.QueryAsync(new CommandDefinition(
+                WeekSelect + " WHERE w.StoreCode IN @c AND w.WeekStart BETWEEN @a AND @w", p, cancellationToken: cancellationToken)))
+            .ToDictionary(sk);
+        var daily = (await conn.QueryAsync(new CommandDefinition(
+                """
+                SELECT StoreCode, WeekStart, COUNT(*) AS OpenDays, SUM(CAST(TcphInTarget AS INT)) AS DaysIn,
+                       SUM(RegularHours) AS Reg, SUM(TrainingHours) AS Train, SUM(TargetHoursMin) AS HMin, SUM(TargetHoursMax) AS HMax,
+                       SUM(NeededStaffHours) AS Needed, SUM(MissingStaffHours) AS Missing, SUM(HoursWithoutManager) AS NoMgr
+                FROM sched.vw_schedule_daily
+                WHERE StoreCode IN @c AND WeekStart BETWEEN @a AND @w AND DayStatus = N'Mở cửa'
+                GROUP BY StoreCode, WeekStart
+                """, p, cancellationToken: cancellationToken)))
+            .ToDictionary(sk);
+        var slots = (await conn.QueryAsync(new CommandDefinition(
+                "SELECT StoreCode, WeekStart, COUNT(*) AS Slots FROM sched.vw_schedule_hourly "
+                + "WHERE StoreCode IN @c AND WeekStart BETWEEN @a AND @w GROUP BY StoreCode, WeekStart",
+                p, cancellationToken: cancellationToken)))
+            .ToDictionary(sk);
+        var al = (await conn.QueryAsync(new CommandDefinition(
+                "SELECT StoreCode, WeekStart, SUM(Hours) AS H FROM sched.vw_schedule_roster "
+                + "WHERE StoreCode IN @c AND WeekStart BETWEEN @a AND @w AND DayType = N'Nghỉ phép' GROUP BY StoreCode, WeekStart",
+                p, cancellationToken: cancellationToken)))
+            .ToDictionary(sk);
+        var actual = (await conn.QueryAsync(new CommandDefinition(
+                """
+                SELECT StoreCode, DATEADD(day, -(DATEDIFF(day, '19000101', BusinessDate) % 7), BusinessDate) AS WeekStart,
+                       SUM(Tc) AS Tc, COUNT(DISTINCT BusinessDate) AS Days
+                FROM sched.vw_actual_tc_hourly
+                WHERE StoreCode IN @c AND BusinessDate BETWEEN @a AND @wEnd
+                GROUP BY StoreCode, DATEADD(day, -(DATEDIFF(day, '19000101', BusinessDate) % 7), BusinessDate)
+                """, p, cancellationToken: cancellationToken)))
+            .ToDictionary(sk);
+        // forecast of weeks without a schedule: latest run, opening hours of the store only (as the engine does)
+        var fcHourly = await conn.QueryAsync(new CommandDefinition(
+            """
+            WITH f AS (
+                SELECT store_id, week_start, hour, tc_p50, created_at,
+                       MAX(created_at) OVER (PARTITION BY store_id, week_start) AS latest
+                FROM sched.vw_engine_forecast
+                WHERE store_id IN @c AND week_start BETWEEN @a AND @w
+            )
+            SELECT store_id AS StoreCode, week_start AS WeekStart, hour AS Hour, SUM(tc_p50) AS Tc
+            FROM f WHERE created_at = latest
+            GROUP BY store_id, week_start, hour
+            """, p, cancellationToken: cancellationToken));
+        static int? Hour(object? t, bool ceil)
+        {
+            var v = SchedulingValueFormatter.TimeToString(t);
+            if (v is null || !TimeOnly.TryParse(v, out var x)) return null;
+            return ceil && x.Minute > 0 ? x.Hour + 1 : x.Hour;
+        }
+        var openHours = scope.ToDictionary(r => (string)r.StoreCode, r => (o: Hour(r.OpeningTime, false), c: Hour(r.ClosingTime, true)));
+        var forecast = new Dictionary<string, double>();
+        foreach (var f in fcHourly)
+        {
+            var (oh, ch) = openHours[(string)f.StoreCode];
+            var h = I(f.Hour);
+            if ((oh is not null && h < oh) || (ch is not null && h >= ch)) continue;
+            string k = sk(f);
+            forecast[k] = forecast.GetValueOrDefault(k) + (D(f.Tc) ?? 0);
+        }
+
+        static string StatusOf(dynamic? sc) =>
+            sc is null ? "Chưa có lịch"
+            : (string?)sc.Status != "Nháp" ? "Không xếp được"
+            : sc.StaleChangedAt is not null ? "Lịch cũ" : "Có lịch";
+
+        AreaStoreRowDto Build(dynamic st, string week)
+        {
+            var code = (string)st.StoreCode;
+            var k = $"{code}|{week}";
+            sched.TryGetValue(k, out var sc);
+            daily.TryGetValue(k, out var dy);
+            slots.TryGetValue(k, out var sl);
+            al.TryGetValue(k, out var lv);
+            actual.TryGetValue(k, out var ac);
+            var status = StatusOf(sc);
+            var ok = status is "Có lịch" or "Lịch cũ";
+            var reasons = new List<string>();
+            if (st.TcphTarget is null) reasons.Add("Thiếu TCPH target");
+            if (st.OpeningTime is null || st.ClosingTime is null) reasons.Add("Thiếu giờ mở cửa");
+            if (I(st.EmployeeCount) == 0) reasons.Add("Chưa có nhân viên Active");
+            if (!SchedulingValueFormatter.ToBool(st.HasForecast)) reasons.Add("Chưa có forecast");
+            var row = new AreaStoreRowDto
+            {
+                StoreCode = code,
+                StoreName = (string?)st.StoreName ?? "",
+                OperationManager = Om(st),
+                AreaManager = Am(st),
+                Region = st.Region,
+                ReadyToSchedule = SchedulingValueFormatter.ToBool(st.ReadyToSchedule),
+                NotReadyReason = reasons.Count == 0 ? null : string.Join("; ", reasons),
+                EmployeeCount = I(st.EmployeeCount),
+                Status = status,
+                CreatedAt = sc is null ? null : SchedulingValueFormatter.DateTimeToString(sc.CreatedAt),
+                CreatedBy = sc?.CreatedBy,
+                StaleChangedAt = sc is null ? null : SchedulingValueFormatter.DateTimeToString(sc.StaleChangedAt),
+                ManualEdits = sc is null ? 0 : I(sc.ManualEdits),
+                ErrorCount = sc is null ? 0 : I(sc.ErrorCount),
+                WarningCount = sc is null ? 0 : I(sc.WarningCount),
+                ForecastTc = ok ? D(sc!.ForecastTc) : forecast.TryGetValue(k, out var fc) ? Math.Round(fc, 1) : null,
+                ActualTc = ac is null ? null : D(ac.Tc),
+                ActualDays = ac is null ? 0 : I(ac.Days),
+                TcphTarget = sc is not null ? D(sc.TcphTarget) : D(st.TcphTarget)
+            };
+            if (ok)
+            {
+                row.LaborHours = D(sc!.LaborHours);
+                row.NsoHours = D(sc.NsoHours);
+                row.AlHours = lv is null ? 0 : D(lv.H);
+                row.Tcph = D(sc.WeeklyTcph);
+                row.TcphInTarget = sc.TcphInTarget is null ? null : SchedulingValueFormatter.ToBool(sc.TcphInTarget);
+                row.StaffCoveragePct = D(sc.StaffCoveragePct);
+                row.ManagerCoveragePct = D(sc.ManagerCoveragePct);
+                row.SkillCoveragePct = D(sc.SkillCoveragePct);
+                row.EstLaborCost = D(sc.EstLaborCost);
+                row.EstRevenue = D(sc.EstRevenue);
+                row.EstLaborCostPct = D(sc.EstLaborCostPct);
+                row.Slots = sl is null ? 0 : I(sl.Slots);
+                if (dy is not null)
+                {
+                    row.OpenDays = I(dy.OpenDays);
+                    row.DaysInTarget = I(dy.DaysIn);
+                    row.RegularHours = D(dy.Reg);
+                    row.TrainingHours = D(dy.Train);
+                    row.TargetHoursMin = D(dy.HMin);
+                    row.TargetHoursMax = D(dy.HMax);
+                    row.NeededStaffHours = I(dy.Needed);
+                    row.MissingStaffHours = I(dy.Missing);
+                    row.HoursWithoutManager = I(dy.NoMgr);
+                }
+                if (row.LaborHours is > 0 && row.ActualTc is { } act && row.ActualDays >= 7)
+                    row.ActualTcph = Math.Round(act / row.LaborHours.Value, 2);
+            }
+            if (row.TcphTarget is { } t)
+            {
+                row.TcphMin = Math.Round(t * (1 - _options.TcphBandPct), 2);
+                row.TcphMax = Math.Round(t * (1 + _options.TcphBandPct), 2);
+            }
+            return row;
+        }
+
+        var byWeek = weeks.ToDictionary(wk => wk, wk => scope.Select(st => Build(st, wk)).ToList());
+        var sel = byWeek[report.WeekStart];
+        for (var i = 0; i < sel.Count; i++)
+        {
+            var r = sel[i];
+            r.WeekStatus = weeks.Select(wk => byWeek[wk][i].Status).ToList();
+            r.MissingWeeks = r.WeekStatus.Count(s => s is "Chưa có lịch" or "Không xếp được");
+        }
+        report.Stores = sel
+            .OrderBy(r => r.OperationManager == NoOm).ThenBy(r => r.OperationManager)
+            .ThenBy(r => r.AreaManager == NoAm).ThenBy(r => r.AreaManager).ThenBy(r => r.StoreCode)
+            .ToList();
+
+        // area trend: totals of the stores; TCPH / target hours only over the scheduled stores
+        foreach (var wk in weeks)
+        {
+            var rows = byWeek[wk];
+            var done = rows.Where(r => r.LaborHours is not null).ToList();
+            var withFc = rows.Where(r => r.ForecastTc is not null).ToList();
+            var withAct = rows.Where(r => r.ActualTc is not null).ToList();
+            var t = new WeekTrendDto
+            {
+                WeekStart = wk,
+                StoreCount = rows.Count,
+                ScheduledStores = done.Count,
+                HasSchedule = done.Count > 0,
+                ForecastTc = withFc.Count == 0 ? null : Math.Round(withFc.Sum(r => r.ForecastTc!.Value), 1),
+                ActualTc = withAct.Count == 0 ? null : withAct.Sum(r => r.ActualTc!.Value),
+                // full week only when every store has 7 days of actual bills
+                ActualDays = withAct.Count == rows.Count ? rows.Min(r => r.ActualDays) : 0
+            };
+            if (done.Count > 0)
+            {
+                var fc = done.Sum(r => r.ForecastTc ?? 0);
+                var labor = done.Sum(r => r.LaborHours ?? 0);
+                t.ScheduledForecastTc = Math.Round(fc, 1);
+                t.LaborHours = labor;
+                t.RegularHours = done.Sum(r => r.RegularHours ?? 0);
+                t.TrainingHours = done.Sum(r => r.TrainingHours ?? 0);
+                t.NsoHours = done.Sum(r => r.NsoHours ?? 0);
+                t.AlHours = done.Sum(r => r.AlHours ?? 0);
+                t.TargetHoursMin = done.Sum(r => r.TargetHoursMin ?? 0);
+                t.TargetHoursMax = done.Sum(r => r.TargetHoursMax ?? 0);
+                t.Tcph = labor > 0 ? Math.Round(fc / labor, 2) : null;
+                // forecast-weighted harmonic mean = TC / hours needed at each store's target
+                var need = done.Where(r => r.TcphTarget is > 0).Sum(r => (r.ForecastTc ?? 0) / r.TcphTarget!.Value);
+                t.TcphTarget = need > 0 ? Math.Round(done.Where(r => r.TcphTarget is > 0).Sum(r => r.ForecastTc ?? 0) / need, 2) : null;
+                var cost = done.Where(r => r.EstLaborCost is not null).ToList();
+                t.EstLaborCost = cost.Count == 0 ? null : cost.Sum(r => r.EstLaborCost!.Value);
+                var rev = cost.Sum(r => r.EstRevenue ?? 0);
+                t.EstLaborCostPct = cost.Count == 0 || rev <= 0 ? null : Math.Round(100 * t.EstLaborCost!.Value / rev, 1);
+                var needed = done.Sum(r => r.NeededStaffHours);
+                t.StaffCoveragePct = needed > 0 ? Math.Round(100.0 * (needed - done.Sum(r => r.MissingStaffHours)) / needed, 1) : null;
+                if (done.All(r => r.ActualTc is not null && r.ActualDays >= 7) && labor > 0)
+                    t.ActualTcph = Math.Round(done.Sum(r => r.ActualTc!.Value) / labor, 2);
+                if (t.TcphTarget is { } tt)
+                {
+                    t.TcphMin = Math.Round(tt * (1 - _options.TcphBandPct), 2);
+                    t.TcphMax = Math.Round(tt * (1 + _options.TcphBandPct), 2);
+                }
+            }
+            report.Trend.Add(t);
+        }
+
+        var secondment = await conn.QueryAsync(new CommandDefinition(
+            """
+            SELECT * FROM sched.vw_secondment_hours
+            WHERE WeekStart = @w AND (HomeStore IN @c OR ReceivingStore IN @c)
+            ORDER BY HomeStore, ReceivingStore, WorkDate, EmployeeName
+            """, p, cancellationToken: cancellationToken));
+        report.Secondments = secondment.Select(r => new SecondmentHoursRowDto
+        {
+            WeekStart = Key(r.WeekStart),
+            WorkDate = Key(r.WorkDate),
+            Weekday = r.Weekday ?? "",
+            Direction = codes.Contains((string)r.HomeStore) && codes.Contains((string)r.ReceivingStore) ? "Trong khu vực"
+                : codes.Contains((string)r.HomeStore) ? "Cho mượn ra ngoài" : "Mượn từ ngoài",
+            HomeStore = r.HomeStore ?? "",
+            ReceivingStore = r.ReceivingStore ?? "",
+            EmployeeId = r.EmployeeId ?? "",
+            EmployeeName = r.EmployeeName ?? "",
+            Position = r.Position,
+            EmploymentType = r.EmploymentType,
+            ReceivingDayType = r.ReceivingDayType,
+            StartTime = SchedulingValueFormatter.TimeToString(r.StartTime),
+            EndTime = SchedulingValueFormatter.TimeToString(r.EndTime),
+            ShiftCode = r.ShiftCode,
+            Hours = D(r.Hours) ?? 0,
+            ReceivingScheduled = SchedulingValueFormatter.ToBool(r.ReceivingScheduled),
+            HomeScheduled = SchedulingValueFormatter.ToBool(r.HomeScheduled)
+        }).ToList();
+        return report;
     }
 
     public async Task<IReadOnlyList<SchedulingRunDto>> ListRunsAsync(
