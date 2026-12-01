@@ -23,7 +23,7 @@ from datetime import date
 from ..config import Config
 from ..issues import IssueLog
 from ..models import Employee
-from ..timeutil import WEEKDAYS, fmt_hhmm
+from ..timeutil import WEEKDAYS
 from .objective import Objective
 from .preflight import FIXED, PT, SPECIAL, Template, TemplateSet
 from .roster import DayDemand, DayState, Roster
@@ -54,7 +54,7 @@ class GreedyScheduler:
         self.issues = issues
         self.cal = swi.calendar
         self.store = swi.store
-        self.r = Roster(swi.employees, swi.busy, swi.calendar, swi.week_start, templates, cfg)
+        self.r = Roster(swi.employees, swi.busy, swi.calendar, swi.week_start, templates, cfg, prev_night=swi.prev_night)
         self.demand = build_day_demand(swi)
         self.obj = Objective(self.r, self.demand, cfg.tcph_priority)
         self.ops = self.cal.operating_hours
@@ -325,7 +325,7 @@ class GreedyScheduler:
 
     # ------------------------------------------------------------------ step 4
     def step4_pt_open_close(self) -> None:
-        r, cal, store = self.r, self.cal, self.store
+        r, store = self.r, self.store
         if store.is_24h:
             return
         for d in r.open_dates:

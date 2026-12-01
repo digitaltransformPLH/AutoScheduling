@@ -45,7 +45,7 @@ export function AdminLayout() {
     hasPermission(PermissionCodes.StoreConfigManage)
   const showDataInputs = showEmployees || showEmployeeAvailability || showStoreConfig
   const showOrganization = showStores || showAmOm
-  const showSystem = showUsers || showRoles
+  const showSystem = showUsers || showRoles || showSchedView
 
   return (
     <div className="admin-shell">
@@ -55,23 +55,9 @@ export function AdminLayout() {
           <p>Workforce Planning</p>
         </div>
 
-        {showSchedView && (
-          <nav className="admin-nav admin-nav-primary">
-            <NavLink to="/scheduling" end className={navClass}>
-              Tổng quan
-            </NavLink>
-          </nav>
-        )}
-
-        <AdminNavSection title="Xếp lịch tự động" show={showSchedView}>
+        <AdminNavSection title="Lịch làm việc" show={showSchedView}>
           <NavLink to="/scheduling/roster" className={navClass}>
             Roster tuần
-          </NavLink>
-          <NavLink to="/scheduling/secondment-hours" className={navClass}>
-            Giờ công mượn
-          </NavLink>
-          <NavLink to="/scheduling/runs" className={navClass}>
-            Lịch sử engine
           </NavLink>
         </AdminNavSection>
 
@@ -83,7 +69,7 @@ export function AdminLayout() {
           )}
           {showEmployees && showSchedView && (
             <NavLink to="/proficiency" className={navClass}>
-              Proficiency (skill)
+              Proficiency
             </NavLink>
           )}
           {showEmployeeAvailability && (
@@ -93,9 +79,15 @@ export function AdminLayout() {
           )}
           {showStoreConfig && (
             <NavLink to="/store-config" className={navClass}>
-              Cấu hình cửa hàng (OPS)
+              Cấu hình cửa hàng
             </NavLink>
           )}
+        </AdminNavSection>
+
+        <AdminNavSection title="Báo cáo" show={showSchedView}>
+          <NavLink to="/scheduling" end className={navClass}>
+            Tổng quan
+          </NavLink>
         </AdminNavSection>
 
         <AdminNavSection title="Tổ chức" show={showOrganization}>
@@ -120,6 +112,11 @@ export function AdminLayout() {
           {showRoles && (
             <NavLink to="/roles" className={navClass}>
               Vai trò & quyền
+            </NavLink>
+          )}
+          {showSchedView && (
+            <NavLink to="/scheduling/runs" className={navClass}>
+              Lịch sử engine
             </NavLink>
           )}
         </AdminNavSection>

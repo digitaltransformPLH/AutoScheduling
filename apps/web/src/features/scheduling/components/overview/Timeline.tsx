@@ -2,12 +2,12 @@
 // forecast TC per hour on top, headcount vs need at the bottom.
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import type { DaySummary, HourCoverage, RosterDay, ScheduleWeek } from '../../api/client'
-import { ddmm, fmt, fmtMillion, hhmm, isManagerPos, shortName, toMin } from '../../lib/format'
+import { ddmm, fmt, fmtMillion, hhmm, shortName, toMin } from '../../lib/format'
+import { groupOf } from '../../lib/rosterBoard'
 import { Pill } from '../Pill'
 
-const barClass = (r: RosterDay) =>
-  isManagerPos(r.position) && r.laborGroup !== 'Training' ? 'mgr'
-    : r.position === 'Barista Trainer' ? 'bt' : r.laborGroup !== 'Regular' ? 'special' : r.employmentType === 'FT' ? 'ft' : 'pt'
+// bar colour = group, same colours as the Roster tuần group headers (Manager / FT / PT / NSO Training / Hỗ trợ)
+const barClass = (r: RosterDay, store: string) => `tg-${groupOf(r, store)}`
 
 const TL_DESIGN_WIDTH = 1000
 
@@ -151,7 +151,7 @@ export function Timeline({ week, day, roster, hourly }: { week: ScheduleWeek; da
                   <span>{r.position} · {r.employmentType}{r.laborGroup !== 'Regular' ? ` · ${r.laborGroup}` : ''}{r.homeStore ? ` · mượn ${r.homeStore}` : ''}</span>
                 </div>
                 <div className="lane">
-                  <div className={`bar ${barClass(r)} ${r.homeStore ? 'borrowed' : ''}`} style={{ left: x(r.s), width: `${((r.e - r.s) / span) * 100}%` }}
+                  <div className={`bar ${barClass(r, week.storeCode)}`} style={{ left: x(r.s), width: `${((r.e - r.s) / span) * 100}%` }}
                     title={`${r.employeeName} · ${r.startTime}–${r.endTime} · mã ca ${r.shiftCode ?? '—'}${r.note ? ` · ${r.note}` : ''}${r.skillNote ? ` · thiếu skill: ${r.skillNote}` : ''}`}>
                     <b>{shortName(r.employeeName)}</b>
                     <span className="t">{r.startTime}–{r.endTime} · {fmt((r.e - r.s) / 60)}h</span>
@@ -166,10 +166,20 @@ export function Timeline({ week, day, roster, hourly }: { week: ScheduleWeek; da
             ))}
           </div>
           <div className="tl-count">
+            <em className="tl-lab">Xếp / cần</em>
             {hours.map((h) => (
               <span key={h.slot} style={{ left: x(h.slot * 60 + 30), color: h.status === 'Đủ người' ? 'var(--brand)' : h.status === 'Dư người' ? '#1f4b63' : 'var(--rust)' }}
                 title={`${h.timeSlot} · xếp ${h.scheduledStaff} / cần ${h.neededStaff}`}>
                 {h.scheduledStaff}/{h.neededStaff}
+              </span>
+            ))}
+          </div>
+          <div className="tl-count tl-tcph">
+            <em className="tl-lab">TCPH</em>
+            {hours.map((h) => (
+              <span key={h.slot} style={{ left: x(h.slot * 60 + 30) }}
+                title={`${h.timeSlot} · TC dự báo ${fmt(h.forecastTc, 1)} ÷ ${h.scheduledStaff} người`}>
+                {h.scheduledStaff ? fmt(h.forecastTc / h.scheduledStaff, 1) : '—'}
               </span>
             ))}
           </div>

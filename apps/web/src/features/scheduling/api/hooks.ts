@@ -5,11 +5,14 @@ import type {
   ForecastWeek,
   Meta,
   Overview,
+  RosterBoard,
   Run,
   RunRequest,
   ScheduleWeek,
-  SecondmentHours,
+  ShiftEditRequest,
+  ShiftEditResult,
   StoreItem,
+  WeekTrend,
 } from './client'
 import { getJson, sendJson } from './client'
 
@@ -63,14 +66,25 @@ export function useOverview(store: string | null, week: string | null) {
   })
 }
 
-export function useSecondmentHours(store: string | null, week: string | null) {
+export function useRosterBoard(store: string | null, week: string | null) {
   const v = useDataVersion()
   return useQuery({
-    queryKey: ['sched', 'secondment-hours', { store, week }, v],
-    queryFn: () => getJson<Envelope<SecondmentHours>>('/secondment-hours', { store, week }),
+    queryKey: ['sched', 'roster-board', { store, week }, v],
+    queryFn: () => getJson<Envelope<RosterBoard>>(`/schedules/${store}/${week}/board`),
     select: (r) => r.data,
     enabled: !!store && !!week,
     placeholderData: keepPreviousData,
+    retry: (n, e: unknown) => !(e instanceof ApiError && e.status === 404) && n < 1,
+  })
+}
+
+export function useWeeklyTrend(store: string | null, week: string | null) {
+  const v = useDataVersion()
+  return useQuery({
+    queryKey: ['sched', 'trend', { store, week }, v],
+    queryFn: () => getJson<Envelope<WeekTrend[]>>(`/schedules/${store}/${week}/trend`),
+    select: (r) => r.data,
+    enabled: !!store && !!week,
   })
 }
 
@@ -89,5 +103,14 @@ export function useStartRun() {
   return useMutation({
     mutationFn: (req: RunRequest) => sendJson<Envelope<Run>>('/runs', req),
     onSuccess: () => qc.invalidateQueries({ queryKey: ['sched', 'runs'] }),
+  })
+}
+
+/** Sửa ca tay (ghi thẳng vào lịch trong DB, không chạy lại engine); dữ liệu tự tải lại qua dataVersion. */
+export function useEditShift(store: string | null, week: string | null) {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (req: ShiftEditRequest) => sendJson<ShiftEditResult>(`/schedules/${store}/${week}/shifts`, req),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['sched'] }),
   })
 }

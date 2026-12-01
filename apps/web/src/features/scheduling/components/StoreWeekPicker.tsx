@@ -1,6 +1,6 @@
 // Store + week selectors shared by the pages (state on the URL), plus "Tạo lịch" (engine run) and File 2 export.
 import { DownloadOutlined, ThunderboltOutlined } from '@ant-design/icons'
-import { Button, Select, Space, Tooltip, message } from 'antd'
+import { Button, Modal, Select, Space, Tooltip, message } from 'antd'
 import { useEffect, useMemo, useRef } from 'react'
 import { fileUrl } from '../api/client'
 import { useAuth } from '../../auth/AuthContext'
@@ -58,8 +58,25 @@ export function StoreWeekPicker({ showActions = true, showWeek = true, readyOnly
     }
   }, [runs.data])
 
-  const hasSchedule = !!schedules.data?.some((s) => s.weekStart === week)
+  const current = schedules.data?.find((s) => s.weekStart === week)
+  const hasSchedule = !!current
   const run = () => {
+    if (!store || !week) return
+    const manual = current?.manualEdits ?? 0
+    if (manual > 0) {
+      Modal.confirm({
+        title: 'Tạo lại lịch sẽ thay toàn bộ lịch tuần này',
+        content: `Tuần này có ${manual} ngày đã sửa ca bằng tay; các chỉnh sửa này sẽ mất sau khi engine tạo lại lịch.`,
+        okText: 'Vẫn tạo lại',
+        okButtonProps: { danger: true },
+        cancelText: 'Không',
+        onOk: startRun,
+      })
+      return
+    }
+    startRun()
+  }
+  const startRun = () => {
     if (!store || !week) return
     start.mutate({ storeCode: store, weekStart: week }, {
       onSuccess: (r) => { lastRunId.current = r.data.runId; message.info(`Đang xếp lịch store ${store}…`) },

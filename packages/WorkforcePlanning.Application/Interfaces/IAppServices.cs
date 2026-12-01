@@ -251,6 +251,18 @@ public interface ISchedulingReadService
 
     Task<SchedulingRunDto?> GetRunAsync(int runId, CancellationToken cancellationToken = default);
 
+    /// <summary>Roster tuần board extras: weather, day events, actual TC, proficiency, month hours, previous week.</summary>
+    Task<RosterBoardDto> GetRosterBoardAsync(
+        string storeCode,
+        DateOnly weekStart,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>Weekly trend of a store: weeks [week - 11, week + 4] that have a schedule, a forecast or actual bills.</summary>
+    Task<IReadOnlyList<WeekTrendDto>> GetWeeklyTrendAsync(
+        string storeCode,
+        DateOnly weekStart,
+        CancellationToken cancellationToken = default);
+
     /// <summary>Hours lent / borrowed by a store in a week (sched.vw_secondment_hours).</summary>
     Task<SecondmentHoursDto> GetSecondmentHoursAsync(
         string storeCode,
@@ -263,6 +275,14 @@ public interface ISchedulingRunService
     Task<SchedulingRunDto> StartRunAsync(
         StartSchedulingRunRequest request,
         string requestedByEmail,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>Manual shift edit on a stored roster (Python recomputes coverage / KPI, no optimiser run).</summary>
+    Task<ShiftEditResultDto> EditShiftAsync(
+        string storeCode,
+        DateOnly weekStart,
+        ShiftEditRequest request,
+        string editedByEmail,
         CancellationToken cancellationToken = default);
 }
 

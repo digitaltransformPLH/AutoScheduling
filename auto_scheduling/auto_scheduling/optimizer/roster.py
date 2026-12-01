@@ -4,7 +4,7 @@ and per-day coverage snapshots used by the objective and the greedy steps.
 from __future__ import annotations
 
 from collections import defaultdict
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import date, timedelta
 
 from ..calendar import StoreCalendar
@@ -47,7 +47,7 @@ class DayState:
 
 class Roster:
     def __init__(self, employees: list[Employee], busy: list[BusyBlock], cal: StoreCalendar, week_start: date,
-                 templates: TemplateSet, cfg: Config):
+                 templates: TemplateSet, cfg: Config, prev_night: frozenset[str] | None = None):
         self.cal = cal
         self.store = cal.store
         self.cfg = cfg
@@ -79,6 +79,8 @@ class Roster:
             if e.is_borrowed:
                 self.not_here[e.employee_id] = {d for d in self.dates if d.weekday() not in (e.borrowed_weekdays or frozenset())}
         self.morning_cutoff = parse_hhmm(cfg.morning_shift_cutoff) or 12 * 60
+        # H17 across the week boundary (24h stores): who worked the previous Sunday overnight; None = unknown
+        self.prev_night = prev_night
         self._state_cache: dict[date, DayState] = {}
 
     # ------------------------------------------------------------------ queries
@@ -120,6 +122,8 @@ class Roster:
         return False
 
     def night_before(self, emp_id: str, d: date) -> bool:
+        if d == self.week_start:                  # previous week's Sunday (stored roster)
+            return bool(self.prev_night) and emp_id in self.prev_night
         prev = self.shift_of(emp_id, d - timedelta(days=1))
         return prev is not None and prev.crosses_midnight
 

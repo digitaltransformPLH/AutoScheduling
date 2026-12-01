@@ -86,6 +86,9 @@ class StoreWeekInput:
     proficiency: dict[str, dict[str, int]] | None = None   # None = no Proficiency source (file mode): skill check skipped
     labor_rate: LaborRate | None = None                    # sched.labor_cost_rate (None = no estimate)
     labor_weights: dict[str, float] = field(default_factory=dict)
+    # 24h stores, H17 across the week boundary: employees whose previous-week Sunday shift crosses midnight;
+    # None = previous week's roster not known (file mode / no stored roster)
+    prev_night: frozenset[str] | None = None
 
 
 @dataclass
@@ -191,6 +194,7 @@ def prepare_store_week(store_id: str, week_start: date, cfg: Config, paths: Inpu
                                  for d, h in zip(forecast_frame["forecast_date"], forecast_frame["hour"], strict=True)]
             issues.info("FORECAST_REPLACED_BY_ACTUAL", "back-test: forecast replaced by actual TC (scenario C)")
         src_label = "SQL Server" + (f" (lịch bận tuần {availability_week})" if availability_week != week_start else "")
+        prev_night = load_prev_night(engine, store_id, week_start) if store is not None and store.is_24h else None
     else:
         if paths.shift_codes is None:
             raise ValueError("file source needs InputPaths.shift_codes (CSV); the platform reads dbo.dim_shift_code")
@@ -200,6 +204,7 @@ def prepare_store_week(store_id: str, week_start: date, cfg: Config, paths: Inpu
         employees = load_employees(emp_src, issues, store_id=store_id)
         busy = load_busy(busy_src, employees, issues, store_id=store_id)
         forecast_frame = read_forecast(paths.forecast)
+        prev_night = None
     if store is None:
         return None, issues
     if forecast_frame is None:
@@ -221,8 +226,27 @@ def prepare_store_week(store_id: str, week_start: date, cfg: Config, paths: Inpu
         store=store, calendar=cal, week_start=week_start, employees=employees, busy=busy,
         shift_codes=shift_codes, demand=demand, daily=daily, peak_windows=week_peak_windows(demand, cfg, store.min_staff_per_slot),
         employee_source=src_label, availability_week=availability_week, proficiency=proficiency,
-        labor_rate=labor_rate, labor_weights=labor_weights,
+        labor_rate=labor_rate, labor_weights=labor_weights, prev_night=prev_night,
     ), issues
+
+
+def load_prev_night(engine, store_id: str, week_start: date) -> frozenset[str] | None:
+    """24h store, H17 across the week boundary: employees whose stored shift on the previous Sunday crosses midnight.
+    None when the previous week has no stored roster."""
+    from datetime import timedelta
+
+    from sqlalchemy import text
+
+    prev = week_start - timedelta(days=7)
+    with engine.connect() as conn:
+        if not conn.execute(text("SELECT COUNT(*) FROM sched.ScheduleWeeks WHERE StoreCode = :s AND WeekStart = :w"),
+                            {"s": store_id, "w": prev}).scalar():
+            return None
+        rows = conn.execute(text(
+            "SELECT EmployeeId FROM sched.ScheduleRoster WHERE StoreCode = :s AND WeekStart = :w AND WorkDate = :d "
+            "AND DayType = N'Làm' AND StartTime IS NOT NULL AND EndTime IS NOT NULL "
+            "AND EndTime < StartTime AND EndTime <> '00:00'"), {"s": store_id, "w": prev, "d": week_start - timedelta(days=1)})
+        return frozenset(str(r[0]) for r in rows)
 
 
 def borrowed_employees(secondments, store_id: str, issues: IssueLog) -> list[Employee]:
@@ -273,6 +297,16 @@ def run_store_week(store_id: str, week_start: date, cfg: Config, paths: InputPat
         return res
 
     roster = optimise(swi, res.templates, cfg, issues)                                 # 6.4
+    evaluate_roster(res, roster, cfg, sql_inputs=isinstance(paths, SqlSource))
+
+    if write_outputs:
+        _write_outputs(res, cfg, out_dir, export_file2)
+    return res
+
+
+def evaluate_roster(res: RunResult, roster, cfg: Config, sql_inputs: bool = True) -> RunResult:
+    """Validation + outputs + KPI of a roster (engine result or a roster rebuilt from the DB after a manual edit)."""
+    swi, issues, store_id = res.swi, res.issues, res.store_id
     validate_roster(roster, swi.shift_codes, cfg, issues)                              # 6.1 / 8
     res.roster = roster
     res.schedule = build_schedule(roster, swi.shift_codes, cfg)                        # 7.1
@@ -286,42 +320,44 @@ def run_store_week(store_id: str, week_start: date, cfg: Config, paths: InputPat
         for key, col in (("ft", "est_ft_cost"), ("pt", "est_pt_cost"), ("total", "est_labor_cost"), ("revenue", "est_revenue"),
                          ("pct", "est_labor_cost_pct")):
             res.daily_kpi[col] = [res.labor_cost.days.get(d, {}).get(key) for d in res.daily_kpi["date"]]
-    elif isinstance(paths, SqlSource):
+    elif sql_inputs:
         issues.info("LABOR_COST_RATE_MISSING", f"no labor cost rate for store {store_id} (sched.labor_cost_rate): cost estimate skipped")
     res.grid = roster_grid(roster, cfg)
     res.kpi = compute_kpi(res.coverage, res.schedule, res.daily_kpi, swi.store, issues)
     res.kpi.skill_coverage_pct = res.skills.coverage_pct
     res.validation_issues = build_validation_issues(issues)
-
-    if write_outputs:
-        out = out_dir or (REPORTS_DIR / f"schedule_{store_id}_{week_start:%Y%m%d}")
-        out.mkdir(parents=True, exist_ok=True)
-        res.out_dir = out
-        for name, df in (("schedule", res.schedule), ("slot_coverage", res.coverage), ("daily_kpi", res.daily_kpi),
-                         ("validation_issues", res.validation_issues), ("roster_grid", res.grid)):
-            p = out / f"{name}.csv"
-            df.to_csv(p, index=False, encoding="utf-8-sig")
-            res.files[name] = p
-        kpi_path = out / "kpi.json"
-        kpi_path.write_text(json.dumps({**res.kpi.as_dict(), "recommendations": res.kpi.recommendations}, default=str, indent=2, ensure_ascii=False),
-                            encoding="utf-8")
-        res.files["kpi"] = kpi_path
-        res.files["review"] = write_review_workbook(out / f"review_{store_id}_{week_start:%Y%m%d}.xlsx", res.grid, res.coverage,
-                                                   res.daily_kpi, res.validation_issues, res.kpi.as_dict(), res.kpi.recommendations,
-                                                   res.schedule)
-        if export_file2:
-            if not can_publish(cfg):
-                issues.warning("FILE2_EXPORT_BACKTEST", "File 2 written in back-test mode (allow_past_weeks) for review only; publishing is blocked")
-            missing: list[str] = []
-            p, errs = write_attendance_file(res.schedule, swi.employees, swi.store, week_start, swi.shift_codes, cfg, out,
-                                           away=res.roster.away if res.roster is not None else None, missing=missing)
-            for m in missing:
-                issues.warning("FILE2_SUPPORT_SHIFT_MISSING", f"File 2 để trống ngày đi hỗ trợ: {m}")
-            if p is not None:
-                res.files["file2"] = p
-            else:
-                res.file2_errors = errs
-                issues.critical("FILE2_BLOCKED", "File 2 not written: " + format_errors(errs))
-            res.validation_issues = build_validation_issues(issues)
-            res.validation_issues.to_csv(res.files["validation_issues"], index=False, encoding="utf-8-sig")
     return res
+
+
+def _write_outputs(res: RunResult, cfg: Config, out_dir: Path | None, export_file2: bool) -> None:
+    swi, issues, store_id, week_start = res.swi, res.issues, res.store_id, res.week_start
+    out = out_dir or (REPORTS_DIR / f"schedule_{store_id}_{week_start:%Y%m%d}")
+    out.mkdir(parents=True, exist_ok=True)
+    res.out_dir = out
+    for name, df in (("schedule", res.schedule), ("slot_coverage", res.coverage), ("daily_kpi", res.daily_kpi),
+                     ("validation_issues", res.validation_issues), ("roster_grid", res.grid)):
+        p = out / f"{name}.csv"
+        df.to_csv(p, index=False, encoding="utf-8-sig")
+        res.files[name] = p
+    kpi_path = out / "kpi.json"
+    kpi_path.write_text(json.dumps({**res.kpi.as_dict(), "recommendations": res.kpi.recommendations}, default=str, indent=2, ensure_ascii=False),
+                        encoding="utf-8")
+    res.files["kpi"] = kpi_path
+    res.files["review"] = write_review_workbook(out / f"review_{store_id}_{week_start:%Y%m%d}.xlsx", res.grid, res.coverage,
+                                               res.daily_kpi, res.validation_issues, res.kpi.as_dict(), res.kpi.recommendations,
+                                               res.schedule)
+    if export_file2:
+        if not can_publish(cfg):
+            issues.warning("FILE2_EXPORT_BACKTEST", "File 2 written in back-test mode (allow_past_weeks) for review only; publishing is blocked")
+        missing: list[str] = []
+        p, errs = write_attendance_file(res.schedule, swi.employees, swi.store, week_start, swi.shift_codes, cfg, out,
+                                       away=res.roster.away if res.roster is not None else None, missing=missing)
+        for m in missing:
+            issues.warning("FILE2_SUPPORT_SHIFT_MISSING", f"File 2 để trống ngày đi hỗ trợ: {m}")
+        if p is not None:
+            res.files["file2"] = p
+        else:
+            res.file2_errors = errs
+            issues.critical("FILE2_BLOCKED", "File 2 not written: " + format_errors(errs))
+        res.validation_issues = build_validation_issues(issues)
+        res.validation_issues.to_csv(res.files["validation_issues"], index=False, encoding="utf-8-sig")

@@ -28,11 +28,6 @@
   opacity: 0.72;
 }
 
-.admin-nav-primary {
-  margin-bottom: 4px;
-}
-
-.admin-nav-primary + .admin-menu-block,
 .admin-menu-block + .admin-menu-block {
   margin-top: 4px;
   padding-top: 12px;

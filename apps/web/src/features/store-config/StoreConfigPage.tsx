@@ -84,7 +84,7 @@ export function StoreConfigPage() {
     <>
       <div className="pl-admin-shell">
         <div className="pl-admin-toolbar">
-          <h3>Cấu hình cửa hàng (OPS)</h3>
+          <h3>Cấu hình cửa hàng</h3>
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
             <button
               type="button"

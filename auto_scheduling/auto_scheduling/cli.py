@@ -390,6 +390,49 @@ def _cmd_labor_rates(args) -> int:
     return 0
 
 
+def _cmd_weather(args) -> int:
+    """Open-Meteo daily weather for the cities of the stores -> sched.weather_daily (Roster tuần page, display only)."""
+    import getpass
+    from datetime import date, timedelta
+
+    from sqlalchemy import bindparam, text
+
+    from .backtest.actuals import _bump, _now_vn
+    from .db import get_engine
+    from .etl.weather import city_coords, fetch_city, write_weather
+
+    today = date.today()
+    d0 = to_date(args.date_from) if args.date_from else today - timedelta(days=today.weekday() + 42)
+    d1 = to_date(args.date_to) if args.date_to else today + timedelta(days=15)
+    stores = [s.strip() for s in (args.stores or "").split(",") if s.strip()]
+    eng = get_engine()
+    with eng.connect() as conn:
+        if stores:
+            res = conn.execute(text("SELECT StoreCode, City FROM dbo.dim_store_detail WHERE StoreCode IN :s").bindparams(
+                bindparam("s", expanding=True)), {"s": stores})
+        else:  # stores that can be / have been scheduled
+            res = conn.execute(text("SELECT d.StoreCode, d.City FROM dbo.dim_store_detail d JOIN sched.vw_store_list l "
+                                    "ON l.StoreCode = d.StoreCode WHERE l.ReadyToSchedule = 1 OR l.ScheduledWeeks > 0"))
+        cities = sorted({(r[1] or "").strip() for r in res if (r[1] or "").strip()})
+    unknown = [c for c in cities if city_coords(c) is None]
+    for c in unknown:
+        print(f"! chưa có tọa độ cho tỉnh/thành {c!r} (thêm vào CITY_COORDS trong etl/weather.py)")
+    rows = []
+    for c in (c for c in cities if c not in unknown):
+        got = fetch_city(c, d0, d1, today)
+        rows += got
+        print(f"{c}: {len(got)} ngày ({d0} → {min(d1, today + timedelta(days=15))})")
+    if args.dry_run:
+        print(f"[thử] {len(rows)} dòng, không ghi DB")
+        return 0
+    user = args.user or getpass.getuser()
+    with eng.begin() as conn:
+        n = write_weather(conn, rows, user, _now_vn())
+        _bump(conn, user, f"weather_daily {n} rows")
+    print(f"đã ghi {n} dòng vào sched.weather_daily ({len(cities) - len(unknown)} tỉnh/thành)")
+    return 0 if not unknown else 2
+
+
 def main(argv: list[str] | None = None) -> int:
     for stream in (sys.stdout, sys.stderr):
         if hasattr(stream, "reconfigure"):
@@ -465,6 +508,14 @@ def main(argv: list[str] | None = None) -> int:
     lr.add_argument("--user", default=None, help="LoadedBy (email)")
     lr.add_argument("--dry-run", action="store_true", help="chỉ tính và in, không ghi DB")
     lr.set_defaults(func=_cmd_labor_rates)
+
+    we = sub.add_parser("weather", help="thời tiết theo ngày (Open-Meteo) cho tỉnh/thành của các store -> sched.weather_daily")
+    we.add_argument("--stores", default=None, help="mặc định: store đã/đang xếp lịch được")
+    we.add_argument("--from", dest="date_from", default=None, help="mặc định: thứ Hai 6 tuần trước")
+    we.add_argument("--to", dest="date_to", default=None, help="mặc định: hôm nay + 15 ngày (giới hạn của API dự báo)")
+    we.add_argument("--user", default=None, help="LoadedBy (email)")
+    we.add_argument("--dry-run", action="store_true", help="chỉ gọi API và in, không ghi DB")
+    we.set_defaults(func=_cmd_weather)
 
     tt = sub.add_parser("backtest-template", help="Excel mẫu để điền TC thực tế theo giờ (kèm forecast tham khảo)")
     tt.add_argument("--stores", required=True)

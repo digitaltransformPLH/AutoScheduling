@@ -122,4 +122,12 @@ def validate_roster(r: Roster, codes: ShiftCodeTable, cfg: Config, issues: Issue
                 if nxt is not None and nxt.start_min < cutoff:
                     issues.critical("MORNING_AFTER_NIGHT_SHIFT", f"H17 {eid}: night shift {d} then morning shift {nxt.date} {nxt.start_hhmm}",
                                     employee_id=eid, date=nxt.date)
-        issues.warning("PREVIOUS_WEEK_OVERFLOW_MISSING", "24h store: previous week's Sunday overnight roster not available; Monday 00:00-06:00 treated as uncovered")
+        if r.prev_night is None:
+            issues.warning("PREVIOUS_WEEK_OVERFLOW_MISSING", "24h store: previous week's Sunday overnight roster not available; "
+                           "Monday 00:00-06:00 treated as uncovered and H17 not checked across the week boundary")
+        else:
+            for eid in r.prev_night:
+                mon = r.shift_of(eid, r.week_start)
+                if mon is not None and mon.start_min < cutoff:
+                    issues.critical("MORNING_AFTER_NIGHT_SHIFT", f"H17 {eid}: night shift on the previous Sunday then morning shift "
+                                    f"{mon.date} {mon.start_hhmm}", employee_id=eid, date=mon.date)

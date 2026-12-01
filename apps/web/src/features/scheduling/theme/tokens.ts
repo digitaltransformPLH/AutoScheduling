@@ -26,16 +26,7 @@ export const plh = {
 export const fontFamily = 'Manrope, "Segoe UI", Arial, sans-serif'
 export const titleFont = fontFamily
 
-// hourly coverage status (values come from the DB in Vietnamese)
-export const coverageColors: Record<string, { bg: string; fg: string }> = {
-  'Đủ người': { bg: plh.tintGreen, fg: plh.green },
-  'Dư người': { bg: plh.over, fg: plh.overText },
-  'Thiếu người': { bg: plh.tintPink, fg: plh.rust },
-  'Thiếu quản lý': { bg: plh.rust, fg: '#fff' },
-}
-
 export const assessmentTone: Record<string, 'good' | 'warn' | 'bad'> = { Tốt: 'good', 'Cần chú ý': 'warn', 'Rủi ro cao': 'bad' }
-export const severityTone: Record<string, 'bad' | 'warn' | 'good'> = { Lỗi: 'bad', 'Cảnh báo': 'warn', 'Gợi ý': 'good' }
 
 export const antdTheme: ThemeConfig = {
   token: {

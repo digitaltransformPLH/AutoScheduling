@@ -79,6 +79,8 @@ public class ScheduleWeekDto
     /// <summary>Forecast TC x average ticket (VND).</summary>
     public double? EstRevenue { get; set; }
     public double? EstLaborCostPct { get; set; }
+    /// <summary>Days edited by hand (lost when the engine re-runs the week).</summary>
+    public int ManualEdits { get; set; }
 }
 
 public class DaySummaryDto
@@ -153,6 +155,30 @@ public class RosterDayDto
     public string? SkillNote { get; set; }
     /// <summary>Slot start hours of those gaps, e.g. "8,9,10" (red dots on the timeline).</summary>
     public string? SkillGapSlots { get; set; }
+    /// <summary>Day edited by hand on the Roster tuần page (an engine re-run replaces it).</summary>
+    public bool IsManual { get; set; }
+    public string? EditedBy { get; set; }
+    public string? EditedAt { get; set; }
+}
+
+/// <summary>Manual shift edit: "set" = add / move the shift of an employee on a day, "off" = remove it (-> OFF).</summary>
+public class ShiftEditRequest
+{
+    public string EmployeeId { get; set; } = string.Empty;
+    public string WorkDate { get; set; } = string.Empty;
+    public string Action { get; set; } = "set";
+    public string? StartTime { get; set; }
+    public string? EndTime { get; set; }
+    public string? Note { get; set; }
+}
+
+public class ShiftEditResultDto
+{
+    public bool Ok { get; set; }
+    public string Message { get; set; } = string.Empty;
+    /// <summary>Rule warnings for that employee / day after the edit (Vietnamese).</summary>
+    public List<string> Warnings { get; set; } = new();
+    public double? WeeklyTcph { get; set; }
 }
 
 public class ScheduleIssueDto
@@ -235,4 +261,89 @@ public class SecondmentHoursDto
     public int LentDays { get; set; }
     public int BorrowedDays { get; set; }
     public List<SecondmentHoursRowDto> Rows { get; set; } = new();
+}
+/// <summary>Extra data for the Roster tuần page (Palexy-style board): weather, day events, actual TC, skills, month hours.</summary>
+public class RosterBoardDto
+{
+    public List<BoardDayDto> Days { get; set; } = new();
+    /// <summary>Actual TC per hour (sched.actual_tc_hourly); empty when not loaded yet.</summary>
+    public List<BoardActualHourDto> ActualHourly { get; set; } = new();
+    public List<BoardEmployeeDto> Employees { get; set; } = new();
+    /// <summary>Payroll period (26 -> 25) holding the week's Thursday, yyyy-MM-dd.</summary>
+    public string PeriodStart { get; set; } = string.Empty;
+    public string PeriodEnd { get; set; } = string.Empty;
+    public BoardPrevWeekDto? PrevWeek { get; set; }
+}
+
+public class BoardDayDto
+{
+    public string WorkDate { get; set; } = string.Empty;
+    /// <summary>Forecast day type (NORMAL / MEGA = double day / SOCIAL / HOLIDAY ...) and event key, from forecast_tc_hourly.</summary>
+    public string? DayType { get; set; }
+    public string? EventKey { get; set; }
+    public double? ActualTc { get; set; }
+    public int? WeatherCode { get; set; }
+    public double? TempMax { get; set; }
+    public double? TempMin { get; set; }
+    public double? PrecipMm { get; set; }
+    public int? PrecipProbMax { get; set; }
+}
+
+public class BoardActualHourDto
+{
+    public string WorkDate { get; set; } = string.Empty;
+    public int Hour { get; set; }
+    public double Tc { get; set; }
+}
+
+public class BoardEmployeeDto
+{
+    public string EmployeeId { get; set; } = string.Empty;
+    /// <summary>Proficiency levels (1-3, null = chưa đánh giá) of the 6 stations.</summary>
+    public int? TeaCoffee { get; set; }
+    public int? Topping { get; set; }
+    public int? Bread { get; set; }
+    public int? Cashier { get; set; }
+    public int? Lobby { get; set; }
+    public int? Presenter { get; set; }
+    /// <summary>dbo.dim_employee.Id (Employees / Proficiency APIs); null when not found.</summary>
+    public int? EmployeeDbId { get; set; }
+    /// <summary>Paid hours (work + AL) / working days / AL days in this store's schedules of the payroll period
+    /// (weeks not scheduled yet count 0; PeriodWeeks = scheduled weeks found).</summary>
+    public double PeriodHours { get; set; }
+    public int PeriodDays { get; set; }
+    public int PeriodAlDays { get; set; }
+    public int PeriodWeeks { get; set; }
+}
+
+public class BoardPrevWeekDto
+{
+    public string WeekStart { get; set; } = string.Empty;
+    public double? WeeklyTcph { get; set; }
+    public double? LaborHours { get; set; }
+    public double? ForecastTc { get; set; }
+}
+
+/// <summary>One week of the store trend (Palexy-style weekly charts: TPLH, scheduled paid labor hours, transactions).</summary>
+public class WeekTrendDto
+{
+    public string WeekStart { get; set; } = string.Empty;
+    public bool HasSchedule { get; set; }
+    /// <summary>Forecast TC in opening hours (schedule value when the week is scheduled, else latest forecast run tc_p50).</summary>
+    public double? ForecastTc { get; set; }
+    /// <summary>Actual bills (sched.actual_tc_hourly); ActualDays &lt; 7 = partial week.</summary>
+    public double? ActualTc { get; set; }
+    public int ActualDays { get; set; }
+    /// <summary>Scheduled Regular + Training hours (TCPH base), NSO hours, paid leave (AL) hours.</summary>
+    public double? LaborHours { get; set; }
+    public double? NsoHours { get; set; }
+    public double? AlHours { get; set; }
+    public double? TargetHoursMin { get; set; }
+    public double? TargetHoursMax { get; set; }
+    public double? Tcph { get; set; }
+    /// <summary>Actual TC / scheduled labor hours (only full actual weeks).</summary>
+    public double? ActualTcph { get; set; }
+    public double? TcphTarget { get; set; }
+    public double? TcphMin { get; set; }
+    public double? TcphMax { get; set; }
 }

@@ -68,6 +68,8 @@ export type ScheduleWeek = {
   /** TC dự báo x giá trị bill bình quân */
   estRevenue?: number | null
   estLaborCostPct?: number | null
+  /** số ngày sửa ca tay (mất khi engine tạo lại lịch) */
+  manualEdits?: number
 }
 
 export type DaySummary = {
@@ -139,37 +141,22 @@ export type RosterDay = {
   skillNote?: string | null
   /** giờ bắt đầu các slot thiếu skill, vd "8,9,10" */
   skillGapSlots?: string | null
+  /** ngày sửa tay trên Roster tuần */
+  isManual?: boolean
+  editedBy?: string | null
+  editedAt?: string | null
 }
 
-export type SecondmentHoursRow = {
-  weekStart: string
-  workDate: string
-  weekday: string
-  direction: 'Cho mượn' | 'Mượn về' | string
-  homeStore: string
-  receivingStore: string
+export type ShiftEditRequest = {
   employeeId: string
-  employeeName: string
-  position?: string | null
-  employmentType?: string | null
-  receivingDayType?: string | null
+  workDate: string
+  action: 'set' | 'off'
   startTime?: string | null
   endTime?: string | null
-  shiftCode?: string | null
-  hours: number
-  receivingScheduled: boolean
-  homeScheduled: boolean
+  note?: string | null
 }
 
-export type SecondmentHours = {
-  storeCode: string
-  weekStart: string
-  lentHours: number
-  borrowedHours: number
-  lentDays: number
-  borrowedDays: number
-  rows: SecondmentHoursRow[]
-}
+export type ShiftEditResult = { ok: boolean; message: string; warnings: string[]; weeklyTcph?: number | null }
 
 export type Issue = {
   severity: string
@@ -186,6 +173,71 @@ export type Overview = {
   hourly: HourCoverage[]
   roster: RosterDay[]
   issues: Issue[]
+}
+
+/** Roster tuần (bố cục kiểu Palexy): thời tiết, ngày đặc biệt, TC thực tế, skill, giờ tháng */
+export type BoardDay = {
+  workDate: string
+  /** loại ngày trong forecast: NORMAL / MEGA (double day) / SOCIAL / HOLIDAY ... */
+  dayType?: string | null
+  eventKey?: string | null
+  actualTc?: number | null
+  /** WMO weather code (Open-Meteo) */
+  weatherCode?: number | null
+  tempMax?: number | null
+  tempMin?: number | null
+  precipMm?: number | null
+  precipProbMax?: number | null
+}
+
+export type BoardEmployee = {
+  employeeId: string
+  /** dbo.dim_employee.Id (API Employees / Proficiency) */
+  employeeDbId?: number | null
+  teaCoffee?: number | null
+  topping?: number | null
+  bread?: number | null
+  cashier?: number | null
+  lobby?: number | null
+  presenter?: number | null
+  /** kỳ lương 26 -> 25: giờ được trả lương (làm + phép), ngày công, ngày phép; theo các tuần đã có lịch của store */
+  periodHours: number
+  periodDays: number
+  periodAlDays: number
+  periodWeeks: number
+}
+
+export type RosterBoard = {
+  days: BoardDay[]
+  actualHourly: { workDate: string; hour: number; tc: number }[]
+  employees: BoardEmployee[]
+  /** kỳ lương 26 -> 25 chứa tuần này (yyyy-MM-dd) */
+  periodStart: string
+  periodEnd: string
+  prevWeek?: { weekStart: string; weeklyTcph?: number | null; laborHours?: number | null; forecastTc?: number | null } | null
+}
+
+/** Xu hướng theo tuần của store (chart kiểu Palexy) */
+export type WeekTrend = {
+  weekStart: string
+  hasSchedule: boolean
+  /** TC dự báo trong giờ mở cửa */
+  forecastTc?: number | null
+  /** bill thực tế; actualDays < 7 = tuần chưa đủ */
+  actualTc?: number | null
+  actualDays: number
+  /** giờ công Regular + Training (tính TCPH), NSO, nghỉ phép có lương */
+  laborHours?: number | null
+  nsoHours?: number | null
+  alHours?: number | null
+  targetHoursMin?: number | null
+  targetHoursMax?: number | null
+  tcph?: number | null
+  /** TC thực tế / giờ công theo lịch */
+  actualTcph?: number | null
+  tcphTarget?: number | null
+  tcphMin?: number | null
+  tcphMax?: number | null
 }
 
 export type Run = {

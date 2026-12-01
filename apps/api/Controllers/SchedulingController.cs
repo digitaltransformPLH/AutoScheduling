@@ -106,6 +106,54 @@ public class SchedulingController : ControllerBase
         }
     }
 
+    /// <summary>Manual shift edit (set / off) on the stored roster; coverage + KPI are recomputed, the optimiser is not run.</summary>
+    [HttpPost("schedules/{store}/{week}/shifts")]
+    public async Task<ActionResult<ShiftEditResultDto>> EditShift(
+        string store,
+        string week,
+        [FromBody] ShiftEditRequest request,
+        CancellationToken cancellationToken)
+    {
+        if (!await _currentUser.HasPermissionAsync(PermissionCodes.PublishSchedule, cancellationToken))
+            throw new UnauthorizedAccessException("Missing Action.Publish.Schedule.");
+        await EnsureStoreAsync(store, cancellationToken);
+        var result = await _runs.EditShiftAsync(store, ParseWeek(week), request, _currentUser.Email, cancellationToken);
+        return result.Ok ? Ok(result) : Conflict(new { detail = result.Message });
+    }
+
+    /// <summary>Weekly trend (TPLH, scheduled paid labor hours, transactions) of a store around a week.</summary>
+    [HttpGet("schedules/{store}/{week}/trend")]
+    public async Task<ActionResult<SchedulingEnvelope<IReadOnlyList<WeekTrendDto>>>> Trend(
+        string store,
+        string week,
+        CancellationToken cancellationToken)
+    {
+        await EnsureScheduleViewAsync(cancellationToken);
+        await EnsureStoreAsync(store, cancellationToken);
+        var data = await _read.GetWeeklyTrendAsync(store, ParseWeek(week), cancellationToken);
+        return Ok(await EnvelopeAsync(data, cancellationToken));
+    }
+
+    /// <summary>Roster tuần board extras (weather, day events, actual TC, proficiency, month hours, previous week).</summary>
+    [HttpGet("schedules/{store}/{week}/board")]
+    public async Task<ActionResult<SchedulingEnvelope<RosterBoardDto>>> Board(
+        string store,
+        string week,
+        CancellationToken cancellationToken)
+    {
+        await EnsureScheduleViewAsync(cancellationToken);
+        await EnsureStoreAsync(store, cancellationToken);
+        try
+        {
+            var data = await _read.GetRosterBoardAsync(store, ParseWeek(week), cancellationToken);
+            return Ok(await EnvelopeAsync(data, cancellationToken));
+        }
+        catch (KeyNotFoundException ex)
+        {
+            return NotFound(new { detail = ex.Message });
+        }
+    }
+
     [HttpGet("schedules/{store}/{week}/file2")]
     public async Task<IActionResult> File2(string store, string week, CancellationToken cancellationToken)
     {

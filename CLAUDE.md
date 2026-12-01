@@ -31,7 +31,10 @@ User: Thanh (OPS, Phúc Long). Trả lời bằng tiếng Việt, giữ thuật 
 - Secondment (30/11): store gốc ghi "Đi hỗ trợ" (ngày làm, không OFF, Hours = 0, `SupportStore` = store nhận); **giờ công tính cho store nhận**;
   File 2 do store gốc upload, ngày hỗ trợ lấy ca ở lịch store nhận (chưa có lịch → để trống + sheet "Cần kiểm tra"); File 2 store nhận bỏ
   nhân viên mượn. Store nhận chỉ xếp ca ngày được mượn. Điều động đổi sau khi tạo lịch → `sched.vw_schedule_stale` → cảnh báo "Lịch cũ, cần chạy lại"
-  (không tự chạy lại). Tracking: `sched.vw_secondment_hours` (trang "Giờ công mượn", theo tuần + store).
+  (không tự chạy lại). Tracking: `sched.vw_secondment_hours` (API `secondment-hours`; trang "Giờ công mượn" đã bỏ 01/12).
+- Store 24h (H17): NV làm ca qua đêm thì hôm sau không được ca sáng (bắt đầu trước `morning_shift_cutoff` 12:00), kể cả qua tuần
+  (đọc ca Chủ nhật tuần trước từ `sched.ScheduleRoster`) và khi sửa ca tay (chặn). Store là 24h khi `dim_store_detail` OpenTime 00:00 và
+  CloseTime 24:00/23:59/00:00 (TSN 2072/2077/2215 chưa có giờ → chưa được nhận là 24h).
 - Skill (Proficiency Chart, 6 quầy, bảng `dbo.employee_proficiency` do migration 0006 tạo, SM import trang "Proficiency"): engine chỉ kiểm tra +
   cảnh báo, không đổi lịch. Mỗi giờ: ≥ 6 người → đủ 6 quầy; < 6 → Cashier > Topping > Presenter; mỗi người 1 quầy (MOD tính),
   ưu tiên level 3 > 2 > 1, chưa đánh giá = level 1. Thiếu level 3: level 1 → WARNING `SKILL_GAP`, level 2 → INFO.

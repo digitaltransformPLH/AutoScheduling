@@ -231,8 +231,9 @@ def build_payload(res, cfg, created_by: str | None = None, now: datetime | None 
 
 
 # ----------------------------------------------------------------------------- write
-def write_payload(engine: Engine, payload: dict, schema: str = "sched", built_by: str | None = None) -> bool:
-    """Replace the store-week in one transaction + bump sched.meta_build. Returns True when an older roster was replaced."""
+def write_payload(engine: Engine, payload: dict, schema: str = "sched", built_by: str | None = None, after=None) -> bool:
+    """Replace the store-week in one transaction + bump sched.meta_build. Returns True when an older roster was replaced.
+    `after(conn)` runs in the same transaction once the rows are in (manual-edit flags + edit log)."""
     wk = payload["ScheduleWeeks"][0]
     with engine.begin() as conn:
         replaced = conn.execute(text(f"DELETE FROM {schema}.ScheduleWeeks WHERE StoreCode = :s AND WeekStart = :w"),
@@ -241,6 +242,8 @@ def write_payload(engine: Engine, payload: dict, schema: str = "sched", built_by
             rows = payload[table]
             if rows:
                 conn.execute(text(f"INSERT INTO {schema}.{table} ({', '.join(cols)}) VALUES ({', '.join(':' + c for c in cols)})"), rows)
+        if after is not None:
+            after(conn)
         v = int(conn.execute(text(f"SELECT ISNULL(MAX(DataVersion), 0) + 1 FROM {schema}.meta_build")).scalar())
         conn.execute(text(f"INSERT INTO {schema}.meta_build (Component, DataVersion, BuiltAt, BuiltBy, Detail) VALUES "
                           f"('schedule', :v, :t, :u, :d)"),

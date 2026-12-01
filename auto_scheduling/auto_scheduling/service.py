@@ -61,6 +61,31 @@ def execute_run(run_id: int, store: str, week: date, availability_week: date | N
         return {"run_id": run_id, "status": "failed", "error": str(exc)}
 
 
+RESULT_MARK = "##SHIFT_EDIT_RESULT##"
+
+
+def edit_shift_from_file(path: str, engine: Engine | None = None) -> str:
+    """Entry point for the .NET app: JSON request file -> apply_edit -> one result line `RESULT_MARK + json` (never raises).
+
+    Request: {"store", "week", "employeeId", "workDate", "action": "set"|"off", "startTime", "endTime", "note", "user"}."""
+    import json
+    from pathlib import Path
+
+    from .edit import EditError, apply_edit
+
+    try:
+        q = json.loads(Path(path).read_text(encoding="utf-8"))
+        out = apply_edit(q["store"], date.fromisoformat(q["week"]), str(q["employeeId"]), date.fromisoformat(q["workDate"]),
+                         q["action"], q.get("startTime"), q.get("endTime"), q.get("note"), q.get("user") or "system",
+                         engine=engine)
+    except EditError as exc:
+        out = {"ok": False, "message": str(exc)}
+    except Exception as exc:  # noqa: BLE001 - reported to the UI
+        traceback.print_exc()
+        out = {"ok": False, "message": f"Lỗi khi cập nhật lịch: {type(exc).__name__}: {exc}"[:1000]}
+    return RESULT_MARK + json.dumps(out, ensure_ascii=False, default=str)
+
+
 def run_and_store(store: str, week: date, availability_week: date | None = None, user: str | None = None,
                   cfg: Config | None = None) -> dict:
     engine = get_engine()
