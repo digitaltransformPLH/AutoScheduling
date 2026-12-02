@@ -282,6 +282,10 @@ public class BoardDayDto
     public string? DayType { get; set; }
     public string? EventKey { get; set; }
     public double? ActualTc { get; set; }
+    /// <summary>COL thực tế của ngày (chấm công x đơn giá) và giờ công hưởng lương; null = chưa nạp chấm công.</summary>
+    public double? ActualLaborCost { get; set; }
+    public double? ActualPaidHours { get; set; }
+    public int? Workers { get; set; }
     public int? WeatherCode { get; set; }
     public double? TempMax { get; set; }
     public double? TempMin { get; set; }
@@ -357,6 +361,13 @@ public class WeekTrendDto
     /// <summary>Area trend: stores with a schedule / stores in scope (1 / 1 for a store).</summary>
     public int ScheduledStores { get; set; }
     public int StoreCount { get; set; }
+    /// <summary>COL thực tế (đầy đủ 641170*) từ bảng chấm công x đơn giá (sched.vw_actual_labor_cost_daily); null = chưa nạp chấm công.</summary>
+    public double? ActualLaborCost { get; set; }
+    /// <summary>Doanh thu thực tế = bill thực tế x giá trị bill (cùng các ngày có chấm công).</summary>
+    public double? ActualLaborRevenue { get; set; }
+    public double? ActualLaborCostPct { get; set; }
+    /// <summary>Số ngày có chấm công (7 = đủ tuần).</summary>
+    public int AttendanceDays { get; set; }
 }
 
 /// <summary>Báo cáo khu vực (OM / AM): KPI theo store của tuần chọn, trạng thái 8 tuần, xu hướng khu vực, giờ công mượn.</summary>
@@ -372,7 +383,6 @@ public class AreaReportDto
     public List<AreaStoreRowDto> Stores { get; set; } = new();
     /// <summary>Area total per week (same shape as the store trend).</summary>
     public List<WeekTrendDto> Trend { get; set; } = new();
-    public List<SecondmentHoursRowDto> Secondments { get; set; } = new();
     public double TcphBandPct { get; set; }
 }
 
@@ -431,8 +441,72 @@ public class AreaStoreRowDto
     public double? EstLaborCost { get; set; }
     public double? EstRevenue { get; set; }
     public double? EstLaborCostPct { get; set; }
-    /// <summary>Status of each week of AreaReportDto.Weeks (same order).</summary>
-    public List<string> WeekStatus { get; set; } = new();
-    /// <summary>Weeks without a usable schedule among the 8 weeks.</summary>
-    public int MissingWeeks { get; set; }
+    /// <summary>COL thực tế (đầy đủ 641170*) từ bảng chấm công x đơn giá (sched.vw_actual_labor_cost_daily); null = chưa nạp chấm công.</summary>
+    public double? ActualLaborCost { get; set; }
+    /// <summary>Doanh thu thực tế = bill thực tế x giá trị bill (cùng các ngày có chấm công).</summary>
+    public double? ActualLaborRevenue { get; set; }
+    public double? ActualLaborCostPct { get; set; }
+    /// <summary>Số ngày có chấm công (7 = đủ tuần).</summary>
+    public int AttendanceDays { get; set; }
+}
+
+/// <summary>Tạo lịch cho tuần đã qua / tuần hiện tại (SPEC 8.4: chỉ xếp lịch các tuần sau tuần hiện tại, giờ Việt Nam).
+/// Không chặn khi <c>Scheduling:BackTest</c> = true (demo / back-test).</summary>
+public class PlanningWindowException : InvalidOperationException
+{
+    public const string ErrorCode = "WEEK_NOT_IN_PLANNING_WINDOW";
+
+    public PlanningWindowException(DateOnly week, DateOnly firstAllowedWeek)
+        : base($"Không tạo lịch cho tuần đã qua hoặc tuần hiện tại (tuần {week:dd/MM/yyyy}). "
+               + $"Chỉ tạo lịch từ tuần {firstAllowedWeek:dd/MM/yyyy} trở đi.")
+    {
+        Week = week;
+        FirstAllowedWeek = firstAllowedWeek;
+    }
+
+    public DateOnly Week { get; }
+    public DateOnly FirstAllowedWeek { get; }
+}
+
+/// <summary>Giờ công theo tháng (kỳ lương 26 -> 25): per store (or per employee of one store), schedule ("Lịch") and HR attendance ("Chấm công").</summary>
+public class WorkingTimeReportDto
+{
+    /// <summary>yyyy-MM of the payroll month; the period is the 26th of the previous month to the 25th of this month.</summary>
+    public string Month { get; set; } = string.Empty;
+    public string PeriodStart { get; set; } = string.Empty;
+    public string PeriodEnd { get; set; } = string.Empty;
+    /// <summary>Monday-based weeks clipped to the period (first / last may be short).</summary>
+    public List<WorkingTimeWeekDto> Weeks { get; set; } = new();
+    public List<WorkingTimeRowDto> Rows { get; set; } = new();
+}
+
+public class WorkingTimeWeekDto
+{
+    public string Start { get; set; } = string.Empty;
+    public string End { get; set; } = string.Empty;
+}
+
+public class WorkingTimeRowDto
+{
+    public string StoreCode { get; set; } = string.Empty;
+    /// <summary>Set on employee rows (drill-down of one store).</summary>
+    public string? EmployeeId { get; set; }
+    public string? EmployeeName { get; set; }
+    public string? Position { get; set; }
+    public string? EmploymentType { get; set; }
+    /// <summary>null = no schedule / no attendance for the store in the whole period.</summary>
+    public WorkingTimeCellsDto? Plan { get; set; }
+    public WorkingTimeCellsDto? Actual { get; set; }
+}
+
+public class WorkingTimeCellsDto
+{
+    public double PaidHours { get; set; }
+    public double PaidLeaveHours { get; set; }
+    public double WorkHours { get; set; }
+    public double OtHours { get; set; }
+    /// <summary>Dates of the period with data for the store (schedule or attendance).</summary>
+    public int CoveredDays { get; set; }
+    /// <summary>Paid hours per week of the period; null = no data that week.</summary>
+    public List<double?> WeekPaidHours { get; set; } = new();
 }

@@ -163,48 +163,45 @@ table.rb-table { border-collapse: separate; border-spacing: 0; width: 100%; min-
 .rb-kpis { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
 .rb-kpis > div { display: flex; flex-direction: column; align-items: flex-start; }
 .rb-kpis label { font-size: 10px; font-weight: 800; letter-spacing: .5px; text-transform: uppercase; color: var(--muted); }
-.rb-kpis b { font-size: 20px; font-weight: 800; color: var(--brand); line-height: 1.15; }
+.rb-kpis b { font-size: 18px; font-weight: 800; color: var(--brand); line-height: 1.15; }
+.rb-kpi-v { display: flex; align-items: baseline; gap: 5px; flex-wrap: wrap; }
 .rb-kpis b.out { color: var(--rust); }
 .rb-delta { font-size: 10.5px; font-weight: 700; }
 .rb-delta.up { color: var(--brand); }
 .rb-delta.down { color: var(--rust); }
-.rb-band { margin-top: 6px; font-size: 11px; font-weight: 700; }
+.rb-corner-foot { display: flex; justify-content: space-between; align-items: center; gap: 6px; margin-top: 6px; flex-wrap: wrap; }
+.rb-band { font-size: 11px; font-weight: 700; white-space: nowrap; }
 .rb-band.ok { color: var(--brand); }
 .rb-band.warn { color: var(--rust); }
-.rb-link { margin-top: 6px; border: 0; background: none; padding: 0; color: var(--brand); font: inherit; font-weight: 800; font-size: 12px;
+.rb-link { border: 0; background: none; padding: 0; color: var(--brand); font: inherit; font-weight: 800; font-size: 12px;
   text-decoration: underline; cursor: pointer; }
 
-.rb-dayhd { display: flex; flex-direction: column; gap: 3px; align-items: stretch; font-size: 11.5px; }
+.rb-dayhd { display: flex; flex-direction: column; gap: 5px; align-items: stretch; font-size: 12px; }
 .rb-dayhd-top { display: flex; justify-content: space-between; align-items: center; gap: 4px; }
 .rb-dayhd-top b { font-size: 12.5px; font-weight: 800; color: var(--dark); white-space: nowrap; }
 .rb-dayhd.today .rb-dayhd-top b { color: var(--brand); }
 .rb-wx { font-size: 15px; line-height: 1; white-space: nowrap; cursor: help; }
 .rb-wx small { font-size: 10.5px; font-weight: 700; color: var(--muted); margin-left: 2px; }
-.rb-ev { min-height: 18px; }
+.rb-ev { line-height: 1; }
 .rb-evchip { display: inline-block; border-radius: 999px; padding: 1px 8px; font-size: 10.5px; font-weight: 800; white-space: nowrap; }
 .rb-evchip.mega { background: var(--rust); color: #fff; }
 .rb-evchip.holiday { background: var(--lime); color: var(--dark); }
-.rb-tc { color: var(--text); font-weight: 600; white-space: nowrap; cursor: help; }
+.rb-tc { color: var(--text); font-weight: 600; font-size: 13px; white-space: nowrap; cursor: help; }
 .rb-tc u { text-decoration-style: dotted; font-weight: 800; color: var(--dark); }
 .rb-tc .pos { color: var(--brand); font-weight: 700; }
 .rb-tc .neg { color: var(--rust); font-weight: 700; }
 .rb-tcph { font-weight: 700; color: var(--text); cursor: help; }
 .rb-tcph .out { color: var(--rust); }
-.rb-peak { display: grid; grid-template-columns: 1fr 1fr; gap: 3px; cursor: help; }
-/* số NV ca sáng (bắt đầu < 14:00) / ca chiều, cùng màu chip ca */
-.rb-peak span { text-align: center; font-weight: 800; border-radius: 4px; padding: 1px 0; border: 1px solid transparent; }
-.rb-peak span.am { background: #FFF4D6; color: #7A5306; border-color: #F0D9A0; }
-.rb-peak span.pm { background: #E8EBF8; color: #2B3A7A; border-color: #C5CCEC; }
 
 .rb-group th { position: sticky; left: 0; text-align: left; padding: 6px 10px; font-size: 12.5px; font-weight: 800; letter-spacing: .2px; }
 .rb-group th small { font-weight: 600; font-size: 11px; margin-left: 10px; opacity: .85; }
-/* nhóm (A1): Manager xanh PLH · FT gỉ sắt · PT hồng mận · NSO xám · Support xanh dương */
+/* nhóm (C1): Manager xanh PLH · FT xanh dương · PT cam đất · NSO xám · Hỗ trợ tím */
 .rb-group th { color: #fff; }
 .rb-group.g-manager th { background: #035F1D; }
-.rb-group.g-ft th { background: #9A3F22; }
-.rb-group.g-pt th { background: #993556; }
+.rb-group.g-ft th { background: #185FA5; }
+.rb-group.g-pt th { background: #B4561F; }
 .rb-group.g-nso th { background: #5F5E5A; }
-.rb-group.g-support th { background: #185FA5; }
+.rb-group.g-support th { background: #534AB7; }
 .rb-empty td { color: var(--muted); font-size: 11.5px; padding: 8px 10px; font-style: italic; }
 
 .rb-emp { display: flex; gap: 8px; align-items: center; min-width: 0; }
@@ -333,7 +330,7 @@ tr.rb-week-row:hover td { background: var(--tint-green); }
 .rb-edit-fill { position: absolute; top: 0; bottom: 0; background: var(--brand); border-radius: 3px; }
 .rb-edit-axis { display: flex; justify-content: space-between; font-size: 11px; color: var(--muted); font-weight: 700; margin-top: 4px; }
 .rb-edit-foot { font-size: 11.5px; color: var(--muted); margin-top: 4px; }
-.rb-table thead th.rb-dayth { cursor: pointer; }
+.rb-table thead th.rb-dayth { cursor: pointer; vertical-align: middle; }
 .rb-table thead th.rb-dayth:hover { background: var(--tint-green); }
 .rb-table thead th.rb-dayth.sel { background: var(--tint-green); box-shadow: inset 0 -3px 0 var(--brand), 0 1px 0 var(--line); }
 
@@ -349,15 +346,16 @@ tr.rb-week-row:hover td { background: var(--tint-green); }
 .ov-head h1 { margin: 0; }
 .trend-row { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-bottom: 14px; }
 @media (max-width: 1200px) { .trend-row { grid-template-columns: 1fr; } }
+.trend-row.stacked { grid-template-columns: 1fr; }
 .rb-htable td.rb-h3.mgr { background: var(--rust); color: #fff; }
 .rb-banner.plain { background: transparent; border-left: 0; padding: 0 0 4px; }
 
 /* popup timeline: bar colour = group (same hues as the group headers of the board) */
 .bar.tg-manager { background: #EAF3DE; color: #27500A; border-color: #B7D39A; border-left: 5px solid #035F1D; }
-.bar.tg-ft { background: #FAECE7; color: #712B13; border-color: #EBC2B3; border-left: 5px solid #9A3F22; }
-.bar.tg-pt { background: #FBEAF0; color: #72243E; border-color: #EDBDCD; border-left: 5px solid #993556; }
+.bar.tg-ft { background: #E6F1FB; color: #0C447C; border-color: #B5D4F4; border-left: 5px solid #185FA5; }
+.bar.tg-pt { background: #FAEEDA; color: #633806; border-color: #F2CE9A; border-left: 5px solid #B4561F; }
 .bar.tg-nso { background: #F1EFE8; color: #444441; border-color: #D3D1C7; border-left: 5px solid #5F5E5A; }
-.bar.tg-support { background: #E6F1FB; color: #0C447C; border-color: #B5D4F4; border-left: 5px solid #185FA5; }
+.bar.tg-support { background: #EEEDFE; color: #3C3489; border-color: #CECBF6; border-left: 5px solid #534AB7; }
 .tl-count .tl-lab { position: absolute; left: calc(-1 * var(--tl-lab)); width: var(--tl-lab); top: 5px; padding: 0 10px;
   font-style: normal; font-size: 11px; font-weight: 800; color: var(--muted); }
 .tl-count.tl-tcph span { color: var(--dark); font-weight: 700; }
@@ -379,9 +377,18 @@ tr.rb-week-row:hover td { background: var(--tint-green); }
 .area-filters { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
 .area-tree .lvl-0 > td { font-weight: 800; background: #f6f2e9; }
 .area-tree .lvl-1 > td { font-weight: 700; }
-.status-cell { display: inline-block; min-width: 26px; height: 22px; line-height: 22px; border-radius: 4px; text-align: center; font-size: 11px; font-weight: 800; }
-.st-ok { background: #EAF1D4; color: #035F1D; }
-.st-stale { background: #FFF3D6; color: #7A5306; }
-.st-fail { background: #F8E7DF; color: #9A3F22; }
-.st-none { background: #F2EBE7; color: #5D6B5F; }
 @media (max-width: 1100px) { .row.two { grid-template-columns: 1fr; } }
+
+/* Khu vực · Giờ công theo tháng */
+.wt-tools { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.wt-table .lvl-2 > td, .wt-emp td { background: #fff; }
+.wt-name small { color: var(--muted); font-weight: 600; font-size: 11px; }
+.wt-name.lvl-2 { font-weight: 700; }
+.wt-name.lvl-3 { font-weight: 600; }
+.wt-h { display: inline-flex; flex-direction: column; align-items: flex-end; line-height: 1.2; }
+.wt-h b { font-weight: 800; color: var(--dark); }
+.wt-h small { font-size: 10.5px; color: var(--muted); font-weight: 600; }
+.wt-h small.off { color: var(--rust); font-weight: 800; }
+.wt-h.warn b { color: var(--rust); }
+.wt-none { color: #9c9c9c; }
+.wt-emp { margin: 4px 0 6px; }

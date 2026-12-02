@@ -238,6 +238,14 @@ public interface ISchedulingReadService
         CancellationToken cancellationToken = default);
 
     /// <summary>Báo cáo khu vực: stores of the user (optionally one OM / AM) for a week + 7 weeks before.</summary>
+    /// <summary>Giờ công theo tháng (kỳ lương 26 -> 25) of the given stores; employeesOf = one store -> one row per employee.</summary>
+    Task<WorkingTimeReportDto> GetWorkingTimeAsync(
+        IReadOnlyList<string> storeCodes,
+        int year,
+        int month,
+        string? employeesOf,
+        CancellationToken cancellationToken = default);
+
     Task<AreaReportDto> GetAreaReportAsync(
         DateOnly weekStart,
         string? operationManager,

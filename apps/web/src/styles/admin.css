@@ -251,13 +251,28 @@
   align-items: center;
 }
 
-.pl-admin-filters input,
+/* native controls only: AntD inputs inside (SearchSuggest / StoreSelect) keep their own box */
+.pl-admin-filters input:not([class*="ant-"]),
 .pl-admin-filters select {
   height: 38px;
   border: 1px solid #c9ddd2;
   border-radius: 10px;
   padding: 0 10px;
   font: inherit;
+}
+
+/* AntD filters (SearchSuggest / StoreSelect) line up with the native ones */
+.pl-admin-toolbar.pl-admin-filters > label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.pl-admin-filters .ant-select,
+.pl-admin-filters .ant-input-search {
+  vertical-align: middle;
+}
+.pl-admin-filters .ant-select-auto-complete {
+  display: flex;
 }
 
 .pl-admin-pagination {

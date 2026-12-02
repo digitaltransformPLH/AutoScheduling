@@ -299,29 +299,6 @@ export type AreaStoreRow = {
   estLaborCost?: number | null
   estRevenue?: number | null
   estLaborCostPct?: number | null
-  /** trạng thái từng tuần trong AreaReport.weeks */
-  weekStatus: AreaStatus[]
-  missingWeeks: number
-}
-
-export type SecondmentRow = {
-  weekStart: string
-  workDate: string
-  weekday: string
-  direction: string
-  homeStore: string
-  receivingStore: string
-  employeeId: string
-  employeeName: string
-  position?: string | null
-  employmentType?: string | null
-  receivingDayType?: string | null
-  startTime?: string | null
-  endTime?: string | null
-  shiftCode?: string | null
-  hours: number
-  receivingScheduled: boolean
-  homeScheduled: boolean
 }
 
 export type AreaReport = {
@@ -332,8 +309,37 @@ export type AreaReport = {
   org: { operationManager: string; areaManager: string; storeCount: number }[]
   stores: AreaStoreRow[]
   trend: WeekTrend[]
-  secondments: SecondmentRow[]
   tcphBandPct: number
+}
+
+/** Giờ công theo tháng (kỳ lương 26 -> 25): lịch (sched.ScheduleRoster) và chấm công HR (sched.actual_attendance) */
+export type WorkingTimeCells = {
+  paidHours: number
+  paidLeaveHours: number
+  workHours: number
+  otHours: number
+  coveredDays: number
+  /** giờ trả lương từng tuần của kỳ; null = tuần chưa có dữ liệu */
+  weekPaidHours: (number | null)[]
+}
+
+export type WorkingTimeRow = {
+  storeCode: string
+  employeeId?: string | null
+  employeeName?: string | null
+  position?: string | null
+  employmentType?: string | null
+  /** null = store chưa có lịch / chấm công trong kỳ */
+  plan?: WorkingTimeCells | null
+  actual?: WorkingTimeCells | null
+}
+
+export type WorkingTimeReport = {
+  month: string
+  periodStart: string
+  periodEnd: string
+  weeks: { start: string; end: string }[]
+  rows: WorkingTimeRow[]
 }
 
 export type Run = {

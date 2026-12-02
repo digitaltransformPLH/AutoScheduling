@@ -1,0 +1,413 @@
+<title>Sổ tay engine xếp lịch PLH</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<!--
+  OPS handbook for the PLH auto-scheduling engine (bilingual VI / EN), written for presenting to OPS / SM.
+  Plain operational language: no code names, no formulas beyond simple arithmetic.
+  Every bilingual piece is a pair of siblings: class="vi" + class="en". Update both when a rule changes.
+-->
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap">
+<style>
+/* Layout: sticky brand bar with language switch; four full-width chapters, each a big heading + a grid of short cards. */
+:root {
+  --bg: #FDF8E1; --surface: #FFFFFF; --tint: #EAF1D4; --line: #E4DACE;
+  --fg: #1C2A1E; --muted: #5D6B5F; --brand: #035F1D; --brand-dk: #1C4220; --on-brand: #E9EFD0; --lime: #D9E69A;
+  --warn-bg: #FFF3D6; --warn-fg: #7A5306; --bad-bg: #F8E7DF; --bad-fg: #9A3F22;
+  --font: "Manrope", "Segoe UI", Arial, sans-serif;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #121A13; --surface: #1A251C; --tint: #22331F; --line: #2F3E30; --fg: #E6ECDD; --muted: #A3B19F;
+    --brand: #8DCB8F; --brand-dk: #0E2A12; --on-brand: #E9EFD0; --lime: #3E5224;
+    --warn-bg: #3A2E12; --warn-fg: #F0C873; --bad-bg: #3B2219; --bad-fg: #F2A68A; color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #121A13; --surface: #1A251C; --tint: #22331F; --line: #2F3E30; --fg: #E6ECDD; --muted: #A3B19F;
+  --brand: #8DCB8F; --brand-dk: #0E2A12; --on-brand: #E9EFD0; --lime: #3E5224;
+  --warn-bg: #3A2E12; --warn-fg: #F0C873; --bad-bg: #3B2219; --bad-fg: #F2A68A; color-scheme: dark;
+}
+:root[data-lang="en"] .vi { display: none !important; }
+:root:not([data-lang="en"]) .en { display: none !important; }
+
+* { box-sizing: border-box; }
+body { background: var(--bg); color: var(--fg); font-family: var(--font); font-size: 17px; line-height: 1.55; }
+body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-area-inset-top, 0px); z-index: 10; background: var(--brand-dk); }
+:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
+a { color: inherit; }
+
+.bar { position: sticky; top: env(safe-area-inset-top, 0px); z-index: 5; background: var(--brand-dk); color: var(--on-brand); }
+.wrap { max-width: 1120px; margin: 0 auto; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
+.bar .wrap { padding-block: 10px; display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+.brand { font-weight: 800; flex: 1 1 auto; min-width: 0; }
+.jump { display: flex; gap: 4px; flex-wrap: wrap; font-size: 14px; }
+.jump a { text-decoration: none; padding: 4px 10px; border-radius: 999px; opacity: .85; }
+.jump a:hover { background: rgba(233,239,208,.15); opacity: 1; }
+.lang { display: inline-flex; border: 1px solid rgba(233,239,208,.45); border-radius: 999px; padding: 2px; }
+.lang button { font: inherit; font-size: 13px; font-weight: 800; letter-spacing: .06em; border: 0; background: transparent; color: var(--on-brand); padding: 4px 14px; border-radius: 999px; cursor: pointer; }
+.lang button[aria-pressed="true"] { background: #D9E69A; color: #1C4220; }
+
+.hero { background: var(--brand-dk); color: var(--on-brand); }
+.hero .wrap { padding-block: 48px 56px; }
+.hero h1 { font-size: clamp(32px, 5vw, 54px); line-height: 1.08; margin: 0 0 16px; letter-spacing: -.02em; text-wrap: balance; max-width: 20ch; }
+.hero p { font-size: 19px; max-width: 58ch; margin: 0; opacity: .9; }
+.flow { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 28px; font-weight: 700; font-size: 15px; }
+.flow span.box { background: rgba(233,239,208,.12); border: 1px solid rgba(233,239,208,.3); border-radius: 10px; padding: 8px 14px; }
+.flow span.box.out { background: #D9E69A; color: #1C4220; border-color: #D9E69A; }
+.flow span.arr { opacity: .6; }
+
+section.ch { padding-block: 56px 8px; scroll-margin-top: 60px; }
+.kicker { font-size: 13px; font-weight: 800; letter-spacing: .14em; text-transform: uppercase; color: var(--brand); }
+section.ch h2 { font-size: clamp(28px, 3.6vw, 40px); line-height: 1.12; margin: 6px 0 10px; letter-spacing: -.01em; text-wrap: balance; }
+.lead { font-size: 19px; color: var(--muted); max-width: 60ch; margin: 0 0 26px; }
+
+.grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 16px; }
+.card { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 20px 22px; min-width: 0; }
+.card h3 { margin: 0 0 10px; font-size: 19px; color: var(--brand); }
+.card ul { margin: 0; padding-left: 1.1em; display: grid; gap: 6px; }
+.card li::marker { color: var(--brand); }
+.big { font-size: 22px; font-weight: 800; line-height: 1.3; }
+.muted { color: var(--muted); font-size: 15px; }
+
+.rule-line { display: flex; gap: 12px; align-items: baseline; flex-wrap: wrap; background: var(--tint); border-radius: 14px; padding: 18px 22px; margin: 16px 0; }
+.rule-line .big { flex: 1 1 320px; }
+
+.ladder { display: grid; gap: 10px; counter-reset: p; }
+.rung { display: grid; grid-template-columns: 48px minmax(0, 1fr); gap: 14px; align-items: center; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 14px 18px; }
+.rung::before { counter-increment: p; content: counter(p); width: 40px; height: 40px; border-radius: 50%; display: grid; place-items: center; font-weight: 800; font-size: 18px; background: var(--brand); color: var(--bg); }
+.rung b { display: block; font-size: 18px; }
+.rung span { color: var(--muted); font-size: 15px; }
+.rung.top { background: var(--tint); border-color: transparent; }
+
+.steps { list-style: none; padding: 0; margin: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; counter-reset: s; }
+.steps li { counter-increment: s; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 16px 18px; }
+.steps li::before { content: counter(s); display: block; font-size: 28px; font-weight: 800; color: var(--brand); line-height: 1; margin-bottom: 8px; }
+.steps b { display: block; margin-bottom: 4px; }
+.steps span { color: var(--muted); font-size: 15px; }
+
+.callout { border-radius: 14px; padding: 18px 22px; margin: 18px 0; background: var(--warn-bg); color: var(--warn-fg); font-size: 17px; }
+.callout b { display: block; font-size: 18px; margin-bottom: 4px; }
+
+.pill { display: inline-block; font-size: 14px; font-weight: 800; padding: 3px 12px; border-radius: 999px; white-space: nowrap; }
+.p-good { background: var(--tint); color: var(--brand); } .p-warn { background: var(--warn-bg); color: var(--warn-fg); } .p-bad { background: var(--bad-bg); color: var(--bad-fg); }
+.status { display: grid; gap: 10px; }
+.status div { display: grid; grid-template-columns: 130px minmax(0, 1fr); gap: 12px; align-items: baseline; }
+
+.stations { display: flex; flex-wrap: wrap; gap: 10px; margin: 4px 0 18px; }
+.st { border: 1px solid var(--line); background: var(--surface); border-radius: 10px; padding: 10px 16px; font-weight: 700; }
+.st.m { background: var(--brand); color: var(--bg); border-color: var(--brand); }
+.st i { font-style: normal; opacity: .7; margin-right: 6px; }
+
+.tbl { overflow-x: auto; border: 1px solid var(--line); border-radius: 14px; background: var(--surface); }
+table { border-collapse: collapse; width: 100%; font-size: 16px; }
+th, td { text-align: left; padding: 12px 16px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { background: var(--tint); font-size: 13px; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); }
+tr:last-child td { border-bottom: 0; }
+td.n { font-weight: 800; font-size: 20px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+
+.rhythm { font-size: 13px; font-weight: 800; letter-spacing: .14em; text-transform: uppercase; color: var(--muted); margin: 26px 0 10px; }
+
+footer { margin-top: 64px; border-top: 1px solid var(--line); }
+footer .wrap { padding-block: 18px 40px; color: var(--muted); font-size: 14px; }
+
+@media (max-width: 720px) {
+  .jump { display: none; }
+  .status div { grid-template-columns: minmax(0, 1fr); gap: 4px; }
+}
+@media (prefers-reduced-motion: no-preference) { html { scroll-behavior: smooth; } }
+</style>
+
+<div class="bar">
+  <div class="wrap">
+    <div class="brand">Phúc Long · Auto Scheduling</div>
+    <nav class="jump" aria-label="Sections">
+      <a href="#rules"><span class="vi">Quy tắc</span><span class="en">Rules</span></a>
+      <a href="#engine"><span class="vi">Cách chọn lịch</span><span class="en">How it decides</span></a>
+      <a href="#skill"><span class="vi">Skill</span><span class="en">Skills</span></a>
+      <a href="#sm"><span class="vi">Việc của SM</span><span class="en">SM steps</span></a>
+    </nav>
+    <div class="lang" role="group" aria-label="Language">
+      <button type="button" id="btn-vi" data-set="vi" aria-pressed="true">VI</button>
+      <button type="button" id="btn-en" data-set="en" aria-pressed="false">EN</button>
+    </div>
+  </div>
+</div>
+
+<header class="hero">
+  <div class="wrap">
+    <h1><span class="vi">Lịch làm việc được tạo ra như thế nào</span><span class="en">How the weekly roster is built</span></h1>
+    <p class="vi">Mỗi tuần, hệ thống dựa vào lượng khách dự báo theo giờ, danh sách nhân viên và lịch bận để xếp ca cho từng cửa hàng. Mục tiêu: đủ người lúc đông, không dư người lúc vắng, giữ TCPH quanh mức target.</p>
+    <p class="en">Every week the system uses the hourly guest forecast, the staff list and busy times to build each store's shifts. The goal: enough people when it is busy, no extra people when it is quiet, and TCPH close to target.</p>
+    <div class="flow" aria-hidden="true">
+      <span class="box"><span class="vi">Dự báo TC theo giờ</span><span class="en">Hourly TC forecast</span></span><span class="arr">+</span>
+      <span class="box"><span class="vi">Nhân viên &amp; lịch bận</span><span class="en">Staff &amp; busy times</span></span><span class="arr">+</span>
+      <span class="box"><span class="vi">TCPH target</span><span class="en">TCPH target</span></span><span class="arr">→</span>
+      <span class="box out"><span class="vi">Lịch tuần + file chấm công</span><span class="en">Weekly roster + attendance file</span></span>
+    </div>
+  </div>
+</header>
+
+<main>
+  <!-- ======================================== 1. RULES -->
+  <section class="ch" id="rules"><div class="wrap">
+    <div class="kicker">01</div>
+    <h2><span class="vi">Quy tắc vận hành</span><span class="en">Operating rules</span></h2>
+    <p class="lead vi">Đây là những điều lịch luôn tuân theo. Nếu dữ liệu không cho phép, hệ thống báo để cửa hàng xử lý chứ không xếp sai.</p>
+    <p class="lead en">The roster always follows these. When the data makes one impossible, the system flags it for the store instead of breaking the rule.</p>
+
+    <div class="rule-line">
+      <div class="big vi">Số người cần mỗi giờ = TC dự báo ÷ TCPH target, tối thiểu 2 người</div>
+      <div class="big en">People needed each hour = forecast TC ÷ TCPH target, at least 2</div>
+      <div class="muted vi">Ví dụ target 8: giờ có 48 khách → 6 người · 20 khách → 3 người · 12 khách → 2 người. Quản lý ca đã nằm trong con số này.</div>
+      <div class="muted en">Example, target 8: 48 guests → 6 people · 20 → 3 · 12 → 2. The shift manager is included in this number.</div>
+    </div>
+
+    <div class="grid">
+      <div class="card">
+        <h3><span class="vi">Ca làm</span><span class="en">Shifts</span></h3>
+        <ul class="vi">
+          <li>FT và quản lý: ca 8 tiếng liền</li>
+          <li>PT: ca 4 đến 8 tiếng</li>
+          <li>PT Training / NSO: 4 tiếng/ngày, tối đa 20 tiếng/tuần</li>
+          <li>Mỗi người 1 ca/ngày, không chia ca</li>
+          <li>Ca bắt đầu sớm nhất 30' trước giờ mở cửa, kết thúc muộn nhất 30' sau giờ đóng cửa</li>
+        </ul>
+        <ul class="en">
+          <li>FT and managers: 8-hour shifts</li>
+          <li>PT: 4 to 8-hour shifts</li>
+          <li>Training / NSO PT: 4 hours a day, max 20 hours a week</li>
+          <li>One shift per person per day, no split shifts</li>
+          <li>Shifts start at most 30' before opening and end at most 30' after closing</li>
+        </ul>
+      </div>
+      <div class="card">
+        <h3><span class="vi">Ngày nghỉ</span><span class="en">Days off</span></h3>
+        <ul class="vi">
+          <li>FT và quản lý: làm 6 ngày, OFF 1 ngày, tối đa 48 tiếng/tuần</li>
+          <li>Phép năm không thay cho ngày OFF</li>
+          <li>Không quá 1 quản lý OFF cùng một ngày</li>
+          <li>Ngày OFF ưu tiên rơi vào ngày vắng khách</li>
+        </ul>
+        <ul class="en">
+          <li>FT and managers: 6 working days, 1 OFF, max 48 hours a week</li>
+          <li>Annual leave never replaces the OFF day</li>
+          <li>At most 1 manager OFF on the same day</li>
+          <li>OFF days go to the quietest days first</li>
+        </ul>
+      </div>
+      <div class="card">
+        <h3><span class="vi">Trên sàn lúc nào cũng có</span><span class="en">Always on the floor</span></h3>
+        <ul class="vi">
+          <li>Ít nhất 2 người</li>
+          <li>1 quản lý ca (SM, ASM hoặc SS; Barista Trainer thay khi không còn quản lý)</li>
+          <li>2 người mở cửa và 2 người đóng cửa, mỗi bên có 1 quản lý</li>
+        </ul>
+        <ul class="en">
+          <li>At least 2 people</li>
+          <li>1 shift manager (SM, ASM or SS; a Barista Trainer stands in only when no manager is free)</li>
+          <li>2 people to open and 2 to close, each with 1 manager</li>
+        </ul>
+      </div>
+      <div class="card">
+        <h3><span class="vi">Lịch bận</span><span class="en">Busy times</span></h3>
+        <ul class="vi">
+          <li>Không xếp ca vào giờ nhân viên đã báo bận</li>
+          <li>Không báo bận = rảnh cả tuần</li>
+          <li>Giờ rảnh còn lại không đủ 1 ca thì nghỉ (PT dưới 4 tiếng, FT dưới 8 tiếng)</li>
+        </ul>
+        <ul class="en">
+          <li>No shift during the hours an employee is busy</li>
+          <li>No busy times entered = free all week</li>
+          <li>If the free time left is shorter than a shift, the person is off (PT under 4 hours, FT under 8 hours)</li>
+        </ul>
+      </div>
+      <div class="card">
+        <h3><span class="vi">Hỗ trợ store khác</span><span class="en">Supporting another store</span></h3>
+        <ul class="vi">
+          <li>Giờ công tính cho store nhận người</li>
+          <li>Store gốc ghi "Đi hỗ trợ", vẫn là ngày làm</li>
+          <li>Đổi lịch hỗ trợ sau khi đã có lịch → lịch báo "cần tạo lại"</li>
+        </ul>
+        <ul class="en">
+          <li>Hours count for the store receiving the person</li>
+          <li>The home store shows "Đi hỗ trợ" (on support), a working day</li>
+          <li>Support changed after the roster was built → the roster says it needs rebuilding</li>
+        </ul>
+      </div>
+      <div class="card">
+        <h3><span class="vi">Store 24 giờ</span><span class="en">24-hour stores</span></h3>
+        <ul class="vi">
+          <li>Làm ca đêm thì hôm sau không xếp ca sáng (bắt đầu trước 12:00)</li>
+          <li>Áp dụng cả khi qua tuần mới và khi SM tự sửa ca</li>
+        </ul>
+        <ul class="en">
+          <li>After a night shift, no morning shift the next day (starting before 12:00)</li>
+          <li>Also applies across weeks and when the SM edits shifts by hand</li>
+        </ul>
+      </div>
+    </div>
+
+    <h3 style="margin:32px 0 12px;font-size:20px"><span class="vi">Vì sao một người được OFF</span><span class="en">Why someone is OFF</span></h3>
+    <div class="tbl"><table>
+      <tr><th><span class="vi">Lý do trên lịch</span><span class="en">Reason on the roster</span></th><th><span class="vi">Nghĩa</span><span class="en">Meaning</span></th></tr>
+      <tr><td><b>OFF bận</b></td><td><span class="vi">Đã báo bận, không còn đủ giờ cho 1 ca</span><span class="en">Busy, not enough free time for a shift</span></td></tr>
+      <tr><td><b>OFF tuần</b></td><td><span class="vi">Ngày nghỉ hằng tuần của FT / quản lý</span><span class="en">Weekly day off for FT / managers</span></td></tr>
+      <tr><td><b>OFF do đã đủ người</b></td><td><span class="vi">Rảnh nhưng cửa hàng đã đủ người hôm đó</span><span class="en">Free, but the store already has enough people that day</span></td></tr>
+      <tr><td><b>Store đóng cửa</b></td><td><span class="vi">Cửa hàng không mở ngày đó</span><span class="en">The store is closed that day</span></td></tr>
+    </table></div>
+  </div></section>
+
+  <!-- ======================================== 2. HOW IT DECIDES -->
+  <section class="ch" id="engine"><div class="wrap">
+    <div class="kicker">02</div>
+    <h2><span class="vi">Hệ thống chọn lịch như thế nào</span><span class="en">How the system chooses a roster</span></h2>
+    <p class="lead vi">Hệ thống thử nhiều cách xếp và giữ cách tốt nhất. Khi không thể đạt hết mọi mục tiêu, nó làm theo thứ tự ưu tiên dưới đây.</p>
+    <p class="lead en">The system tries many arrangements and keeps the best one. When it cannot meet every goal, it follows this order of priority.</p>
+
+    <div class="ladder">
+      <div class="rung top"><div><b class="vi">Giữ các quy tắc bắt buộc</b><b class="en">Keep the must-have rules</b>
+        <span class="vi">Luôn ≥ 2 người, luôn có quản lý ca, đủ người mở và đóng cửa</span><span class="en">Always ≥ 2 people, always a shift manager, enough people to open and close</span></div></div>
+      <div class="rung top"><div><b class="vi">Giữ TCPH trong khoảng target ± 5%</b><b class="en">Keep TCPH within target ± 5%</b>
+        <span class="vi">Ví dụ target 6,00 → TCPH ngày và tuần nằm trong 5,70 – 6,30, càng gần 6,00 càng tốt</span><span class="en">Example: target 6.00 → daily and weekly TCPH between 5.70 and 6.30, the closer to 6.00 the better</span></div></div>
+      <div class="rung"><div><b class="vi">Đủ người theo từng giờ</b><b class="en">Enough people every hour</b>
+        <span class="vi">Lấp giờ thiếu người, giờ đông khách trước</span><span class="en">Fill short-staffed hours, busiest hours first</span></div></div>
+      <div class="rung"><div><b class="vi">Buổi tối không bị bỏ thiếu</b><b class="en">Don't leave the evening short</b>
+        <span class="vi">Tối không được phủ người kém hơn sáng</span><span class="en">Evenings must not be covered worse than mornings</span></div></div>
+      <div class="rung"><div><b class="vi">Không dư người</b><b class="en">No extra people</b>
+        <span class="vi">Cắt bớt hoặc dời ca PT ở giờ vắng</span><span class="en">Shorten or move PT shifts in quiet hours</span></div></div>
+      <div class="rung"><div><b class="vi">Công bằng cho PT</b><b class="en">Fair to PTs</b>
+        <span class="vi">PT ít giờ được xếp trước, giờ giữa các PT không chênh quá 8 tiếng, hạn chế ca 4 tiếng</span><span class="en">PTs with fewer hours go first, no more than 8 hours apart, fewer 4-hour shifts</span></div></div>
+    </div>
+
+    <div class="callout"><b class="vi">Điều OPS cần biết</b><b class="en">What OPS should know</b>
+      <span class="vi">Vì TCPH đứng trước "đủ người", lịch có thể chừa một vài giờ thiếu người nếu thêm 1 ca sẽ làm TCPH tụt dưới target − 5%. Lịch luôn ghi rõ giờ nào bị chừa và vì sao. Nếu việc này lặp lại nhiều tuần, nên xem lại target của cửa hàng.</span>
+      <span class="en">Because TCPH comes before "enough people", the roster may leave a few hours short when one more shift would drop TCPH below target − 5%. The roster always says which hours and why. If this happens week after week, the store's target should be reviewed.</span>
+    </div>
+
+    <h3 style="margin:32px 0 12px;font-size:20px"><span class="vi">Thứ tự xếp</span><span class="en">Order of building</span></h3>
+    <ol class="steps">
+      <li><b class="vi">Chọn ngày OFF</b><b class="en">Pick OFF days</b><span class="vi">Quản lý trước, vào ngày vắng</span><span class="en">Managers first, on quiet days</span></li>
+      <li><b class="vi">Xếp quản lý</b><b class="en">Place managers</b><span class="vi">1 mở cửa, 1 đóng cửa, thêm nếu còn giờ trống</span><span class="en">1 opens, 1 closes, more if hours are uncovered</span></li>
+      <li><b class="vi">Xếp FT</b><b class="en">Place FT</b><span class="vi">Vào khung 8 tiếng đang thiếu người nhất</span><span class="en">Into the 8-hour window that needs people most</span></li>
+      <li><b class="vi">Xếp PT</b><b class="en">Place PT</b><span class="vi">Mở/đóng cửa, rồi lấp giờ thiếu</span><span class="en">Opening/closing, then the gaps</span></li>
+      <li><b class="vi">Tinh chỉnh</b><b class="en">Fine-tune</b><span class="vi">Cắt, dời ca PT dư; chia giờ đều cho PT</span><span class="en">Trim or move extra PT shifts; even out PT hours</span></li>
+      <li><b class="vi">Kiểm tra</b><b class="en">Check</b><span class="vi">Soát lại mọi quy tắc và chấm điểm lịch</span><span class="en">Recheck every rule and grade the roster</span></li>
+    </ol>
+
+    <h3 style="margin:32px 0 12px;font-size:20px"><span class="vi">Đánh giá lịch</span><span class="en">Roster grade</span></h3>
+    <div class="card status">
+      <div><span class="pill p-good">Tốt</span><span class="vi">Đủ người, có quản lý mọi giờ, TCPH trong khoảng, không có cảnh báo</span><span class="en">(Good) Fully staffed, a manager every hour, TCPH in range, no warnings</span></div>
+      <div><span class="pill p-warn">Cần chú ý</span><span class="vi">Có cảnh báo, TCPH tuần ngoài khoảng, hoặc thiếu người dưới 5% số giờ</span><span class="en">(Attention) Warnings, weekly TCPH out of range, or short by less than 5% of hours</span></div>
+      <div><span class="pill p-bad">Rủi ro cao</span><span class="vi">Có lỗi nghiêm trọng, thiếu người hoặc thiếu quản lý từ 5% số giờ trở lên, hoặc dư/thiếu giờ công quá nhiều</span><span class="en">(High risk) Serious errors, 5% or more of hours short of staff or managers, or far too many / too few hours</span></div>
+    </div>
+  </div></section>
+
+  <!-- ======================================== 3. SKILLS -->
+  <section class="ch" id="skill"><div class="wrap">
+    <div class="kicker">03</div>
+    <h2><span class="vi">Ưu tiên skill trong ca</span><span class="en">Skill priority in each shift</span></h2>
+    <p class="lead vi">Dựa trên Proficiency Chart của cửa hàng (level 1 – 3 cho 6 quầy). Hệ thống kiểm tra và cảnh báo, không tự đổi ca.</p>
+    <p class="lead en">Based on the store's Proficiency Chart (level 1 – 3 for 6 stations). The system checks and warns; it does not change shifts by itself.</p>
+
+    <div class="stations">
+      <span class="st m"><i>1</i>Cashier</span><span class="st m"><i>2</i>Topping</span><span class="st m"><i>3</i>Presenter</span>
+      <span class="st"><i>4</i>Tea/Coffee Prep</span><span class="st"><i>5</i>Bread prep</span><span class="st"><i>6</i>Lobby</span>
+    </div>
+
+    <div class="tbl"><table>
+      <tr><th><span class="vi">Số người trong giờ</span><span class="en">People in the hour</span></th><th><span class="vi">Quầy phải có người giỏi</span><span class="en">Stations that need a skilled person</span></th></tr>
+      <tr><td class="n">2</td><td>Cashier, Topping</td></tr>
+      <tr><td class="n">3 – 5</td><td><span class="vi">Cashier, Topping, Presenter · người còn lại đứng quầy khác</span><span class="en">Cashier, Topping, Presenter · the rest cover other stations</span></td></tr>
+      <tr><td class="n">6+</td><td><span class="vi">Đủ cả 6 quầy</span><span class="en">All 6 stations</span></td></tr>
+    </table></div>
+
+    <div class="grid" style="margin-top:16px">
+      <div class="card">
+        <h3><span class="vi">Cách xếp người vào quầy</span><span class="en">How people are placed</span></h3>
+        <ul class="vi">
+          <li>Mỗi người 1 quầy, quản lý ca cũng tính</li>
+          <li>Người giỏi nhất vào Cashier trước, rồi Topping, rồi Presenter</li>
+          <li>Ưu tiên level 3, rồi 2, rồi 1</li>
+          <li>Nhân viên chưa được đánh giá tính là level 1</li>
+        </ul>
+        <ul class="en">
+          <li>One station per person, the shift manager included</li>
+          <li>The best person goes to Cashier first, then Topping, then Presenter</li>
+          <li>Level 3 first, then 2, then 1</li>
+          <li>Employees not yet assessed count as level 1</li>
+        </ul>
+      </div>
+      <div class="card">
+        <h3><span class="vi">Khi nào bị cảnh báo</span><span class="en">When it warns</span></h3>
+        <ul class="vi">
+          <li>Quầy bắt buộc chỉ có người <b>level 1</b> → cảnh báo <b>"Thiếu skill"</b> trên lịch, lịch thành "Cần chú ý"</li>
+          <li>Chỉ có người <b>level 2</b> → ghi chú, không tính là cảnh báo</li>
+          <li>SM xử lý bằng cách đổi người trong ca, hoặc đào tạo thêm</li>
+        </ul>
+        <ul class="en">
+          <li>A mandatory station has only a <b>level 1</b> person → <b>"Thiếu skill"</b> (skill gap) warning on the roster, graded "Cần chú ý"</li>
+          <li>Only a <b>level 2</b> person → a note, not a warning</li>
+          <li>The SM fixes it by swapping people in the shift, or by training</li>
+        </ul>
+      </div>
+    </div>
+  </div></section>
+
+  <!-- ======================================== 4. SM WORKFLOW -->
+  <section class="ch" id="sm"><div class="wrap">
+    <div class="kicker">04</div>
+    <h2><span class="vi">Việc của SM trên platform</span><span class="en">What the SM does on the platform</span></h2>
+    <p class="lead vi">Chỉ cần dữ liệu đúng, hệ thống xếp lịch trong khoảng 20 giây.</p>
+    <p class="lead en">With correct data, the system builds the roster in about 20 seconds.</p>
+
+    <div class="rhythm"><span class="vi">Mỗi tháng · trước ngày 15</span><span class="en">Monthly · before the 15th</span></div>
+    <ol class="steps">
+      <li><b class="vi">Cập nhật Proficiency</b><b class="en">Update Proficiency</b><span class="vi">Tải file mẫu, điền level 6 quầy, import</span><span class="en">Download the template, fill levels for 6 stations, import</span></li>
+    </ol>
+
+    <div class="rhythm"><span class="vi">Mỗi tuần · trước khi tạo lịch tuần sau</span><span class="en">Weekly · before building next week</span></div>
+    <ol class="steps">
+      <li><b class="vi">Nhân viên</b><b class="en">Staff</b><span class="vi">Thêm người mới, người nghỉ chuyển Inactive, tạo điều động nếu mượn/cho mượn</span><span class="en">Add new hires, set leavers Inactive, create secondments when lending/borrowing</span></li>
+      <li><b class="vi">Lịch bận</b><b class="en">Busy times</b><span class="vi">Nhập giờ bận và phép năm của từng người</span><span class="en">Enter each person's busy hours and annual leave</span></li>
+      <li><b class="vi">Tạo lịch</b><b class="en">Build</b><span class="vi">Chọn cửa hàng và tuần, bấm "Tạo lịch"</span><span class="en">Pick the store and week, click "Tạo lịch"</span></li>
+      <li><b class="vi">Xem lại</b><b class="en">Review</b><span class="vi">Đánh giá lịch, giờ thiếu người, "Thiếu skill"</span><span class="en">The grade, short hours, skill gaps</span></li>
+      <li><b class="vi">Chỉnh</b><b class="en">Adjust</b><span class="vi">Sai dữ liệu → sửa rồi "Tạo lại lịch". Chỉnh nhỏ → sửa ca trực tiếp</span><span class="en">Wrong data → fix it and rebuild. Small change → edit the shift directly</span></li>
+      <li><b class="vi">Chấm công</b><b class="en">Attendance</b><span class="vi">Tải "File upload chấm công" và upload</span><span class="en">Download the attendance file and upload it</span></li>
+    </ol>
+    <div class="callout"><b class="vi">Lưu ý</b><b class="en">Note</b>
+      <span class="vi">"Tạo lại lịch" thay toàn bộ lịch cũ, kể cả ca đã sửa tay. Thấy cảnh báo "Lịch cũ, cần chạy lại" thì tạo lại lịch và tải lại file chấm công.</span>
+      <span class="en">"Tạo lại lịch" (rebuild) replaces the whole roster, manual edits included. When you see "Lịch cũ, cần chạy lại" (outdated), rebuild and download the attendance file again.</span>
+    </div>
+
+    <div class="rhythm"><span class="vi">Sau tuần</span><span class="en">After the week</span></div>
+    <ol class="steps">
+      <li><b class="vi">So sánh dự báo và thực tế</b><b class="en">Forecast vs actual</b><span class="vi">SM xem "Tổng quan"; OM/AM xem "Khu vực"</span><span class="en">SMs use "Tổng quan" (Overview); OMs/AMs use "Khu vực" (Area)</span></li>
+    </ol>
+  </div></section>
+</main>
+
+<footer><div class="wrap">
+  <span class="vi">Cập nhật 02/12/2026 · Áp dụng cho engine xếp lịch phiên bản hiện tại.</span>
+  <span class="en">Updated 02 Dec 2026 · Applies to the current version of the scheduling engine.</span>
+</div></footer>
+
+<script>
+(function () {
+  var root = document.documentElement, KEY = 'plh-engine-doc-lang';
+  function set(lang) {
+    root.setAttribute('data-lang', lang);
+    root.setAttribute('lang', lang);
+    document.querySelectorAll('.lang button').forEach(function (b) {
+      b.setAttribute('aria-pressed', String(b.getAttribute('data-set') === lang));
+    });
+    try { localStorage.setItem(KEY, lang); } catch (e) {}
+  }
+  var saved = null;
+  try { saved = localStorage.getItem(KEY); } catch (e) {}
+  set(saved === 'en' ? 'en' : 'vi');
+  document.querySelectorAll('.lang button').forEach(function (b) {
+    b.addEventListener('click', function () { set(b.getAttribute('data-set')); });
+  });
+})();
+</script>

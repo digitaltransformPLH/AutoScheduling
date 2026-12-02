@@ -130,7 +130,11 @@ def load_sql_labor_cost(engine: Engine, store_id: str, week_start: date) -> tupl
     ok = rates[rates["effective_from"] <= week_start + timedelta(days=6)]
     r = (ok if len(ok) else rates.head(1)).iloc[-1]
     ticket = None if r["avg_ticket"] is None or pd.isna(r["avg_ticket"]) else float(r["avg_ticket"])
-    return LaborRate(store_id, r["effective_from"], float(r["ft_daily_cost"]), float(r["pt_hourly_rate"]), ticket), weights
+    meal = r.get("meal_daily_cost")                 # column since migration 0013
+    meal = None if meal is None or pd.isna(meal) else float(meal)
+    hourly = r.get("hourly_cost")                   # column since migration 0014
+    hourly = None if hourly is None or pd.isna(hourly) else float(hourly)
+    return LaborRate(store_id, r["effective_from"], float(r["ft_daily_cost"]), float(r["pt_hourly_rate"]), ticket, meal, hourly), weights
 
 
 def load_sql_proficiency(engine: Engine, store_id: str, extra_employee_ids: list[str]) -> dict[str, dict[str, int]]:

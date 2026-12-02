@@ -5,11 +5,19 @@ import { useEffect, useMemo, useRef } from 'react'
 import { fileUrl } from '../api/client'
 import { useAuth } from '../../auth/AuthContext'
 import { PermissionCodes } from '../../../shared/api/types'
-import { useForecastWeeks, useRuns, useSchedules, useStartRun, useStores } from '../api/hooks'
+import { useForecastWeeks, useMeta, useRuns, useSchedules, useStartRun, useStores } from '../api/hooks'
 import { addDays, ddmm, isoWeek } from '../lib/format'
 import { useUrlFilters } from '../lib/useUrlFilters'
 
 type Props = { showActions?: boolean; showWeek?: boolean; readyOnly?: boolean }
+
+/** Monday after the current week, Vietnam time (SPEC 8.4: only later weeks can be scheduled; the API refuses the others). */
+function firstPlanningWeek(now = new Date()) {
+  const vn = new Date(now.getTime() + 7 * 3600_000)                       // UTC+7, read with getUTC*
+  const day = (vn.getUTCDay() + 6) % 7
+  const monday = Date.UTC(vn.getUTCFullYear(), vn.getUTCMonth(), vn.getUTCDate() - day + 7)
+  return new Date(monday).toISOString().slice(0, 10)
+}
 
 export function StoreWeekPicker({ showActions = true, showWeek = true, readyOnly = true }: Props) {
   const [{ store, week }, setFilters] = useUrlFilters()
@@ -20,6 +28,7 @@ export function StoreWeekPicker({ showActions = true, showWeek = true, readyOnly
   const fweeks = useForecastWeeks()
   const runs = useRuns(store, showActions && canRun)
   const start = useStartRun()
+  const backTest = useMeta().data?.backTest ?? false
 
   // default store / week: first ready store the user may see (also when the URL names a store outside their list),
   // its latest scheduled week (else latest forecast week)
@@ -59,6 +68,8 @@ export function StoreWeekPicker({ showActions = true, showWeek = true, readyOnly
   }, [runs.data])
 
   const current = schedules.data?.find((s) => s.weekStart === week)
+  const first = firstPlanningWeek()
+  const pastWeek = !!week && !backTest && week < first
   const hasSchedule = !!current
   const run = () => {
     if (!store || !week) return
@@ -99,18 +110,27 @@ export function StoreWeekPicker({ showActions = true, showWeek = true, readyOnly
         </div>
       )}
       {showActions && (
-        <Space>
-          {canRun && (
-            <Tooltip title="Chạy engine cho store-tuần này (lịch cũ sẽ bị thay)">
-              <Button type="primary" icon={<ThunderboltOutlined />} loading={!!active || start.isPending} onClick={run} disabled={!store || !week}>
-                {active ? 'Đang xếp lịch…' : hasSchedule ? 'Tạo lại lịch' : 'Tạo lịch'}
-              </Button>
-            </Tooltip>
-          )}
-          <Button icon={<DownloadOutlined />} disabled={!hasSchedule} href={hasSchedule ? fileUrl(`/schedules/${store}/${week}/file2`) : undefined}>
-            File upload chấm công
-          </Button>
-        </Space>
+        // same structure as the Select fields (label row + control) so the buttons line up with the selects
+        <div className="field">
+          <label aria-hidden>&nbsp;</label>
+          <Space align="center">
+            {canRun && (
+              <Tooltip title={pastWeek
+                ? `Không tạo lịch cho tuần đã qua hoặc tuần hiện tại. Chỉ tạo lịch từ tuần ${ddmm(first)}/${first.slice(0, 4)} trở đi.`
+                : 'Chạy engine cho store-tuần này (lịch cũ sẽ bị thay)'}>
+                <Button type="primary" icon={<ThunderboltOutlined />} loading={!!active || start.isPending} onClick={run}
+                  disabled={!store || !week || pastWeek}>
+                  {active ? 'Đang xếp lịch…' : hasSchedule ? 'Tạo lại lịch' : 'Tạo lịch'}
+                </Button>
+              </Tooltip>
+            )}
+            {/* a <button> (not href/<a>) so it lines up with "Tạo lại lịch" */}
+            <Button icon={<DownloadOutlined />} disabled={!hasSchedule}
+              onClick={() => { window.location.href = fileUrl(`/schedules/${store}/${week}/file2`) }}>
+              File upload chấm công
+            </Button>
+          </Space>
+        </div>
       )}
     </div>
   )

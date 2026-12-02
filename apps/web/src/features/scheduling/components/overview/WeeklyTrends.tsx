@@ -6,7 +6,11 @@ import type { WeekTrend } from '../../api/client'
 import { ddmm, fmt, isoWeek } from '../../lib/format'
 import { fontFamily, plh } from '../../theme/tokens'
 
-type Props = { data?: WeekTrend[]; loading: boolean; week: string; tcphMin?: number | null; tcphMax?: number | null; tcphTarget?: number | null }
+type Props = {
+  data?: WeekTrend[]; loading: boolean; week: string; tcphMin?: number | null; tcphMax?: number | null; tcphTarget?: number | null
+  /** one chart per row, full width (báo cáo Khu vực) */
+  stacked?: boolean
+}
 
 const base = (labels: string[], sel: number) => ({
   textStyle: { fontFamily },
@@ -42,7 +46,7 @@ const endLabel = (text: string) => ({ show: true, formatter: text, color: plh.mu
 const selMark = (sel: number, labels: string[]) =>
   sel < 0 ? undefined : { silent: true, symbol: 'none', label: { show: false }, lineStyle: { color: plh.green, type: 'dashed', width: 1 }, data: [{ xAxis: labels[sel] }] }
 
-export function WeeklyTrends({ data, loading, week, tcphMin, tcphMax, tcphTarget }: Props) {
+export function WeeklyTrends({ data, loading, week, tcphMin, tcphMax, tcphTarget, stacked = false }: Props) {
   if (loading) return <div className="card"><Spin /></div>
   if (!data?.length) return <div className="card"><Empty description="Chưa có dữ liệu theo tuần" /></div>
   const labels = data.map((d) => `T${isoWeek(d.weekStart)}\n${ddmm(d.weekStart)}`)
@@ -98,11 +102,11 @@ export function WeeklyTrends({ data, loading, week, tcphMin, tcphMax, tcphTarget
     { title: 'Xu hướng Transaction', sub: 'Bill dự báo và thực tế theo tuần (tuần chưa đủ 7 ngày không vẽ thực tế)', option: tc },
   ]
   return (
-    <section className="trend-row">
+    <section className={`trend-row ${stacked ? 'stacked' : ''}`}>
       {charts.map((c) => (
         <div key={c.title} className="card">
           <div className="card-head"><div><div className="card-title">{c.title}</div><div className="card-sub">{c.sub}</div></div></div>
-          <ReactECharts option={c.option} style={{ height: 260 }} notMerge />
+          <ReactECharts option={c.option} style={{ height: stacked ? 300 : 260 }} notMerge />
         </div>
       ))}
     </section>

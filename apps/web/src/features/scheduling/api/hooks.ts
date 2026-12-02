@@ -14,6 +14,7 @@ import type {
   ShiftEditResult,
   StoreItem,
   WeekTrend,
+  WorkingTimeReport,
 } from './client'
 import { getJson, sendJson } from './client'
 
@@ -117,6 +118,19 @@ export function useEditShift(store: string | null, week: string | null) {
 }
 
 /** Báo cáo khu vực: tuần chọn + 7 tuần trước, lọc OM / AM (null = tất cả store của user). */
+/** Giờ công theo tháng của các store; employeesOf = 1 store -> từng nhân viên. */
+export function useWorkingTime(month: string | null, stores: string[], employeesOf: string | null = null) {
+  const v = useDataVersion()
+  const key = employeesOf ?? stores.join(',')
+  return useQuery({
+    queryKey: ['sched', 'working-time', { month, key, employeesOf }, v],
+    queryFn: () => getJson<Envelope<WorkingTimeReport>>('/working-time', employeesOf ? { month, employees: employeesOf } : { month, stores: key }),
+    select: (r) => r.data,
+    enabled: !!month && !!key,
+    placeholderData: keepPreviousData,
+  })
+}
+
 export function useAreaReport(week: string | null, om: string | null, am: string | null) {
   const v = useDataVersion()
   return useQuery({

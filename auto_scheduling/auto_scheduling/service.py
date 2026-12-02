@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import getpass
 import traceback
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import Engine, text
@@ -17,7 +17,9 @@ from .config import DEFAULT_CONFIG, Config
 from .db import get_engine
 from .output.db_writer import ASSESSMENT_VI, write_run
 from .pipeline import SqlSource, run_store_week
+from .planning_window import server_today
 from .settings import get_settings
+from .timeutil import monday_of
 
 TZ = ZoneInfo("Asia/Ho_Chi_Minh")
 
@@ -46,6 +48,13 @@ def execute_run(run_id: int, store: str, week: date, availability_week: date | N
     engine = engine or get_engine()
     cfg = cfg or DEFAULT_CONFIG.with_overrides(allow_past_weeks=get_settings().allow_past_weeks)   # SCHED_ALLOW_PAST_WEEKS
     _update(engine, run_id, Status="running", StartedAt=_now())
+    if not cfg.allow_past_weeks and week <= monday_of(server_today(cfg)):
+        # SPEC 8.4: refused before running, so the stored schedule of that week is kept (a blocked run used to replace it)
+        first = monday_of(server_today(cfg)) + timedelta(days=7)
+        msg = (f"Không tạo lịch cho tuần đã qua hoặc tuần hiện tại (tuần {week:%d/%m/%Y}). "
+               f"Chỉ tạo lịch từ tuần {first:%d/%m/%Y} trở đi.")
+        _update(engine, run_id, Status="failed", FinishedAt=_now(), Message=msg)
+        return {"run_id": run_id, "status": "failed", "error": msg, "code": "WEEK_NOT_IN_PLANNING_WINDOW"}
     try:
         res = run_store_week(store, week, cfg, SqlSource(availability_week=availability_week), write_outputs=False)
         replaced, counts = write_run(res, cfg, engine=engine, created_by=user, run_id=run_id)

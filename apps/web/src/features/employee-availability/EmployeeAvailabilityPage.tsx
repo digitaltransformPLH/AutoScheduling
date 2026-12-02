@@ -1,5 +1,6 @@
 import { useMemo, useRef, useState } from 'react'
 import { PageLoading } from '../../shared/components/PageLoading'
+import { SearchSuggest, StoreSelect } from '../../shared/components/SearchSuggest'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useAuth } from '../auth/AuthContext'
 import { PermissionCodes } from '../../shared/api/types'
@@ -166,20 +167,15 @@ export function EmployeeAvailabilityPage() {
         <div className="pl-admin-filters" style={{ display: 'flex', flexWrap: 'wrap', gap: 12, marginBottom: 16 }}>
           <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
             Plant
-            <select
+            <StoreSelect
               value={effectivePlant}
-              onChange={(e) => {
-                setPlantFilter(e.target.value)
+              stores={storeOptions}
+              onChange={(v) => {
+                setPlantFilter(v)
                 setPage(1)
               }}
-            >
-              {storeOptions.map((s) => (
-                <option key={s.code} value={s.code}>
-                  {s.code}
-                  {s.name ? ` — ${s.name}` : ''}
-                </option>
-              ))}
-            </select>
+              style={{ minWidth: 260 }}
+            />
           </label>
           <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
             Ngày trong tuần
@@ -205,29 +201,25 @@ export function EmployeeAvailabilityPage() {
           </label>
           <label style={{ display: 'flex', flexDirection: 'column', gap: 4, flex: '1 1 200px' }}>
             Tìm nhân viên
-            <div style={{ display: 'flex', gap: 8 }}>
-              <input
-                placeholder="Tên hoặc Employee ID..."
-                value={searchInput}
-                onChange={(e) => setSearchInput(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') {
-                    setSearch(searchInput)
-                    setPage(1)
-                  }
-                }}
-              />
-              <button
-                type="button"
-                className="btn"
-                onClick={() => {
-                  setSearch(searchInput)
-                  setPage(1)
-                }}
-              >
-                Tìm
-              </button>
-            </div>
+            <SearchSuggest
+              value={searchInput}
+              onChange={setSearchInput}
+              onSearch={(text) => {
+                setSearch(text)
+                setPage(1)
+              }}
+              fetchOptions={async (text) =>
+                effectivePlant
+                  ? (await availabilityApi.listEmployeeAvailabilityPicks(effectivePlant, weekMonday, text)).slice(0, 8).map((p) => ({
+                      value: String(p.employeeNumber),
+                      label: `${p.employeeNumber} — ${p.fullName}${p.source === 'borrowed' ? ` · mượn từ ${p.homePlantCode ?? '?'}` : ''}`,
+                    }))
+                  : []
+              }
+              queryKey={['availability', effectivePlant, weekMonday]}
+              placeholder="Tên hoặc Employee ID..."
+              style={{ width: '100%' }}
+            />
           </label>
         </div>
 

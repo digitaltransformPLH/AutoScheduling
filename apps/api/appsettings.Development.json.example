@@ -2,6 +2,10 @@
   "ConnectionStrings": {
     "DefaultConnection": "Server=localhost\\SQLEXPRESS;Database=WorkforcePlanning;Trusted_Connection=True;TrustServerCertificate=True;"
   },
+  "Scheduling": {
+    "PythonExecutable": "D:\\path\\to\\AutoScheduling\\.venv\\Scripts\\python.exe",
+    "EngineRoot": "D:\\path\\to\\AutoScheduling"
+  },
   "Auth": {
     "AdminEmail": "admin@phuclong.com",
     "AdminPassword": "CHANGE_ME",

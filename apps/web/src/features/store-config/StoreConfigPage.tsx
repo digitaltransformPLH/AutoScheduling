@@ -1,5 +1,6 @@
 import { useRef, useState } from 'react'
 import { PageLoading } from '../../shared/components/PageLoading'
+import { SearchSuggest } from '../../shared/components/SearchSuggest'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useAuth } from '../auth/AuthContext'
 import { PermissionCodes } from '../../shared/api/types'
@@ -35,8 +36,8 @@ export function StoreConfigPage() {
   const items = data?.items ?? []
   const totalPages = data?.totalPages ?? 0
 
-  function runSearch() {
-    setSearch(searchInput.trim())
+  function runSearch(text = searchInput) {
+    setSearch(text.trim())
     setPage(1)
   }
 
@@ -119,13 +120,18 @@ export function StoreConfigPage() {
           </div>
         </div>
         <div className="pl-admin-toolbar pl-admin-filters">
-          <input
-            type="search"
-            placeholder="Tìm mã hoặc tên cửa hàng..."
+          <SearchSuggest
             value={searchInput}
-            onChange={(e) => setSearchInput(e.target.value)}
-            onKeyDown={(e) => e.key === 'Enter' && runSearch()}
-            style={{ minWidth: 220, flex: 1 }}
+            onChange={setSearchInput}
+            onSearch={runSearch}
+            fetchOptions={async (text) =>
+              (await storeConfigApi.listStoreConfigsPaged(1, 8, text)).items.map((s) => ({
+                value: s.storeCode,
+                label: `${s.storeCode} — ${s.storeName}`,
+              }))
+            }
+            queryKey={['store-configs']}
+            placeholder="Tìm mã hoặc tên cửa hàng..."
           />
           <label>
             Số dòng{' '}
@@ -143,9 +149,6 @@ export function StoreConfigPage() {
               ))}
             </select>
           </label>
-          <button type="button" className="btn" onClick={runSearch}>
-            Tìm
-          </button>
         </div>
         <div className="pl-admin-card">
           {listQuery.isLoading && <PageLoading compact />}

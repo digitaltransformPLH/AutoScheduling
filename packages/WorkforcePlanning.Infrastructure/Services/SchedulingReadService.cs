@@ -220,6 +220,10 @@ public class SchedulingReadService : ISchedulingReadService
                 Tc = SchedulingValueFormatter.ToDouble(r.Tc) ?? 0
             }).ToList();
 
+        var col = (await conn.QueryAsync(new CommandDefinition(
+            "SELECT WorkDate, LaborCost, PaidHours, Workers FROM sched.vw_actual_labor_cost_daily WHERE StoreCode = @s AND WorkDate BETWEEN @d0 AND @d1",
+            p, cancellationToken: cancellationToken))).ToDictionary(r => (string)SchedulingValueFormatter.DateToString(r.WorkDate)!);
+
         var days = new List<BoardDayDto>();
         for (var i = 0; i < 7; i++)
         {
@@ -237,6 +241,12 @@ public class SchedulingReadService : ISchedulingReadService
                 day.TempMin = SchedulingValueFormatter.ToDouble(wx.TempMin);
                 day.PrecipMm = SchedulingValueFormatter.ToDouble(wx.PrecipMm);
                 day.PrecipProbMax = wx.PrecipProbMax is null ? null : SchedulingValueFormatter.ToInt(wx.PrecipProbMax);
+            }
+            if (col.TryGetValue(d, out var cl))
+            {
+                day.ActualLaborCost = SchedulingValueFormatter.ToDouble(cl.LaborCost);
+                day.ActualPaidHours = SchedulingValueFormatter.ToDouble(cl.PaidHours);
+                day.Workers = SchedulingValueFormatter.ToInt(cl.Workers);
             }
             var act = actual.Where(a => a.WorkDate == d).ToList();
             day.ActualTc = act.Count == 0 ? null : act.Sum(a => a.Tc);
@@ -347,6 +357,10 @@ public class SchedulingReadService : ISchedulingReadService
             GROUP BY DATEADD(day, -(DATEDIFF(day, '19000101', BusinessDate) % 7), BusinessDate)
             """, p, cancellationToken: cancellationToken))).ToDictionary(r => Key(r.WeekStart));
 
+        var col = (await conn.QueryAsync(new CommandDefinition(
+            ActualColByWeek + " WHERE StoreCode = @s AND WorkDate BETWEEN @a AND @bEnd GROUP BY StoreCode, " + MondayOf,
+            p, cancellationToken: cancellationToken))).ToDictionary(r => Key(r.WeekStart));
+
         // forecast of weeks without a schedule: latest run, opening hours of the store only (as the engine does)
         var hours = await conn.QuerySingleOrDefaultAsync(new CommandDefinition(
             "SELECT OpeningTime, ClosingTime FROM sched.vw_store_list WHERE StoreCode = @s", p, cancellationToken: cancellationToken));
@@ -379,8 +393,9 @@ public class SchedulingReadService : ISchedulingReadService
             al.TryGetValue(k, out var lv);
             actual.TryGetValue(k, out var ac);
             forecast.TryGetValue(k, out var fc);
+            col.TryGetValue(k, out var cl);
             var scheduled = sc is not null && (string?)sc.Status == "Nháp";
-            if (!scheduled && ac is null && fc is null) continue;
+            if (!scheduled && ac is null && fc is null && cl is null) continue;
             if (wk > weekStart && !scheduled && fc is null) continue;     // future weeks: only with a schedule / forecast
             var t = new WeekTrendDto
             {
@@ -405,6 +420,7 @@ public class SchedulingReadService : ISchedulingReadService
                 StoreCount = 1
             };
             t.ScheduledForecastTc = scheduled ? t.ForecastTc : null;
+            SetActualCol(t, cl);
             if (t.TcphTarget is { } tt)
             {
                 t.TcphMin = Math.Round(tt * (1 - _options.TcphBandPct), 2);
@@ -415,6 +431,22 @@ public class SchedulingReadService : ISchedulingReadService
             list.Add(t);
         }
         return list;
+    }
+
+    // Monday of WorkDate (1900-01-01 was a Monday) + weekly COL from attendance (sched.vw_actual_labor_cost_daily, migration 0013)
+    private const string MondayOf = "DATEADD(day, -(DATEDIFF(day, '19000101', WorkDate) % 7), WorkDate)";
+    private const string ActualColByWeek =
+        "SELECT StoreCode, " + MondayOf + " AS WeekStart, SUM(LaborCost) AS LaborCost, SUM(Revenue) AS Revenue, "
+        + "COUNT(*) AS Days FROM sched.vw_actual_labor_cost_daily";
+
+    private static void SetActualCol(WeekTrendDto t, dynamic? cl)
+    {
+        if (cl is null) return;
+        t.ActualLaborCost = SchedulingValueFormatter.ToDouble(cl.LaborCost);
+        t.ActualLaborRevenue = SchedulingValueFormatter.ToDouble(cl.Revenue);
+        t.AttendanceDays = SchedulingValueFormatter.ToInt(cl.Days);
+        t.ActualLaborCostPct = t.ActualLaborRevenue is > 0 && t.ActualLaborCost is { } c
+            ? Math.Round(100 * c / t.ActualLaborRevenue.Value, 1) : null;
     }
 
     public const string NoOm = "Chưa phân công OM";
@@ -509,6 +541,10 @@ public class SchedulingReadService : ISchedulingReadService
                 GROUP BY StoreCode, DATEADD(day, -(DATEDIFF(day, '19000101', BusinessDate) % 7), BusinessDate)
                 """, p, cancellationToken: cancellationToken)))
             .ToDictionary(sk);
+        var colWeek = (await conn.QueryAsync(new CommandDefinition(
+                ActualColByWeek + " WHERE StoreCode IN @c AND WorkDate BETWEEN @a AND @wEnd GROUP BY StoreCode, " + MondayOf,
+                p, cancellationToken: cancellationToken)))
+            .ToDictionary(sk);
         // forecast of weeks without a schedule: latest run, opening hours of the store only (as the engine does)
         var fcHourly = await conn.QueryAsync(new CommandDefinition(
             """
@@ -553,6 +589,7 @@ public class SchedulingReadService : ISchedulingReadService
             slots.TryGetValue(k, out var sl);
             al.TryGetValue(k, out var lv);
             actual.TryGetValue(k, out var ac);
+            colWeek.TryGetValue(k, out var cw);
             var status = StatusOf(sc);
             var ok = status is "Có lịch" or "Lịch cũ";
             var reasons = new List<string>();
@@ -616,18 +653,19 @@ public class SchedulingReadService : ISchedulingReadService
                 row.TcphMin = Math.Round(t * (1 - _options.TcphBandPct), 2);
                 row.TcphMax = Math.Round(t * (1 + _options.TcphBandPct), 2);
             }
+            if (cw is not null)
+            {
+                row.ActualLaborCost = D(cw.LaborCost);
+                row.ActualLaborRevenue = D(cw.Revenue);
+                row.AttendanceDays = I(cw.Days);
+                row.ActualLaborCostPct = row.ActualLaborRevenue is > 0 && row.ActualLaborCost is { } c
+                    ? Math.Round(100 * c / row.ActualLaborRevenue.Value, 1) : null;
+            }
             return row;
         }
 
         var byWeek = weeks.ToDictionary(wk => wk, wk => scope.Select(st => Build(st, wk)).ToList());
-        var sel = byWeek[report.WeekStart];
-        for (var i = 0; i < sel.Count; i++)
-        {
-            var r = sel[i];
-            r.WeekStatus = weeks.Select(wk => byWeek[wk][i].Status).ToList();
-            r.MissingWeeks = r.WeekStatus.Count(s => s is "Chưa có lịch" or "Không xếp được");
-        }
-        report.Stores = sel
+        report.Stores = byWeek[report.WeekStart]
             .OrderBy(r => r.OperationManager == NoOm).ThenBy(r => r.OperationManager)
             .ThenBy(r => r.AreaManager == NoAm).ThenBy(r => r.AreaManager).ThenBy(r => r.StoreCode)
             .ToList();
@@ -680,36 +718,127 @@ public class SchedulingReadService : ISchedulingReadService
                     t.TcphMax = Math.Round(tt * (1 + _options.TcphBandPct), 2);
                 }
             }
+            var withCol = rows.Where(r => r.ActualLaborCost is not null).ToList();
+            if (withCol.Count > 0)
+            {
+                t.ActualLaborCost = withCol.Sum(r => r.ActualLaborCost!.Value);
+                var rv = withCol.Sum(r => r.ActualLaborRevenue ?? 0);
+                t.ActualLaborRevenue = rv > 0 ? rv : null;
+                t.ActualLaborCostPct = rv > 0 ? Math.Round(100 * t.ActualLaborCost.Value / rv, 1) : null;
+                // full week only when every store of the scope has 7 days of attendance
+                t.AttendanceDays = withCol.Count == rows.Count ? withCol.Min(r => r.AttendanceDays) : 0;
+            }
             report.Trend.Add(t);
         }
+        return report;
+    }
 
-        var secondment = await conn.QueryAsync(new CommandDefinition(
-            """
-            SELECT * FROM sched.vw_secondment_hours
-            WHERE WeekStart = @w AND (HomeStore IN @c OR ReceivingStore IN @c)
-            ORDER BY HomeStore, ReceivingStore, WorkDate, EmployeeName
-            """, p, cancellationToken: cancellationToken));
-        report.Secondments = secondment.Select(r => new SecondmentHoursRowDto
+    public async Task<WorkingTimeReportDto> GetWorkingTimeAsync(
+        IReadOnlyList<string> storeCodes,
+        int year,
+        int month,
+        string? employeesOf,
+        CancellationToken cancellationToken = default)
+    {
+        // payroll month M = 26/(M-1) .. 25/M
+        var end = new DateOnly(year, month, 25);
+        var start = end.AddMonths(-1).AddDays(1);
+        var weeks = new List<(DateOnly S, DateOnly E)>();
+        for (var d = start; d <= end;)
         {
-            WeekStart = Key(r.WeekStart),
-            WorkDate = Key(r.WorkDate),
-            Weekday = r.Weekday ?? "",
-            Direction = codes.Contains((string)r.HomeStore) && codes.Contains((string)r.ReceivingStore) ? "Trong khu vực"
-                : codes.Contains((string)r.HomeStore) ? "Cho mượn ra ngoài" : "Mượn từ ngoài",
-            HomeStore = r.HomeStore ?? "",
-            ReceivingStore = r.ReceivingStore ?? "",
-            EmployeeId = r.EmployeeId ?? "",
-            EmployeeName = r.EmployeeName ?? "",
-            Position = r.Position,
-            EmploymentType = r.EmploymentType,
-            ReceivingDayType = r.ReceivingDayType,
-            StartTime = SchedulingValueFormatter.TimeToString(r.StartTime),
-            EndTime = SchedulingValueFormatter.TimeToString(r.EndTime),
-            ShiftCode = r.ShiftCode,
-            Hours = D(r.Hours) ?? 0,
-            ReceivingScheduled = SchedulingValueFormatter.ToBool(r.ReceivingScheduled),
-            HomeScheduled = SchedulingValueFormatter.ToBool(r.HomeScheduled)
-        }).ToList();
+            var sunday = d.AddDays((7 - ((int)d.DayOfWeek + 6) % 7) - 1);
+            var e = sunday < end ? sunday : end;
+            weeks.Add((d, e));
+            d = e.AddDays(1);
+        }
+        var report = new WorkingTimeReportDto
+        {
+            Month = $"{year:0000}-{month:00}",
+            PeriodStart = start.ToString("yyyy-MM-dd"),
+            PeriodEnd = end.ToString("yyyy-MM-dd"),
+            Weeks = weeks.Select(w => new WorkingTimeWeekDto { Start = w.S.ToString("yyyy-MM-dd"), End = w.E.ToString("yyyy-MM-dd") }).ToList()
+        };
+        if (storeCodes.Count == 0)
+            return report;
+
+        await using var conn = Connect();
+        await conn.OpenAsync(cancellationToken);
+        var rows = (await conn.QueryAsync(new CommandDefinition(
+            """
+            SELECT Source, StoreCode, WorkDate, EmployeeId, EmployeeName, Position, EmploymentType,
+                   PaidHours, PaidLeaveHours, WorkHours, OtHours
+            FROM sched.vw_working_time_daily
+            WHERE StoreCode IN @stores AND WorkDate BETWEEN @a AND @b
+            """,
+            new { stores = storeCodes, a = start.ToDateTime(TimeOnly.MinValue), b = end.ToDateTime(TimeOnly.MinValue) },
+            cancellationToken: cancellationToken)))
+            .Select(r => new
+            {
+                Source = (string)r.Source,
+                Store = (string)r.StoreCode,
+                Date = DateOnly.FromDateTime((DateTime)r.WorkDate),
+                Emp = (string)r.EmployeeId,
+                Name = (string?)r.EmployeeName,
+                Position = (string?)r.Position,
+                Type = (string?)r.EmploymentType,
+                Paid = SchedulingValueFormatter.ToDouble(r.PaidHours) ?? 0,
+                Leave = SchedulingValueFormatter.ToDouble(r.PaidLeaveHours) ?? 0,
+                Work = SchedulingValueFormatter.ToDouble(r.WorkHours) ?? 0,
+                Ot = SchedulingValueFormatter.ToDouble(r.OtHours) ?? 0
+            })
+            .ToList();
+
+        // dates with data per (source, store): a week without any row stays empty (null), not 0
+        var covered = rows.GroupBy(r => (r.Source, r.Store)).ToDictionary(g => g.Key, g => g.Select(r => r.Date).ToHashSet());
+        WorkingTimeCellsDto? Cells(string source, string store, IEnumerable<dynamic> items)
+        {
+            if (!covered.TryGetValue((source, store), out var days))
+                return null;
+            var list = items.Where(i => i.Source == source).ToList();
+            return new WorkingTimeCellsDto
+            {
+                PaidHours = Math.Round(list.Sum(i => (double)i.Paid), 2),
+                PaidLeaveHours = Math.Round(list.Sum(i => (double)i.Leave), 2),
+                WorkHours = Math.Round(list.Sum(i => (double)i.Work), 2),
+                OtHours = Math.Round(list.Sum(i => (double)i.Ot), 2),
+                CoveredDays = days.Count,
+                WeekPaidHours = weeks.Select(w => days.Any(d => d >= w.S && d <= w.E)
+                    ? (double?)Math.Round(list.Where(i => (DateOnly)i.Date >= w.S && (DateOnly)i.Date <= w.E).Sum(i => (double)i.Paid), 2)
+                    : null).ToList()
+            };
+        }
+
+        if (employeesOf is null)
+        {
+            foreach (var code in storeCodes)
+            {
+                var items = rows.Where(r => r.Store == code).Cast<dynamic>().ToList();
+                report.Rows.Add(new WorkingTimeRowDto { StoreCode = code, Plan = Cells("Lịch", code, items), Actual = Cells("Chấm công", code, items) });
+            }
+            return report;
+        }
+
+        foreach (var g in rows.Where(r => r.Store == employeesOf).GroupBy(r => r.Emp))
+        {
+            var items = g.Cast<dynamic>().ToList();
+            // name / position: the schedule's (vị trí của platform) first, else the attendance file's
+            var info = g.OrderBy(r => r.Source == "Lịch" ? 0 : 1).First();
+            report.Rows.Add(new WorkingTimeRowDto
+            {
+                StoreCode = employeesOf,
+                EmployeeId = g.Key,
+                EmployeeName = info.Name,
+                Position = info.Position,
+                EmploymentType = info.Type,
+                Plan = Cells("Lịch", employeesOf, items),
+                Actual = Cells("Chấm công", employeesOf, items)
+            });
+        }
+        report.Rows = report.Rows
+            .OrderByDescending(r => (r.Actual?.PaidHours ?? 0) + (r.Plan?.PaidHours ?? 0) > 0)
+            .ThenBy(r => r.EmploymentType == "FT" ? 0 : 1)
+            .ThenBy(r => r.EmployeeName)
+            .ToList();
         return report;
     }
 

@@ -1,5 +1,6 @@
 import { useRef, useState } from 'react'
 import { PageLoading } from '../../shared/components/PageLoading'
+import { SearchSuggest, StoreSelect } from '../../shared/components/SearchSuggest'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useAuth } from '../auth/AuthContext'
 import type { EmployeeSecondmentListItemDto } from '../../shared/api/types'
@@ -112,14 +113,27 @@ export function EmployeesPage() {
       ? items.find((e) => e.id === secondmentEmployeeId) ?? null
       : null
 
-  function runSearch() {
-    setSearch(searchInput.trim())
+  function runSearch(text = searchInput) {
+    setSearch(text.trim())
     setPage(1)
   }
 
-  function runSecSearch() {
-    setSecSearch(secSearchInput.trim())
+  function runSecSearch(text = secSearchInput) {
+    setSecSearch(text.trim())
     setSecPage(1)
+  }
+
+  const employeeSuggest = async (text: string) =>
+    (await employeesApi.listEmployeesPaged(1, 8, text, plantFilter || undefined)).items.map((e) => ({
+      value: String(e.employeeNumber),
+      label: `${e.employeeNumber} — ${e.fullName} · ${e.plantCode}`,
+    }))
+  const secondmentSuggest = async (text: string) => {
+    const seen = new Set<number>()
+    return (await employeesApi.listEmployeeSecondmentsPaged(1, 12, text, secPlantFilter || undefined, secStatusFilter || undefined)).items
+      .filter((s) => !seen.has(s.employeeNumber) && seen.add(s.employeeNumber))
+      .slice(0, 8)
+      .map((s) => ({ value: String(s.employeeNumber), label: `${s.employeeNumber} — ${s.fullName} · ${s.homePlantCode} → ${s.receivingStoreCode}` }))
   }
 
   async function onExportExcel() {
@@ -271,30 +285,25 @@ export function EmployeesPage() {
         {mainTab === 'employees' && (
           <>
             <div className="pl-admin-toolbar pl-admin-filters">
-              <input
-                type="search"
-                placeholder="Tìm tên, Employee ID, plant..."
+              <SearchSuggest
                 value={searchInput}
-                onChange={(e) => setSearchInput(e.target.value)}
-                onKeyDown={(e) => e.key === 'Enter' && runSearch()}
-                style={{ minWidth: 220, flex: 1 }}
+                onChange={setSearchInput}
+                onSearch={runSearch}
+                fetchOptions={employeeSuggest}
+                queryKey={['employees', plantFilter]}
+                placeholder="Tìm tên, Employee ID, plant..."
               />
               <label>
                 Plant{' '}
-                <select
+                <StoreSelect
+                  allowAll
                   value={plantFilter}
-                  onChange={(e) => {
-                    setPlantFilter(e.target.value)
+                  stores={stores}
+                  onChange={(v) => {
+                    setPlantFilter(v)
                     setPage(1)
                   }}
-                >
-                  <option value="">Tất cả</option>
-                  {stores.map((s) => (
-                    <option key={s.id} value={s.code}>
-                      {s.code}
-                    </option>
-                  ))}
-                </select>
+                />
               </label>
               <label>
                 Số dòng{' '}
@@ -312,9 +321,6 @@ export function EmployeesPage() {
                   ))}
                 </select>
               </label>
-              <button type="button" className="btn" onClick={runSearch}>
-                Tìm
-              </button>
             </div>
             <div className="pl-admin-card">
               {employeesQuery.isLoading && <PageLoading compact />}
@@ -330,15 +336,13 @@ export function EmployeesPage() {
                         <th>Employment Type</th>
                         <th>Labor group</th>
                         <th>Status</th>
-                        <th>CreatedAt</th>
-                        <th>UpdatedAt</th>
                         {canManage && <th>Thao tác</th>}
                       </tr>
                     </thead>
                     <tbody>
                       {items.length === 0 ? (
                         <tr>
-                          <td colSpan={canManage ? 10 : 9}>Không có dữ liệu</td>
+                          <td colSpan={canManage ? 8 : 7}>Không có dữ liệu</td>
                         </tr>
                       ) : (
                         items.map((e) => (
@@ -357,8 +361,6 @@ export function EmployeesPage() {
                                 {e.status}
                               </span>
                             </td>
-                            <td>{fmtDt(e.createdAt)}</td>
-                            <td>{fmtDt(e.updatedAt)}</td>
                             {canManage && (
                               <td>
                                 <select
@@ -417,30 +419,25 @@ export function EmployeesPage() {
         {mainTab === 'secondments' && (
           <>
             <div className="pl-admin-toolbar pl-admin-filters">
-              <input
-                type="search"
-                placeholder="Tìm tên, Employee ID, store..."
+              <SearchSuggest
                 value={secSearchInput}
-                onChange={(e) => setSecSearchInput(e.target.value)}
-                onKeyDown={(e) => e.key === 'Enter' && runSecSearch()}
-                style={{ minWidth: 220, flex: 1 }}
+                onChange={setSecSearchInput}
+                onSearch={runSecSearch}
+                fetchOptions={secondmentSuggest}
+                queryKey={['secondments', secPlantFilter, secStatusFilter]}
+                placeholder="Tìm tên, Employee ID, store..."
               />
               <label>
                 Plant{' '}
-                <select
+                <StoreSelect
+                  allowAll
                   value={secPlantFilter}
-                  onChange={(e) => {
-                    setSecPlantFilter(e.target.value)
+                  stores={stores}
+                  onChange={(v) => {
+                    setSecPlantFilter(v)
                     setSecPage(1)
                   }}
-                >
-                  <option value="">Tất cả</option>
-                  {stores.map((s) => (
-                    <option key={s.id} value={s.code}>
-                      {s.code}
-                    </option>
-                  ))}
-                </select>
+                />
               </label>
               <label>
                 Trạng thái{' '}
@@ -472,9 +469,6 @@ export function EmployeesPage() {
                   ))}
                 </select>
               </label>
-              <button type="button" className="btn" onClick={runSecSearch}>
-                Tìm
-              </button>
             </div>
             <div className="pl-admin-card">
               {secondmentsQuery.isLoading && <PageLoading compact />}

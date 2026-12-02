@@ -39,6 +39,7 @@ public class SchedulingRunService : ISchedulingRunService
     {
         var store = request.StoreCode.Trim();
         var week = ParseWeekMonday(request.WeekStart);
+        EnsurePlanningWindow(week);
         var awRaw = string.IsNullOrWhiteSpace(request.AvailabilityWeek)
             ? _options.DefaultAvailabilityWeek
             : request.AvailabilityWeek;
@@ -79,6 +80,26 @@ public class SchedulingRunService : ISchedulingRunService
 
         var run = await _read.GetRunAsync(runId, cancellationToken);
         return run ?? throw new InvalidOperationException($"run {runId} not found after create");
+    }
+
+    /// <summary>SPEC 8.4: only weeks after the current one (Vietnam time) can be scheduled, unless Scheduling:BackTest.
+    /// Checked here so a past week never reaches the engine (a blocked run used to replace the stored schedule).</summary>
+    private void EnsurePlanningWindow(DateOnly week)
+    {
+        if (_options.BackTest) return;
+        var first = FirstPlanningWeek(DateTime.UtcNow);
+        if (week < first) throw new PlanningWindowException(week, first);
+    }
+
+    /// <summary>Monday after the current week (Asia/Ho_Chi_Minh).</summary>
+    public static DateOnly FirstPlanningWeek(DateTime utcNow)
+    {
+        TimeZoneInfo tz;
+        try { tz = TimeZoneInfo.FindSystemTimeZoneById("SE Asia Standard Time"); }
+        catch (TimeZoneNotFoundException) { tz = TimeZoneInfo.FindSystemTimeZoneById("Asia/Ho_Chi_Minh"); }
+        var today = DateOnly.FromDateTime(TimeZoneInfo.ConvertTimeFromUtc(utcNow, tz));
+        var monday = today.AddDays(-(((int)today.DayOfWeek + 6) % 7));
+        return monday.AddDays(7);
     }
 
     private async Task ExecutePythonRunAsync(

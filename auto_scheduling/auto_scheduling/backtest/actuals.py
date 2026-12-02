@@ -88,7 +88,7 @@ def _store(v) -> str:
 
 
 def _date(v) -> date | None:
-    if v is None or (isinstance(v, float) and v != v):
+    if v is None or (isinstance(v, float) and v != v) or v is pd.NaT:          # NaT: total rows of HR exports
         return None
     if isinstance(v, datetime):
         return v.date()

@@ -119,15 +119,8 @@ function Cell({ d }: { d?: RosterDay }) {
   }
 }
 
-/** Ca sáng = bắt đầu trước 14:00 (gồm ca giữa của màu chip), ca chiều = từ 14:00; đếm người làm ca tại store này trong ngày. */
-const PM_FROM = 14 * 60
-const isPmShift = (start: string) => {
-  const [h, m] = start.split(':').map(Number)
-  return h * 60 + m >= PM_FROM
-}
-
-function DayHead({ date, wd, s, b, hourly, week, isToday, rows }: {
-  date: string; wd: string; s?: DaySummary; b?: BoardDay; hourly: HourCoverage[]; week: ScheduleWeek; isToday: boolean; rows: BoardRow[]
+function DayHead({ date, wd, s, b, week, isToday }: {
+  date: string; wd: string; s?: DaySummary; b?: BoardDay; week: ScheduleWeek; isToday: boolean
 }) {
   const wx = weatherInfo(b?.weatherCode)
   const ev = eventLabel(b?.dayType, b?.eventKey)
@@ -135,12 +128,7 @@ function DayHead({ date, wd, s, b, hourly, week, isToday, rows }: {
   const act = b?.actualTc ?? null
   const diff = fc && act !== null ? (act - fc) / fc : null
   const hours = (s?.regularHours ?? 0) + (s?.trainingHours ?? 0)
-  const needPeak = Math.max(0, ...hourly.map((h) => h.neededStaff))
-  const schedPeak = Math.max(0, ...hourly.map((h) => h.scheduledStaff))
   const inBand = s?.tcphInTarget
-  const starts = rows.map((r) => r.days[date]).filter((x) => x?.dayType === 'Làm' && x.startTime).map((x) => x!.startTime!)
-  const pm = starts.filter(isPmShift).length
-  const am = starts.length - pm
   return (
     <div className={`rb-dayhd ${isToday ? 'today' : ''}`}>
       <div className="rb-dayhd-top">
@@ -152,7 +140,7 @@ function DayHead({ date, wd, s, b, hourly, week, isToday, rows }: {
           </Tooltip>
         )}
       </div>
-      <div className="rb-ev">{ev ? <span className={`rb-evchip ${ev.tone}`}>{ev.label}</span> : null}</div>
+      {ev && <div className="rb-ev"><span className={`rb-evchip ${ev.tone}`}>{ev.label}</span></div>}
       <Tooltip title="TC dự báo / TC thực tế (bill) · % lệch thực tế so với dự báo">
         <div className="rb-tc">
           <u>{fmt(fc)}</u> / {act === null ? '—' : fmt(act)}
@@ -161,10 +149,6 @@ function DayHead({ date, wd, s, b, hourly, week, isToday, rows }: {
       </Tooltip>
       <Tooltip title={`TCPH ngày · giờ công (khung ${fmt(s?.targetHoursMin, 0)}–${fmt(s?.targetHoursMax, 0)}h; TCPH ${fmt(week.tcphMin, 2)}–${fmt(week.tcphMax, 2)})`}>
         <div className="rb-tcph"><span className={inBand === false ? 'out' : ''}>{fmt(s?.tcph, 2)}</span> · {fmt(hours, 0)}h</div>
-      </Tooltip>
-      <Tooltip title={<>Ca sáng (bắt đầu trước 14:00): {am} người · Ca chiều (từ 14:00): {pm} người
-        <br />Giờ cao điểm: cần {needPeak} / đã xếp {schedPeak} người</>}>
-        <div className="rb-peak"><span className="am">{am}</span><span className="pm">{pm}</span></div>
       </Tooltip>
     </div>
   )
@@ -234,25 +218,30 @@ export function BoardTable(p: Props) {
               <div className="rb-kpis">
                 <div>
                   <label>TCPH tuần</label>
-                  <b className={week.tcphInTarget === false ? 'out' : ''}>{fmt(week.weeklyTcph, 2)}</b>
-                  <Change v={pctChange(week.weeklyTcph, p.prevWeek?.weeklyTcph)} />
+                  <span className="rb-kpi-v">
+                    <b className={week.tcphInTarget === false ? 'out' : ''}>{fmt(week.weeklyTcph, 2)}</b>
+                    <Change v={pctChange(week.weeklyTcph, p.prevWeek?.weeklyTcph)} />
+                  </span>
                 </div>
                 <div>
                   <label>Giờ công</label>
-                  <b>{fmt(hours, 0)}h</b>
-                  <Change v={pctChange(week.laborHours, p.prevWeek?.laborHours)} />
+                  <span className="rb-kpi-v">
+                    <b>{fmt(hours, 0)}h</b>
+                    <Change v={pctChange(week.laborHours, p.prevWeek?.laborHours)} />
+                  </span>
                 </div>
               </div>
-              <div className={`rb-band ${inBand ? 'ok' : 'warn'}`}>
-                {inBand ? <CheckOutlined /> : <ExclamationOutlined />} {fmt(hours, 0)}h {inBand ? 'trong' : 'ngoài'} khung {fmt(bandMin, 0)}–{fmt(bandMax, 0)}h
+              <div className="rb-corner-foot">
+                <span className={`rb-band ${inBand ? 'ok' : 'warn'}`}>
+                  {inBand ? <CheckOutlined /> : <ExclamationOutlined />} Khung {fmt(bandMin, 0)}–{fmt(bandMax, 0)}h
+                </span>
+                <button type="button" className="rb-link" onClick={p.onOpenForecast}><FundOutlined /> Sự kiện &amp; Dự báo</button>
               </div>
-              <button type="button" className="rb-link" onClick={p.onOpenForecast}><FundOutlined /> Sự kiện &amp; Dự báo</button>
             </th>
             {dates.map((d) => (
               <th key={d} className={`rb-dayth ${d === p.today ? 'today' : ''} ${d === p.selectedDay ? 'sel' : ''}`}
                 onClick={() => p.onDayClick(d)} title="Bấm để xem timeline ai làm lúc nào trong ngày">
-                <DayHead date={d} wd={p.weekdays[d]} s={p.daySummary[d]} b={p.board[d]} hourly={p.hourly.filter((h) => h.workDate === d)}
-                  week={week} isToday={d === p.today} rows={rows} />
+                <DayHead date={d} wd={p.weekdays[d]} s={p.daySummary[d]} b={p.board[d]} week={week} isToday={d === p.today} />
               </th>
             ))}
           </tr>

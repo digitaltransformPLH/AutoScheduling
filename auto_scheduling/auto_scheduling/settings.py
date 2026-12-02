@@ -25,6 +25,7 @@ class Settings(BaseSettings):
     config_dir: Path = REPO_ROOT / "config"
     allow_past_weeks: bool = False               # True = back-test / demo: past weeks can be scheduled, File 2 marked back-test
     default_availability_week: str | None = None  # YYYY-MM-DD; busy data of this week is reused (back-test)
+    attendance_dir: Path | None = None           # synced SharePoint folder of the HR attendance files (sync-attendance)
 
     @property
     def back_test(self) -> bool:

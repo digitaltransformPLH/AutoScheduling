@@ -311,6 +311,96 @@ def _cmd_backtest_template(args) -> int:
     return 0
 
 
+def _cmd_load_attendance(args) -> int:
+    """Payroll attendance (bảng chấm công HR) -> sched.actual_attendance (+ in/out times -> sched.actual_roster ATTENDANCE)."""
+    import getpass
+
+    from .backtest import actuals as act
+    from .backtest.attendance import read_attendance_pay, save_attendance
+    from .db import get_engine
+
+    files = _files(args.file)
+    if not files:
+        print("Không có file nào (--file)")
+        return 1
+    eng = None if args.dry_run else get_engine()
+    user = args.user or getpass.getuser()
+    rc = 0
+    for f in files:
+        try:
+            att, ros, rep = read_attendance_pay(f)
+            n = 0 if args.dry_run else save_attendance(eng, att, f.name, user)
+            if not args.dry_run:
+                act.save_actual_roster(eng, ros, f.name, user)
+            print(("[thử] " if args.dry_run else f"[ghi {n}] ") + rep.line())
+            for s, g in att.groupby("store_id"):
+                ft, pt = g[~g["is_pt"]], g[g["is_pt"]]
+                print(f"   {s}: FT/QL {ft['employee_id'].nunique()} người · {ft['paid_days'].sum():g} công hưởng lương | "
+                      f"PT {pt['employee_id'].nunique()} người · {pt['paid_hours'].sum():g} giờ hưởng lương | "
+                      f"ăn ca {g['meal_days'].sum():g} ngày")
+            for w in rep.warnings[:20]:
+                print(f"   - {w}")
+        except Exception as exc:  # report and continue with the next file
+            print(f"[LỖI] {f.name}: {exc}")
+            rc = 1
+    if rc == 0 and not args.dry_run:
+        print("chạy `labor-rates --sap-file …` để tính lại đơn giá COL theo chấm công")
+    return rc
+
+
+def _cmd_sync_attendance(args) -> int:
+    """HR attendance workbooks from the synced SharePoint folder -> local cache (+ sched.actual_attendance with --load)."""
+    import getpass
+    from datetime import date as _date
+    from pathlib import Path
+
+    from .backtest import actuals as act
+    from .backtest.attendance import is_adjustment, read_attendance_pay, save_attendance
+    from .backtest.attendance_sync import find_source, save_manifest, sync_files
+    from .settings import get_settings
+
+    year = args.year or _date.today().year
+    src = Path(args.source) if args.source else (get_settings().attendance_dir or find_source(year))
+    if not src or not Path(src).is_dir():
+        print("Không thấy thư mục chấm công trên máy. Mở link SharePoint 'HR_Bang cham cong' > bấm 'Thêm lối tắt vào Tệp của tôi' "
+              "(hoặc 'Đồng bộ'), đợi OneDrive đồng bộ xong rồi chạy lại; hoặc chỉ đường dẫn bằng --source / SCHED_ATTENDANCE_DIR.")
+        return 1
+    src = Path(src)
+    cache = Path(args.cache) if args.cache else REPORTS_DIR / "attendance"
+    print(f"nguồn: {src}\nbản sao: {cache}")
+    items = sync_files(src, cache, args.pattern, args.force)
+    stores = {s.strip() for s in (args.stores or "").split(",") if s.strip()}
+    eng = None
+    user = args.user or getpass.getuser()
+    for it in items:
+        if it.status in ("mới", "đã đổi") and args.load:
+            try:
+                att, ros, rep = read_attendance_pay(it.cached)
+                if stores:
+                    att, ros = att[att["store_id"].isin(stores)], ros[ros["store_id"].isin(stores)]
+                it.rows, it.stores = len(att), sorted(att["store_id"].unique())
+                if not args.dry_run and len(att):
+                    if eng is None:
+                        from .db import get_engine
+                        eng = get_engine()
+                    save_attendance(eng, att, it.source.name, user)
+                    if not is_adjustment(it.source.name):       # roster rows are replaced per day: only monthly files
+                        act.save_actual_roster(eng, ros, it.source.name, user)
+                if rep.warnings:
+                    it.message = f"{len(rep.warnings)} cảnh báo, vd: {rep.warnings[0]}"
+            except Exception as exc:  # not an attendance workbook / unreadable: report, retry next time
+                it.status, it.message = "lỗi", f"{type(exc).__name__}: {exc}"
+        tag = {"mới": "[mới]", "đã đổi": "[đổi]", "không đổi": "[ = ]", "lỗi": "[LỖI]"}[it.status]
+        extra = f" · {it.rows} dòng · store {', '.join(it.stores)}" if it.rows else ""
+        print(f"{tag} {it.source.relative_to(src)}{extra}{(' · ' + it.message) if it.message else ''}")
+    if not args.dry_run:
+        save_manifest(cache, src, items)
+    changed = sum(it.status in ("mới", "đã đổi") for it in items)
+    print(f"{len(items)} file · {changed} mới/đổi" + ("" if args.load else " (thêm --load để nạp vào DB)")
+          + ("; chạy `labor-rates --sap-file …` để tính lại đơn giá COL" if args.load and changed and not args.dry_run else ""))
+    return 1 if any(it.status == "lỗi" for it in items) else 0
+
+
 def _cmd_labor_rates(args) -> int:
     """SAP monthly labor cost (export of ACDOCA GL 641170*) -> sched.labor_cost_rate: FT cost per day, PT rate, avg ticket."""
     import getpass
@@ -320,6 +410,7 @@ def _cmd_labor_rates(args) -> int:
     from sqlalchemy import text
 
     from .backtest.actuals import _bump, _now_vn
+    from .backtest.attendance import attendance_totals
     from .db import get_engine
     from .inputs.loaders import load_employees
     from .issues import IssueLog
@@ -356,25 +447,50 @@ def _cmd_labor_rates(args) -> int:
         if "=" in part:
             k, v = part.split("=", 1)
             over[k.strip()] = float(v)
-    g = compute_rates(sap, headcount, args.pt_hours_per_week, over, args.ft_scope)
+    att = {} if args.no_attendance else attendance_totals(eng, stores, args.period)
+    g = compute_rates(sap, headcount, args.pt_hours_per_week, over, args.ft_scope, att)
     months = f"T{sap['month'].min()}-T{sap['month'].max()}/{year}"
     print(f"Chi phí FT/QL bình quân chuỗi: {g.attrs['chain_ft_daily']:,.0f} đ/người/ngày "
           f"({'đang dùng' if args.ft_scope == 'chain' else 'tham khảo'})")
     print(f"Đơn giá giờ PT bình quân chuỗi: {g.attrs['chain_pt_rate']:,.0f} đ/giờ (giả định {args.pt_hours_per_week:g} giờ/PT/tuần)")
     rows = []
+    def _n(v):
+        return None if v != v else v                    # NaN -> None
     for r in g.itertuples(index=False):
         t = tickets.get(r.store_id)
-        basis = (f"SAP ACDOCA 641170* {months} ({r.months} tháng); FT/QL {'bình quân chuỗi' if args.ft_scope == 'chain' else 'theo store'}"
-                 f" ({r.ft_n} người ở store, 26 ngày/tháng); PT {r.pt_n} người, "
-                 f"đơn giá {r.pt_rate_source}" + (f" ({args.pt_hours_per_week:g}h/PT/tuần)" if r.pt_rate_source != "nhập tay" else "")
-                 + ("; bill/doanh thu: sched.actual_tc_hourly" if t else "; chưa có giá trị bill"))
+        a = att.get(r.store_id)
+        if a and r.hourly == r.hourly:
+            basis = (f"COL đầy đủ SAP ACDOCA 641170* {months} ({r.months} tháng) ÷ {r.paid_hours:g} giờ công hưởng lương FT + PT "
+                     f"(chấm công kỳ {a['period']}, {a['start']:%d/%m}–{a['end']:%d/%m}) = đơn giá giờ chung")
+        elif a:
+            basis = (f"COL đầy đủ SAP ACDOCA 641170* {months} ({r.months} tháng) chia theo chấm công kỳ {a['period']} "
+                     f"({a['start']:%d/%m}–{a['end']:%d/%m}): FT/QL {r.ft_days:g} công, PT {r.pt_hours:g} giờ, ăn ca {r.meal_days:g} ngày"
+                     + ("" if r.meal_daily == r.meal_daily else " (file SAP không có cột Ăn ca: ăn ca nằm trong đơn giá FT)"))
+        else:
+            basis = (f"SAP ACDOCA 641170* {months} ({r.months} tháng); FT/QL {'bình quân chuỗi' if args.ft_scope == 'chain' else 'theo store'}"
+                     f" ({r.ft_n} người ở store, 26 ngày/tháng); PT {r.pt_n} người, "
+                     f"đơn giá {r.pt_rate_source}" + (f" ({args.pt_hours_per_week:g}h/PT/tuần)" if r.pt_rate_source != "nhập tay" else ""))
+        basis += "; bill/doanh thu: sched.actual_tc_hourly" if t else "; chưa có giá trị bill"
+        md = _n(r.meal_daily)
         rows.append({"s": r.store_id, "e": to_date(args.effective_from), "fd": round(r.ft_daily), "pr": round(r.pt_rate),
                      "t": None if t is None else round(t), "fm": round(r.ft_monthly), "pm": round(r.pt_monthly), "fn": int(r.ft_n),
-                     "pn": int(r.pt_n), "b": basis[:500]})
-        print(f"{r.store_id}: FT/QL {r.ft_daily:,.0f} đ/người/ngày (riêng store {r.ft_daily_store:,.0f}: {r.ft_n} người, "
-              f"{r.ft_monthly / 1e6:,.1f} tr/tháng) · "
-              f"PT {r.pt_rate:,.0f} đ/giờ ({r.pt_n} người, {r.pt_monthly / 1e6:,.1f} tr/tháng) · "
-              f"giá trị bill {'-' if t is None else f'{t:,.0f} đ'}")
+                     "pn": int(r.pt_n), "b": basis[:500], "md": None if md is None else round(md),
+                     "mm": None if _n(r.meal_monthly) is None else round(r.meal_monthly), "fdays": _n(r.ft_days),
+                     "ph": _n(r.pt_hours), "mdays": _n(r.meal_days),
+                     "hc": None if _n(r.hourly) is None else round(r.hourly), "tph": _n(r.paid_hours)})
+        if a and r.hourly == r.hourly:
+            print(f"{r.store_id} [{r.source}]: đơn giá giờ chung {r.hourly:,.0f} đ/giờ "
+                  f"({(r.total_cost / r.months) / 1e6:,.1f} tr/tháng ÷ {r.paid_hours:g} giờ công FT + PT) · "
+                  f"giá trị bill {'-' if t is None else f'{t:,.0f} đ'}")
+        elif a:
+            print(f"{r.store_id} [{r.source}]: FT/QL {r.ft_daily:,.0f} đ/công ({r.ft_monthly / 1e6:,.1f} tr/tháng ÷ {r.ft_days:g} công) · "
+                  f"PT {r.pt_rate:,.0f} đ/giờ ({r.pt_monthly / 1e6:,.1f} tr ÷ {r.pt_hours:g} giờ) · "
+                  f"ăn ca {'-' if md is None else f'{md:,.0f} đ/ngày'} · giá trị bill {'-' if t is None else f'{t:,.0f} đ'}")
+        else:
+            print(f"{r.store_id} [chưa có chấm công]: FT/QL {r.ft_daily:,.0f} đ/người/ngày (riêng store {r.ft_daily_store:,.0f}: "
+                  f"{r.ft_n} người, {r.ft_monthly / 1e6:,.1f} tr/tháng) · "
+                  f"PT {r.pt_rate:,.0f} đ/giờ ({r.pt_n} người, {r.pt_monthly / 1e6:,.1f} tr/tháng) · "
+                  f"giá trị bill {'-' if t is None else f'{t:,.0f} đ'}")
     if args.dry_run:
         print("[thử] không ghi DB")
         return 0
@@ -383,8 +499,10 @@ def _cmd_labor_rates(args) -> int:
         for x in rows:
             conn.execute(text("DELETE FROM sched.labor_cost_rate WHERE StoreCode = :s AND EffectiveFrom = :e"), x)
             conn.execute(text("INSERT INTO sched.labor_cost_rate (StoreCode, EffectiveFrom, FtDailyCost, PtHourlyRate, AvgTicket, "
-                              "FtMonthlyCost, PtMonthlyCost, FtHeadcount, PtHeadcount, Basis, LoadedAt, LoadedBy) "
-                              "VALUES (:s, :e, :fd, :pr, :t, :fm, :pm, :fn, :pn, :b, :at, :u)"), {**x, "at": _now_vn(), "u": user})
+                              "FtMonthlyCost, PtMonthlyCost, FtHeadcount, PtHeadcount, Basis, LoadedAt, LoadedBy, MealDailyCost, "
+                              "MealMonthlyCost, FtPaidDays, PtPaidHours, MealDays, HourlyCost, PaidHours) "
+                              "VALUES (:s, :e, :fd, :pr, :t, :fm, :pm, :fn, :pn, :b, :at, :u, :md, :mm, :fdays, :ph, :mdays, :hc, :tph)"),
+                         {**x, "at": _now_vn(), "u": user})
         _bump(conn, user, f"labor_cost_rate {len(rows)} stores")
     print(f"đã ghi {len(rows)} store vào sched.labor_cost_rate (áp dụng từ {args.effective_from}); chạy lại lịch để có chi phí ước tính")
     return 0
@@ -497,7 +615,7 @@ def main(argv: list[str] | None = None) -> int:
     bt.set_defaults(func=_cmd_backtest)
 
     lr = sub.add_parser("labor-rates", help="đơn giá chi phí nhân sự (SAP 641170* theo tháng) -> sched.labor_cost_rate")
-    lr.add_argument("--sap-file", required=True, help="Excel chi phí theo tháng (Mã CH, Tháng, Doanh thu, Thời vụ, Tổng CP nhân viên)")
+    lr.add_argument("--sap-file", required=True, help="Excel chi phí theo tháng (Mã CH, Tháng, Doanh thu, Thời vụ, Ăn ca, Tổng CP nhân viên)")
     lr.add_argument("--stores", default=None, help="mặc định: mọi store trong file")
     lr.add_argument("--months", default=None, help="tháng dùng tính bình quân, vd 1:10 (mặc định: mọi tháng trong file)")
     lr.add_argument("--effective-from", default="2026-01-01", help="ngày áp dụng (engine lấy đơn giá mới nhất <= tuần xếp lịch)")
@@ -505,9 +623,31 @@ def main(argv: list[str] | None = None) -> int:
     lr.add_argument("--ft-scope", choices=("chain", "store"), default="chain",
                     help="chi phí FT/QL bình quân chuỗi (mặc định) hay riêng từng store")
     lr.add_argument("--pt-rate", default=None, help="đơn giá giờ PT nhập tay, vd 2184=32000,2030=30000")
+    lr.add_argument("--period", default=None,
+                    help="kỳ chấm công dùng chia COL, vd 2026-11 = 26/10–25/11 (mặc định: kỳ mới nhất của từng store)")
+    lr.add_argument("--no-attendance", action="store_true", help="bỏ qua chấm công (cách ước tính cũ: số người x 26 ngày, 20h/PT/tuần)")
     lr.add_argument("--user", default=None, help="LoadedBy (email)")
     lr.add_argument("--dry-run", action="store_true", help="chỉ tính và in, không ghi DB")
     lr.set_defaults(func=_cmd_labor_rates)
+
+    sa = sub.add_parser("sync-attendance", help="lấy file chấm công HR từ thư mục SharePoint đã đồng bộ OneDrive (+ nạp DB)")
+    sa.add_argument("--source", default=None,
+                    help="thư mục đã đồng bộ (mặc định: SCHED_ATTENDANCE_DIR, hoặc tự tìm 'HR_Bang cham cong' trong OneDrive)")
+    sa.add_argument("--year", type=int, default=None, help="thư mục năm, vd 2026 (mặc định: năm nay)")
+    sa.add_argument("--pattern", default="*.xls*", help="lọc tên file, vd \"*2184*.xlsx\"")
+    sa.add_argument("--cache", default=None, help="nơi lưu bản sao (mặc định auto_scheduling/reports/attendance, không commit)")
+    sa.add_argument("--load", action="store_true", help="nạp file mới / đã đổi vào sched.actual_attendance")
+    sa.add_argument("--stores", default=None, help="chỉ nạp các store này, vd 2184,2189,2030")
+    sa.add_argument("--force", action="store_true", help="lấy lại mọi file kể cả không đổi")
+    sa.add_argument("--user", default=None, help="LoadedBy (email)")
+    sa.add_argument("--dry-run", action="store_true", help="đọc thử, không ghi DB / manifest")
+    sa.set_defaults(func=_cmd_sync_attendance)
+
+    la = sub.add_parser("load-attendance", help="bảng chấm công HR (theo NV-ngày) -> sched.actual_attendance (chia COL, COL thực tế)")
+    la.add_argument("--file", nargs="+", required=True, help="file chấm công .xlsx (glob được)")
+    la.add_argument("--user", default=None, help="LoadedBy (email)")
+    la.add_argument("--dry-run", action="store_true", help="chỉ đọc và in, không ghi DB")
+    la.set_defaults(func=_cmd_load_attendance)
 
     we = sub.add_parser("weather", help="thời tiết theo ngày (Open-Meteo) cho tỉnh/thành của các store -> sched.weather_daily")
     we.add_argument("--stores", default=None, help="mặc định: store đã/đang xếp lịch được")

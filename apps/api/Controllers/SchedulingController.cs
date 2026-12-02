@@ -148,6 +148,29 @@ public class SchedulingController : ControllerBase
         return Ok(await EnvelopeAsync(data, cancellationToken));
     }
 
+    /// <summary>Giờ công theo tháng (kỳ lương 26 -> 25): month=yyyy-MM, stores=2189,2184 (only stores of the user are kept);
+    /// employees=2189 -> rows per employee of that store.</summary>
+    [HttpGet("working-time")]
+    public async Task<ActionResult<SchedulingEnvelope<WorkingTimeReportDto>>> WorkingTime(
+        [FromQuery] string month,
+        [FromQuery] string? stores,
+        [FromQuery] string? employees,
+        CancellationToken cancellationToken)
+    {
+        await EnsureScheduleViewAsync(cancellationToken);
+        if (!DateOnly.TryParseExact($"{month}-01", "yyyy-MM-dd", out var m))
+            throw new BadHttpRequestException("month must be yyyy-MM");
+        var (allowed, allStores) = await GetStoreScopeAsync(cancellationToken);
+        var codes = (employees is { Length: > 0 } ? employees : stores ?? "")
+            .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Where(c => allStores || allowed.Contains(c))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        var data = await _read.GetWorkingTimeAsync(codes, m.Year, m.Month, employees is { Length: > 0 } ? codes.FirstOrDefault() : null,
+            cancellationToken);
+        return Ok(await EnvelopeAsync(data, cancellationToken));
+    }
+
     /// <summary>Roster tuần board extras (weather, day events, actual TC, proficiency, month hours, previous week).</summary>
     [HttpGet("schedules/{store}/{week}/board")]
     public async Task<ActionResult<SchedulingEnvelope<RosterBoardDto>>> Board(
@@ -245,6 +268,16 @@ public class SchedulingController : ControllerBase
             var run = await _runs.StartRunAsync(request, _currentUser.Email, cancellationToken);
             var envelope = await EnvelopeAsync(run, cancellationToken);
             return Accepted(envelope);
+        }
+        catch (PlanningWindowException ex)
+        {
+            return UnprocessableEntity(new
+            {
+                detail = ex.Message,
+                code = PlanningWindowException.ErrorCode,
+                week = ex.Week.ToString("yyyy-MM-dd"),
+                firstAllowedWeek = ex.FirstAllowedWeek.ToString("yyyy-MM-dd")
+            });
         }
         catch (InvalidOperationException ex)
         {
