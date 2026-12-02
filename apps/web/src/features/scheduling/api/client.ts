@@ -145,6 +145,8 @@ export type RosterDay = {
   isManual?: boolean
   editedBy?: string | null
   editedAt?: string | null
+  /** client only: ca sửa tạm, chưa lưu xuống DB */
+  isDraft?: boolean
 }
 
 export type ShiftEditRequest = {
@@ -156,7 +158,36 @@ export type ShiftEditRequest = {
   note?: string | null
 }
 
-export type ShiftEditResult = { ok: boolean; message: string; warnings: string[]; weeklyTcph?: number | null }
+export type ShiftViolation = {
+  /** Lỗi / Cảnh báo */
+  severity: string
+  rule: string
+  message: string
+  employeeId?: string | null
+  workDate?: string | null
+  /** chưa có trước khi sửa (hoặc nặng hơn) */
+  isNew: boolean
+}
+
+export type ShiftCheckSummary = {
+  tcph?: number | null
+  laborHours: number
+  staffGapHours: number
+  tcphMin?: number | null
+  tcphMax?: number | null
+  tcphTarget?: number | null
+}
+
+export type ShiftEditBatchResult = {
+  ok: boolean
+  saved: boolean
+  message: string
+  edits: number
+  violations: ShiftViolation[]
+  resolved: number
+  before?: ShiftCheckSummary | null
+  after?: ShiftCheckSummary | null
+}
 
 export type Issue = {
   severity: string

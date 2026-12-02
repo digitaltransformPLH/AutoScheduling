@@ -194,21 +194,28 @@ public class SchedulingRunService : ISchedulingRunService
 
     private const string EditResultMark = "##SHIFT_EDIT_RESULT##";
 
-    public async Task<ShiftEditResultDto> EditShiftAsync(
+    public async Task<ShiftEditBatchResultDto> EditShiftsAsync(
         string storeCode,
         DateOnly weekStart,
-        ShiftEditRequest request,
+        ShiftEditBatchRequest request,
         string editedByEmail,
         CancellationToken cancellationToken = default)
     {
-        if (request.Action is not ("set" or "off"))
-            return new ShiftEditResultDto { Message = "Thao tác không hợp lệ" };
-        if (!DateOnly.TryParseExact(request.WorkDate, "yyyy-MM-dd", out _))
-            return new ShiftEditResultDto { Message = "Ngày không hợp lệ" };
+        if (request.Edits.Count == 0)
+            return new ShiftEditBatchResultDto { Message = "Chưa có thay đổi nào" };
+        if (request.Edits.Count > 500)
+            return new ShiftEditBatchResultDto { Message = "Quá nhiều thay đổi trong một lần lưu" };
+        foreach (var e in request.Edits)
+        {
+            if (e.Action is not ("set" or "off"))
+                return new ShiftEditBatchResultDto { Message = "Thao tác không hợp lệ" };
+            if (!DateOnly.TryParseExact(e.WorkDate, "yyyy-MM-dd", out _))
+                return new ShiftEditBatchResultDto { Message = "Ngày không hợp lệ" };
+        }
 
         var repoRoot = FindRepoRoot(_options.EngineRoot);
         if (repoRoot is null)
-            return new ShiftEditResultDto { Message = "Không tìm thấy engine Python (Scheduling:EngineRoot)." };
+            return new ShiftEditBatchResultDto { Message = "Không tìm thấy engine Python (Scheduling:EngineRoot)." };
 
         var reqPath = Path.Combine(Path.GetTempPath(), $"sched-edit-{Guid.NewGuid():N}.json");
         var scriptPath = Path.ChangeExtension(reqPath, ".py");
@@ -216,13 +223,17 @@ public class SchedulingRunService : ISchedulingRunService
         {
             store = storeCode,
             week = weekStart.ToString("yyyy-MM-dd"),
-            employeeId = request.EmployeeId,
-            workDate = request.WorkDate,
-            action = request.Action,
-            startTime = request.StartTime,
-            endTime = request.EndTime,
-            note = request.Note,
-            user = editedByEmail
+            user = editedByEmail,
+            dryRun = request.DryRun,
+            edits = request.Edits.Select(e => new
+            {
+                employeeId = e.EmployeeId,
+                workDate = e.WorkDate,
+                action = e.Action,
+                startTime = e.StartTime,
+                endTime = e.EndTime,
+                note = e.Note
+            })
         });
         await File.WriteAllTextAsync(reqPath, payload, cancellationToken);
         await File.WriteAllTextAsync(scriptPath,
@@ -231,7 +242,7 @@ public class SchedulingRunService : ISchedulingRunService
 
         // one engine process at a time (shared with runs): an edit waits for a run of another store to finish
         if (!await GlobalEngineLock.WaitAsync(TimeSpan.FromMinutes(2), cancellationToken))
-            return new ShiftEditResultDto { Message = "Engine đang bận xếp lịch, thử lại sau." };
+            return new ShiftEditBatchResultDto { Message = "Engine đang bận xếp lịch, thử lại sau." };
         try
         {
             var psi = new ProcessStartInfo
@@ -250,7 +261,7 @@ public class SchedulingRunService : ISchedulingRunService
             psi.StandardOutputEncoding = System.Text.Encoding.UTF8;
             using var proc = Process.Start(psi);
             if (proc is null)
-                return new ShiftEditResultDto { Message = $"Không chạy được Python ({_options.PythonExecutable})." };
+                return new ShiftEditBatchResultDto { Message = $"Không chạy được Python ({_options.PythonExecutable})." };
             var stdoutTask = proc.StandardOutput.ReadToEndAsync(cancellationToken);
             var stderrTask = proc.StandardError.ReadToEndAsync(cancellationToken);
             await proc.WaitForExitAsync(cancellationToken);
@@ -260,16 +271,16 @@ public class SchedulingRunService : ISchedulingRunService
             if (line is null)
             {
                 _logger.LogWarning("Shift edit {Store} {Week}: no result (exit {Code}) {Err}", storeCode, weekStart, proc.ExitCode, stderr);
-                return new ShiftEditResultDto { Message = $"Engine Python lỗi: {LastLine(stderr) ?? LastLine(stdout) ?? "không có thông báo"}" };
+                return new ShiftEditBatchResultDto { Message = $"Engine Python lỗi: {LastLine(stderr) ?? LastLine(stdout) ?? "không có thông báo"}" };
             }
-            var result = System.Text.Json.JsonSerializer.Deserialize<ShiftEditResultDto>(line[EditResultMark.Length..],
+            var result = System.Text.Json.JsonSerializer.Deserialize<ShiftEditBatchResultDto>(line[EditResultMark.Length..],
                 new System.Text.Json.JsonSerializerOptions { PropertyNameCaseInsensitive = true });
-            return result ?? new ShiftEditResultDto { Message = "Kết quả không đọc được" };
+            return result ?? new ShiftEditBatchResultDto { Message = "Kết quả không đọc được" };
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             _logger.LogError(ex, "Shift edit {Store} {Week} failed", storeCode, weekStart);
-            return new ShiftEditResultDto { Message = $"Không chạy được engine Python: {ex.Message}" };
+            return new ShiftEditBatchResultDto { Message = $"Không chạy được engine Python: {ex.Message}" };
         }
         finally
         {

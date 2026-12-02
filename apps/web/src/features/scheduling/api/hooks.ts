@@ -10,8 +10,8 @@ import type {
   Run,
   RunRequest,
   ScheduleWeek,
+  ShiftEditBatchResult,
   ShiftEditRequest,
-  ShiftEditResult,
   StoreItem,
   WeekTrend,
   WorkingTimeReport,
@@ -109,11 +109,13 @@ export function useStartRun() {
 }
 
 /** Sửa ca tay (ghi thẳng vào lịch trong DB, không chạy lại engine); dữ liệu tự tải lại qua dataVersion. */
-export function useEditShift(store: string | null, week: string | null) {
+/** Ca sửa tạm của store-tuần: dryRun = chỉ kiểm tra ràng buộc; không dryRun = lưu xuống DB 1 lần. */
+export function useEditShifts(store: string | null, week: string | null) {
   const qc = useQueryClient()
   return useMutation({
-    mutationFn: (req: ShiftEditRequest) => sendJson<ShiftEditResult>(`/schedules/${store}/${week}/shifts`, req),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ['sched'] }),
+    mutationFn: (req: { edits: ShiftEditRequest[]; dryRun: boolean }) =>
+      sendJson<ShiftEditBatchResult>(`/schedules/${store}/${week}/shifts`, req),
+    onSuccess: (r) => { if (r.saved) void qc.invalidateQueries({ queryKey: ['sched'] }) },
   })
 }
 

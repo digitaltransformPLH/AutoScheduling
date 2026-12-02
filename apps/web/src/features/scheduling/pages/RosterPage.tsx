@@ -1,12 +1,13 @@
 // Roster tuần, laid out like Palexy "Lịch làm việc": week navigation, sticky per-day KPI header (TC dự báo / thực tế, TCPH,
 // giờ công, thời tiết, sự kiện), employees grouped Manager / FT / PT / NSO Training / Hỗ trợ, then hour x day TCPH.
-import { LeftOutlined, RightOutlined, WarningOutlined } from '@ant-design/icons'
-import { Alert, Button, Empty, Tooltip } from 'antd'
+import { CheckOutlined, DeleteOutlined, EditOutlined, LeftOutlined, RightOutlined, WarningOutlined } from '@ant-design/icons'
+import { Alert, Button, Empty, Popconfirm, Tooltip, message } from 'antd'
 import { useEffect, useMemo, useState } from 'react'
-import type { BoardDay, DaySummary } from '../api/client'
-import { useOverview, useRosterBoard } from '../api/hooks'
+import type { BoardDay, DaySummary, RosterDay, ShiftEditBatchResult, ShiftEditRequest } from '../api/client'
+import { useEditShifts, useOverview, useRosterBoard } from '../api/hooks'
 import { BoardSummary } from '../components/roster/BoardSummary'
 import { type BoardRow, BoardTable } from '../components/roster/BoardTable'
+import { ConfirmEditsModal, type DraftChange } from '../components/roster/ConfirmEditsModal'
 import { DayTimelineCard } from '../components/roster/DayTimelineCard'
 import { EmployeeDrawer } from '../components/roster/EmployeeDrawer'
 import { ForecastModal } from '../components/roster/ForecastModal'
@@ -14,7 +15,7 @@ import { HourlyTcphTable } from '../components/roster/HourlyTcphTable'
 import { ShiftEditModal } from '../components/roster/ShiftEditModal'
 import { StoreWeekPicker } from '../components/StoreWeekPicker'
 import { addDays, ddmm, fmt, isoWeek } from '../lib/format'
-import { groupOf } from '../lib/rosterBoard'
+import { groupOf, spanHours } from '../lib/rosterBoard'
 import { useUrlFilters } from '../lib/useUrlFilters'
 import { useAuth } from '../../auth/AuthContext'
 import { ApiError } from '../../../shared/api/http'
@@ -22,6 +23,25 @@ import { PermissionCodes } from '../../../shared/api/types'
 import { PageLoading } from '../../../shared/components/PageLoading'
 
 const localIso = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+const draftKey = (id: string, date: string) => `${id}|${date}`
+const dayLabel = (d?: RosterDay) => (!d ? '—' : d.dayType === 'Làm' ? `${d.startTime} - ${d.endTime}` : d.offReason ?? d.dayType)
+
+/** Saved roster day + draft edit -> what the board shows (marked isDraft). */
+function withDraft(d: RosterDay, x: ShiftEditRequest): RosterDay {
+  const base = { ...d, isManual: true, isDraft: true, note: x.note ?? null, shiftCode: null, shiftRole: null, skillNote: null, skillGapSlots: null }
+  return x.action === 'set'
+    ? { ...base, dayType: 'Làm', startTime: x.startTime, endTime: x.endTime, hours: spanHours(x.startTime ?? null, x.endTime ?? null), offReason: null }
+    : { ...base, dayType: 'OFF', startTime: null, endTime: null, hours: 0, offReason: 'Chỉnh tay' }
+}
+
+/** Draft that gives back the saved day = no change. */
+function sameAsSaved(d: RosterDay | undefined, x: ShiftEditRequest) {
+  if (!d) return false
+  const note = (x.note ?? '') === ((d.isManual && d.note) || '')
+  return x.action === 'set'
+    ? d.dayType === 'Làm' && d.startTime === x.startTime && d.endTime === x.endTime && note
+    : d.dayType !== 'Làm'
+}
 
 export function RosterPage() {
   const [{ store, week }, setFilters] = useUrlFilters()
@@ -33,7 +53,17 @@ export function RosterPage() {
   const [drawerId, setDrawerId] = useState<string | null>(null)
   const [editTarget, setEditTarget] = useState<{ id: string; date: string } | null>(null)
   const [tlDay, setTlDay] = useState<string | null>(null)
-  useEffect(() => { setTlDay(null) }, [store, week])
+  // draft shift edits (not in the DB yet), sent together on "Xác nhận"
+  const [drafts, setDrafts] = useState<Map<string, ShiftEditRequest>>(new Map())
+  const [confirm, setConfirm] = useState<{ result: ShiftEditBatchResult | null; error: string | null } | null>(null)
+  const edits = useEditShifts(store, week)
+  useEffect(() => { setTlDay(null); setDrafts(new Map()); setConfirm(null) }, [store, week])
+  useEffect(() => {
+    if (!drafts.size) return
+    const warn = (ev: BeforeUnloadEvent) => { ev.preventDefault() }
+    window.addEventListener('beforeunload', warn)
+    return () => window.removeEventListener('beforeunload', warn)
+  }, [drafts.size])
   const { hasPermission } = useAuth()
   const canEditShift = hasPermission(PermissionCodes.PublishSchedule)
   const canEditEmployee = hasPermission(PermissionCodes.EmployeeManage)
@@ -47,7 +77,9 @@ export function RosterPage() {
     const weekdays: Record<string, string> = {}
     const map = new Map<string, BoardRow>()
     const skills = new Map((board.data?.employees ?? []).map((e) => [e.employeeId, e]))
-    for (const r of [...ov.data.roster].sort((a, b) => a.sortOrder - b.sortOrder)) {
+    for (const saved of [...ov.data.roster].sort((a, b) => a.sortOrder - b.sortOrder)) {
+      const x = drafts.get(draftKey(saved.employeeId, saved.workDate))
+      const r = x ? withDraft(saved, x) : saved
       weekdays[r.workDate] = r.weekday
       const row = map.get(r.employeeId) ?? {
         id: r.employeeId, name: r.employeeName, position: r.position, type: r.employmentType, laborGroup: r.laborGroup,
@@ -70,21 +102,75 @@ export function RosterPage() {
       used.set(k, { start: r.startTime, end: r.endTime, n: (used.get(k)?.n ?? 0) + 1 })
     }
     const presets = [...used.values()].sort((a, b) => b.n - a.n || a.start.localeCompare(b.start))
-    return { rows: [...map.values()], dates, weekdays, daySummary, boardDays, presets }
-  }, [ov.data, board.data, store, week])
+    const saved = new Map(ov.data.roster.map((r) => [draftKey(r.employeeId, r.workDate), r]))
+    return { rows: [...map.values()], dates, weekdays, daySummary, boardDays, presets, saved }
+  }, [ov.data, board.data, store, week, drafts])
 
-  const go = (n: number) => week && setFilters({ week: addDays(week, n) }, false)
+  const go = (n: number) => {
+    if (!week) return
+    if (drafts.size && !window.confirm(`Có ${drafts.size} ca sửa tạm chưa lưu. Chuyển tuần sẽ bỏ các thay đổi này?`)) return
+    setFilters({ week: addDays(week, n) }, false)
+  }
   const w = ov.data?.week
+
+  const putDraft = (x: ShiftEditRequest) => setDrafts((prev) => {
+    const next = new Map(prev)
+    const k = draftKey(x.employeeId, x.workDate)
+    if (sameAsSaved(view?.saved.get(k), x)) next.delete(k)
+    else next.set(k, x)
+    return next
+  })
+  const dropDraft = (id: string, date: string) => setDrafts((prev) => {
+    const next = new Map(prev)
+    next.delete(draftKey(id, date))
+    return next
+  })
+  const changes: DraftChange[] = [...drafts.entries()].map(([k, x]) => {
+    const s = view?.saved.get(k)
+    return { key: k, name: s?.employeeName ?? x.employeeId, date: x.workDate, weekday: view?.weekdays[x.workDate], from: dayLabel(s),
+      to: x.action === 'set' ? `${x.startTime} - ${x.endTime}` : 'OFF (Chỉnh tay)' }
+  }).sort((a, b) => a.date.localeCompare(b.date) || a.name.localeCompare(b.name))
+
+  const check = (list: ShiftEditRequest[] = [...drafts.values()]) => {
+    setConfirm({ result: null, error: null })
+    edits.mutate({ edits: list, dryRun: true }, {
+      onSuccess: (r) => setConfirm({ result: r, error: null }),
+      onError: (err) => setConfirm({ result: null, error: (err as Error).message }),
+    })
+  }
+  const clearDrafts = () => {
+    setDrafts(new Map())
+    setConfirm(null)
+    message.info('Đã xóa các thay đổi chưa lưu')
+  }
+  // remove one change inside the confirm dialog: the rest is checked again (or the dialog closes when nothing is left)
+  const removeChange = (k: string) => {
+    const next = new Map(drafts)
+    next.delete(k)
+    setDrafts(next)
+    if (next.size) check([...next.values()])
+    else setConfirm(null)
+  }
+  const save = () => {
+    edits.mutate({ edits: [...drafts.values()], dryRun: false }, {
+      onSuccess: (r) => {
+        message.success(r.message)
+        setDrafts(new Map())
+        setConfirm(null)
+      },
+      onError: (err) => message.error((err as Error).message),
+    })
+  }
 
   return (
     <main className="page page-wide">
       <div className="head">
         <div>
-          <div className="kicker">Roster tuần{store ? ` · Store ${store}${w?.storeName ? ` · ${w.storeName}` : ''}` : ''}</div>
+          <div className="kicker">Lịch làm việc{store ? ` · Store ${store}${w?.storeName ? ` · ${w.storeName}` : ''}` : ''}</div>
           <div className="rb-weeknav">
             <Button type="text" icon={<LeftOutlined />} onClick={() => go(-7)} disabled={!week} aria-label="Tuần trước" />
             <div className="rb-weeknav-label">
-              <b>{week ? `Tuần ${isoWeek(week)}` : 'Roster tuần'}</b>
+              <b>{week ? `Tuần ${isoWeek(week)}` : 'Lịch làm việc'}</b>
               {week && <span>{ddmm(week)} – {ddmm(addDays(week, 6))}/{addDays(week, 6).slice(0, 4)}</span>}
             </div>
             <Button type="text" icon={<RightOutlined />} onClick={() => go(7)} disabled={!week} aria-label="Tuần sau" />
@@ -100,21 +186,35 @@ export function RosterPage() {
         <>
           <div className={`rb-banner ${w.isStale ? 'warn' : 'plain'}`}>
             {w.isStale && <WarningOutlined />}
-            {w.isStale && <span>Lịch cũ, cần chạy lại: điều động của tuần đã đổi sau khi tạo lịch.</span>}
+            {w.isStale && <span>Lịch cũ, cần chạy lại: lịch đi hỗ trợ của tuần đã đổi sau khi tạo lịch.</span>}
             <span className="rb-legend">
               <span className="rb-chip sh-am mini">Ca sáng (trước 10h)</span>
               <span className="rb-chip sh-mid mini">Ca giữa (10–14h)</span>
               <span className="rb-chip sh-pm mini">Ca tối (từ 14h)</span>
               <span className="rb-chip sh-away mini">Đi hỗ trợ</span>
-              <Tooltip title="Thiếu nhân viên level 3 ở quầy bắt buộc (Proficiency)"><span><i className="rb-gap static" />Thiếu skill</span></Tooltip>
+              <Tooltip title="Thiếu nhân viên mức 3 ở quầy bắt buộc (bảng kỹ năng)"><span><i className="rb-gap static" />Thiếu kỹ năng</span></Tooltip>
             </span>
           </div>
           {boardQ.isError && (
             <Alert type="warning" showIcon style={{ marginBottom: 10 }}
-              message="Chưa tải được thời tiết / TC thực tế / skill cho tuần này."
+              message="Chưa tải được thời tiết / TC thực tế / kỹ năng cho tuần này."
               description={boardQ.error instanceof ApiError && boardQ.error.status === 404
                 ? 'API đang chạy chưa có endpoint /board (bản cũ): khởi động lại API bản mới.'
                 : String((boardQ.error as Error)?.message ?? '')} />
+          )}
+
+          {drafts.size > 0 && (
+            <div className="rb-draftbar">
+              <EditOutlined />
+              <span><b>{drafts.size} ca đã sửa tạm, chưa lưu.</b> Số người theo giờ, TCPH và giờ công trên trang được tính lại sau khi lưu.</span>
+              <span className="rb-draftbar-actions">
+                <Popconfirm title={`Xóa ${drafts.size} thay đổi chưa lưu?`} description="Lịch trở về như đang lưu." okText="Xóa"
+                  cancelText="Không" okButtonProps={{ danger: true }} onConfirm={clearDrafts}>
+                  <Button danger icon={<DeleteOutlined />} disabled={edits.isPending}>Xóa thay đổi chưa lưu</Button>
+                </Popconfirm>
+                <Button type="primary" icon={<CheckOutlined />} loading={edits.isPending && !confirm} onClick={() => check()}>Xác nhận</Button>
+              </span>
+            </div>
           )}
 
           <div className="card rb-card">
@@ -136,7 +236,7 @@ export function RosterPage() {
             actualHourly={board.data?.actualHourly ?? []} daySummary={view.daySummary} board={view.boardDays} today={today} />
 
           <div className="foot">
-            <span>Giờ tuần / ngày công · kỳ lương 26–25 theo các lịch đã tạo của store · Mức = level cao nhất trong 6 quầy (Proficiency)
+            <span>Giờ tuần / ngày công · kỳ lương 26–25 theo các lịch đã tạo của store · Mức = mức kỹ năng cao nhất trong 6 quầy
               · ✎ = ca sửa tay{w.manualEdits ? ` (${w.manualEdits} ngày)` : ''}</span>
             <span>TCPH tuần {fmt(w.weeklyTcph, 2)} · target {fmt(w.tcphTarget, 2)}</span>
           </div>
@@ -148,10 +248,18 @@ export function RosterPage() {
             store={store!} week={w.weekStart} availabilityWeek={w.availabilityWeek} weekdays={view.weekdays}
             canEditEmployee={canEditEmployee} onEditShift={(d) => drawerId && setEditTarget({ id: drawerId, date: d })} />
 
-          <ShiftEditModal open={!!editTarget} onClose={() => setEditTarget(null)} store={store!} week={w.weekStart}
+          <ShiftEditModal open={!!editTarget} onClose={() => setEditTarget(null)}
             row={view.rows.find((r) => r.id === editTarget?.id) ?? null} date={editTarget?.date ?? null}
             weekday={editTarget ? view.weekdays[editTarget.date] : undefined} opening={w.openingTime} closing={w.closingTime}
-            presets={view.presets} canEdit={canEditShift && !w.isStale} />
+            presets={view.presets} canEdit={canEditShift && !w.isStale} onDraft={putDraft}
+            onDiscard={() => editTarget && dropDraft(editTarget.id, editTarget.date)}
+            hasDraft={!!editTarget && drafts.has(draftKey(editTarget.id, editTarget.date))}
+            lockedReason={editTarget && editTarget.date <= today
+              ? `Không sửa ca của ngày đã qua hoặc hôm nay (${ddmm(today)}). Chỉ sửa từ ngày mai trở đi.` : null} />
+
+          <ConfirmEditsModal open={!!confirm} onClose={() => setConfirm(null)} checking={!!confirm && !confirm.result && !confirm.error}
+            saving={edits.isPending && !!confirm?.result} result={confirm?.result ?? null} error={confirm?.error} changes={changes}
+            onSave={save} onRemove={removeChange} onClear={clearDrafts} />
         </>
       )}
     </main>

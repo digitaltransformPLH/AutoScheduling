@@ -1,7 +1,20 @@
 """Manual shift edits: a stored roster rebuilt into an engine Roster gives back the same tables (no database needed)."""
 from datetime import timedelta
 
-from auto_scheduling.edit import StoredDay, _label, _tags, rebuild_roster
+import pytest
+from auto_scheduling.edit import (
+    ERR,
+    EditError,
+    ShiftEdit,
+    StoredDay,
+    _label,
+    _tags,
+    apply_one,
+    check_roster,
+    diff_violations,
+    rebuild_roster,
+    refuse_past_days,
+)
 from auto_scheduling.issues import IssueLog
 from auto_scheduling.optimizer.greedy import optimise
 from auto_scheduling.optimizer.preflight import build_templates
@@ -90,6 +103,55 @@ def test_moving_a_shift_changes_times(cfg):
     res, _ = _rebuilt(cfg, _stored(base), move)
     row = next(x for x in build_payload(res, cfg)["ScheduleRoster"] if x["EmployeeId"] == eid and x["WorkDate"] == d)
     assert (row["StartTime"].hour, row["EndTime"].hour, float(row["Hours"])) == (10, 14, 4.0)
+
+
+def _draft(cfg):
+    """Rebuilt roster of an engine result + its rule check before any edit."""
+    base = build_payload(_engine_result(cfg), cfg)
+    stored = _stored(base)
+    swi, _ = make_swi(cfg, team_a(), ())
+    res = RunResult(store_id=swi.store.store_id, week_start=WEEK, issues=IssueLog(store_id=swi.store.store_id, week_start=WEEK), swi=swi)
+    r, _ = rebuild_roster(res, stored, cfg)
+    before, summary = check_roster(swi, r, cfg)
+    return base, stored, swi, r, before, summary
+
+
+def test_check_roster_flags_new_violations_of_an_edit_batch(cfg):
+    base, stored, swi, r, before, s0 = _draft(cfg)
+    ft = next(x for x in base["ScheduleRoster"] if x["DayType"] == DAYTYPE_WORK and x["EmploymentType"] == "FT")
+    pt = next(x for x in base["ScheduleRoster"] if x["DayType"] == DAYTYPE_WORK and x["EmploymentType"] == "PT")
+    # FT 10h shift (must be 8h) + PT shift removed, both in one batch
+    apply_one(r, stored, ShiftEdit(ft["EmployeeId"], ft["WorkDate"], "set", "06:00", "16:00"))
+    apply_one(r, stored, ShiftEdit(pt["EmployeeId"], pt["WorkDate"], "off"))
+    after, s1 = check_roster(swi, r, cfg)
+    violations, _ = diff_violations(before, after)
+    new = [v for v in violations if v["isNew"]]
+    assert any(v["rule"] == "Độ dài ca" and v["severity"] == ERR and "phải làm đúng 8h" in v["message"] for v in new)
+    assert all(v["isNew"] for v in violations[:len(new)])                       # new ones listed first
+    assert s1["laborHours"] != s0["laborHours"] and s1["tcphMin"] == s0["tcphMin"]
+
+
+def test_no_edit_means_no_new_violation(cfg):
+    _, _, swi, r, before, _ = _draft(cfg)
+    violations, resolved = diff_violations(before, check_roster(swi, r, cfg)[0])
+    assert not any(v["isNew"] for v in violations) and resolved == 0
+
+
+def test_impossible_edits_are_refused(cfg):
+    base, stored, _, r, _, _ = _draft(cfg)
+    w = next(x for x in base["ScheduleRoster"] if x["DayType"] == DAYTYPE_WORK)
+    with pytest.raises(EditError, match="giờ kết thúc phải sau"):
+        apply_one(r, stored, ShiftEdit(w["EmployeeId"], w["WorkDate"], "set", "14:00", "10:00"))
+    with pytest.raises(EditError, match="không thuộc tuần"):
+        apply_one(r, stored, ShiftEdit(w["EmployeeId"], WEEK + timedelta(days=9), "off"))
+
+
+def test_days_up_to_today_cannot_be_edited():
+    today = WEEK + timedelta(days=2)
+    refuse_past_days([ShiftEdit("A", WEEK + timedelta(days=3), "off")], today)          # tomorrow: allowed
+    with pytest.raises(EditError, match=r"hôm nay \(10/11, 11/11\)"):
+        refuse_past_days([ShiftEdit("A", today, "off"), ShiftEdit("B", WEEK + timedelta(days=1), "off"),
+                          ShiftEdit("C", WEEK + timedelta(days=5), "off")], today)
 
 
 def test_stored_secondment_day_that_no_longer_matches_is_reported(cfg):

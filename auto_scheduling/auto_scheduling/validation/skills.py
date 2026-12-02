@@ -161,8 +161,8 @@ def evaluate_skills(roster, proficiency: dict[str, dict[str, int]] | None, issue
     for (d, s), hours in sorted(gaps.items(), key=lambda x: (x[0][0], STATIONS.index(x[0][1]))):
         worst = min(hours.values())
         slots = ", ".join(f"{h:02d}h" for h in sorted(hours))
-        msg = (f"{d:%d/%m} ({WEEKDAYS[d.weekday()]}): quầy {STATION_VI[s]} không có nhân viên level 3 lúc {slots} "
-               f"(chỉ đạt level {worst}: {', '.join(sorted(who[(d, s)]))})")
+        msg = (f"{d:%d/%m} ({WEEKDAYS[d.weekday()]}): quầy {STATION_VI[s]} không có nhân viên mức 3 lúc {slots} "
+               f"(chỉ đạt mức {worst}: {', '.join(sorted(who[(d, s)]))})")
         if worst <= 1:
             issues.warning("SKILL_GAP", msg, date=d, slot=min(hours))
         else:

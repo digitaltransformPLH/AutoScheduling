@@ -392,3 +392,28 @@ tr.rb-week-row:hover td { background: var(--tint-green); }
 .wt-h.warn b { color: var(--rust); }
 .wt-none { color: #9c9c9c; }
 .wt-emp { margin: 4px 0 6px; }
+
+/* draft shift edits (Roster tuần): sửa tạm -> Xác nhận -> lưu 1 lần */
+.rb-draftbar { position: sticky; top: 8px; z-index: 6; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 10px;
+  padding: 8px 12px; border-radius: 8px; background: #FFF3D6; border: 1px solid #F0D9A0; border-left: 4px solid #B7791F; color: #7A5306;
+  font-size: 12.5px; font-weight: 600; box-shadow: 0 4px 14px rgba(0, 0, 0, .06); }
+.rb-draftbar b { font-weight: 800; }
+.rb-draftbar-actions { margin-left: auto; display: flex; gap: 8px; }
+.rb-chip.draft { outline: 2px dashed #B7791F; outline-offset: -2px; box-shadow: 0 0 0 2px #FFF3D6 inset; }
+.rb-off.draft { color: #B7791F; background: #FFF3D6; border: 1px dashed #B7791F; border-radius: 6px; padding: 1px 6px; }
+.rb-edit-dur.warn b { color: var(--red); }
+.ce-loading { display: flex; align-items: center; gap: 10px; padding: 24px 4px; color: var(--muted); font-weight: 600; }
+.ce-body { display: flex; flex-direction: column; gap: 12px; }
+.ce-resolved { color: var(--green); font-weight: 700; font-size: 12.5px; }
+.ce-summary { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.ce-delta { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; display: flex; flex-direction: column; gap: 2px; }
+.ce-delta span { font-size: 11px; color: var(--muted); font-weight: 700; }
+.ce-delta b { font-size: 15px; font-weight: 800; color: var(--dark); }
+.ce-delta b.bad { color: var(--red); }
+.ce-h { margin: 2px 0 0; font-size: 13px; font-weight: 800; color: var(--dark); }
+.ce-changes { margin: 0; padding-left: 18px; font-size: 12.5px; max-height: 220px; overflow: auto; }
+.ce-changes li > span { margin-right: 4px; }
+.ce-changes .from { color: var(--muted); text-decoration: line-through; }
+.ce-changes .to { color: #7A5306; font-weight: 800; }
+.ce-foot-note { font-size: 11.5px; color: var(--muted); }
+@media (max-width: 720px) { .ce-summary { grid-template-columns: 1fr; } .ce-foot-note { display: none; } }

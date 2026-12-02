@@ -71,7 +71,7 @@ function SkillTab({ dbId, row, canEdit }: { dbId: number; row: BoardRow; canEdit
   const save = useMutation({
     mutationFn: (v: UpdateProficiency) => updateProficiency(dbId, v),
     onSuccess: () => {
-      message.success('Đã lưu skill (kiểm tra skill cập nhật khi tạo lại hoặc sửa lịch)')
+      message.success('Đã lưu kỹ năng (kiểm tra kỹ năng cập nhật khi tạo lại hoặc sửa lịch)')
       qc.invalidateQueries({ queryKey: ['sched'] })
       qc.invalidateQueries({ queryKey: ['proficiency'] })
     },
@@ -80,7 +80,7 @@ function SkillTab({ dbId, row, canEdit }: { dbId: number; row: BoardRow; canEdit
   useEffect(() => {
     form.setFieldsValue(Object.fromEntries(STATIONS.map((s) => [s.key, (row.skill?.[s.key] as number | null | undefined) ?? null])))
   }, [row, form])
-  const levels = [{ value: null, label: 'Chưa đánh giá' }, { value: 1, label: 'Level 1' }, { value: 2, label: 'Level 2' }, { value: 3, label: 'Level 3' }]
+  const levels = [{ value: null, label: 'Chưa đánh giá' }, { value: 1, label: 'Mức 1' }, { value: 2, label: 'Mức 2' }, { value: 3, label: 'Mức 3' }]
   return (
     <Form form={form} layout="vertical" disabled={!canEdit} onFinish={(v) => save.mutate(v)}>
       <div className="rb-skill-grid">
@@ -92,8 +92,8 @@ function SkillTab({ dbId, row, canEdit }: { dbId: number; row: BoardRow; canEdit
         Mức cao nhất: {topLevel(row.skill) ?? 'chưa đánh giá'} · chưa đánh giá = engine tính level 1 · engine chỉ kiểm tra và cảnh báo, không đổi lịch theo skill
       </div>
       {canEdit
-        ? <Button type="primary" htmlType="submit" loading={save.isPending}>Lưu skill</Button>
-        : <Alert type="info" showIcon message="Cần quyền Action.Employee.Manage để sửa skill." />}
+        ? <Button type="primary" htmlType="submit" loading={save.isPending}>Lưu kỹ năng</Button>
+        : <Alert type="info" showIcon message="Cần quyền Action.Employee.Manage để sửa kỹ năng." />}
     </Form>
   )
 }
@@ -172,11 +172,11 @@ export function EmployeeDrawer({ open, onClose, row, store, week, availabilityWe
         items={[
           { key: 'week', label: 'Tuần này', children: <WeekTab row={row} week={week} weekdays={weekdays} onEditShift={onEditShift} /> },
           { key: 'profile', label: 'Hồ sơ', children: dbId ? <ProfileTab dbId={dbId} canEdit={canEditEmployee} /> : <Empty description="Không tìm thấy nhân viên trong dữ liệu" /> },
-          { key: 'skill', label: 'Skill', children: dbId ? <SkillTab dbId={dbId} row={row} canEdit={canEditEmployee} /> : <Empty /> },
+          { key: 'skill', label: 'Kỹ năng', children: dbId ? <SkillTab dbId={dbId} row={row} canEdit={canEditEmployee} /> : <Empty /> },
           { key: 'busy', label: 'Lịch bận', children: <BusyTab row={row} store={store} availabilityWeek={availabilityWeek ?? week} /> },
         ]}
       />
-      <div className="rb-edit-foot">Sửa hồ sơ / skill / lịch bận áp dụng cho lần "Tạo lại lịch" tiếp theo; lịch hiện tại không đổi.</div>
+      <div className="rb-edit-foot">Sửa hồ sơ / kỹ năng / lịch bận áp dụng cho lần "Tạo lại lịch" tiếp theo; lịch hiện tại không đổi.</div>
     </Drawer>
   )
 }

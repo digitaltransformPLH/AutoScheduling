@@ -49,7 +49,7 @@ export function OverviewPage() {
           )}
           {w?.isStale && (
             <Alert type="warning" showIcon style={{ marginBottom: 14 }} message="Lịch cũ, cần chạy lại"
-              description={`Điều động nhân viên của tuần này đã thay đổi lúc ${w.staleChangedAt} (sau khi tạo lịch lúc ${w.createdAt}). Bấm "Tạo lại lịch" để cập nhật.`} />
+              description={`Lịch đi hỗ trợ của tuần này đã thay đổi lúc ${w.staleChangedAt} (sau khi tạo lịch lúc ${w.createdAt}). Bấm "Tạo lại lịch" để cập nhật.`} />
           )}
           {data && w && w.status !== 'Nháp' && (
             <Alert type="error" showIcon style={{ marginBottom: 14 }} message="Không xếp được lịch"

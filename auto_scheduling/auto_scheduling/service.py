@@ -74,19 +74,21 @@ RESULT_MARK = "##SHIFT_EDIT_RESULT##"
 
 
 def edit_shift_from_file(path: str, engine: Engine | None = None) -> str:
-    """Entry point for the .NET app: JSON request file -> apply_edit -> one result line `RESULT_MARK + json` (never raises).
+    """Entry point for the .NET app: JSON request file -> apply_edits -> one result line `RESULT_MARK + json` (never raises).
 
-    Request: {"store", "week", "employeeId", "workDate", "action": "set"|"off", "startTime", "endTime", "note", "user"}."""
+    Request: {"store", "week", "user", "dryRun": bool, "edits": [{"employeeId", "workDate", "action": "set"|"off",
+    "startTime", "endTime", "note"}]}. dryRun = only check the rules (nothing is written)."""
     import json
     from pathlib import Path
 
-    from .edit import EditError, apply_edit
+    from .edit import EditError, ShiftEdit, apply_edits
 
     try:
         q = json.loads(Path(path).read_text(encoding="utf-8"))
-        out = apply_edit(q["store"], date.fromisoformat(q["week"]), str(q["employeeId"]), date.fromisoformat(q["workDate"]),
-                         q["action"], q.get("startTime"), q.get("endTime"), q.get("note"), q.get("user") or "system",
-                         engine=engine)
+        edits = [ShiftEdit(str(x["employeeId"]), date.fromisoformat(x["workDate"]), x["action"], x.get("startTime"),
+                           x.get("endTime"), x.get("note")) for x in q.get("edits") or []]
+        out = apply_edits(q["store"], date.fromisoformat(q["week"]), edits, q.get("user") or "system",
+                          dry_run=bool(q.get("dryRun")), engine=engine)
     except EditError as exc:
         out = {"ok": False, "message": str(exc)}
     except Exception as exc:  # noqa: BLE001 - reported to the UI

@@ -22,9 +22,9 @@ export function KpiTiles({ ov }: { ov: Overview }) {
       `Target ${fmt(w.tcphTarget, 2)} ± 5% · ${daysIn}/${days.length} ngày trong khoảng`],
     [(w.staffCoveragePct ?? 0) < 95 ? 'alert' : '', 'Đủ người / có quản lý', `${fmt(w.staffCoveragePct)}% <small>/ ${fmt(w.managerCoveragePct)}%</small>`,
       `Thiếu ${fmt(missing)} giờ-người · ${noMgr} giờ không quản lý`],
-    [w.skillCoveragePct != null && w.skillCoveragePct < 80 ? 'alert' : '', 'Skill quầy',
+    [w.skillCoveragePct != null && w.skillCoveragePct < 80 ? 'alert' : '', 'Kỹ năng quầy',
       w.skillCoveragePct == null ? '—' : `${fmt(w.skillCoveragePct)}%`,
-      w.skillCoveragePct == null ? 'Chưa có Proficiency Chart' : 'Giờ quầy bắt buộc có nhân viên level 3'],
+      w.skillCoveragePct == null ? 'Chưa có bảng kỹ năng' : 'Giờ quầy bắt buộc có nhân viên mức 3'],
     ['', 'Chi phí nhân sự ước tính', w.estLaborCost == null ? '—'
       : `${fmtMillion(w.estLaborCost)}${w.estLaborCostPct == null ? '' : ` <small>/ ${fmt(w.estLaborCostPct, 1)}%</small>`}`,
       w.estLaborCost == null ? 'Chưa có đơn giá (labor-rates)'

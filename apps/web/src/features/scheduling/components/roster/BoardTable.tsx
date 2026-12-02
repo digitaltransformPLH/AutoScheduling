@@ -60,7 +60,7 @@ function SkillTag({ e }: { e?: BoardEmployee }) {
   const top = topLevel(e)
   const tip = (
     <div className="rb-skill-tip">
-      <b>Proficiency (6 quầy)</b>
+      <b>Kỹ năng (6 quầy)</b>
       {STATIONS.map((s) => {
         const v = e?.[s.key] as number | null | undefined
         return (
@@ -70,7 +70,7 @@ function SkillTag({ e }: { e?: BoardEmployee }) {
           </div>
         )
       })}
-      <small>Chưa đánh giá = engine tính level 1</small>
+      <small>Chưa đánh giá = engine tính mức 1</small>
     </div>
   )
   return (
@@ -84,16 +84,17 @@ function Cell({ d }: { d?: RosterDay }) {
   if (!d) return <span className="rb-off">–</span>
   switch (d.dayType) {
     case 'Làm': {
-      const tip = [`${d.startTime} – ${d.endTime} (${fmt(d.hours, 1)}h)`, d.shiftCode && `Mã ca ${d.shiftCode}`, d.shiftRole,
-        d.skillNote && `Thiếu skill: ${d.skillNote}`, d.note, d.isManual && `Sửa tay bởi ${d.editedBy ?? '?'}`, 'Bấm để sửa ca']
+      const tip = [`${d.startTime} – ${d.endTime} (${fmt(d.hours, 1)}h)`, d.isDraft && 'Chưa lưu: bấm "Xác nhận" để lưu xuống hệ thống',
+        d.shiftCode && `Mã ca ${d.shiftCode}`, d.shiftRole, d.skillNote && `Thiếu kỹ năng: ${d.skillNote}`, d.note,
+        d.isManual && !d.isDraft && `Sửa tay bởi ${d.editedBy ?? '?'}`, 'Bấm để sửa ca']
         .filter(Boolean).join(' · ')
       return (
         <Tooltip title={tip}>
-          <div className={`rb-chip sh-${shiftTone(d.startTime)} ${d.isManual ? 'manual' : ''}`}>
-            {d.skillNote && <i className="rb-gap" />}
-            {d.isManual && <i className="rb-manual" title={`Sửa tay bởi ${d.editedBy ?? '?'}`}>✎</i>}
+          <div className={`rb-chip sh-${shiftTone(d.startTime)} ${d.isManual ? 'manual' : ''} ${d.isDraft ? 'draft' : ''}`}>
+            {d.skillNote && !d.isDraft && <i className="rb-gap" />}
+            {d.isManual && <i className="rb-manual" title={d.isDraft ? 'Chưa lưu' : `Sửa tay bởi ${d.editedBy ?? '?'}`}>✎</i>}
             <b>{d.startTime} - {d.endTime}</b>
-            <small>{d.shiftCode ?? ''}{d.shiftRole ? ` · ${d.shiftRole}` : ''}</small>
+            <small>{d.isDraft ? `Chưa lưu · ${fmt(d.hours, 1)}h` : `${d.shiftCode ?? ''}${d.shiftRole ? ` · ${d.shiftRole}` : ''}`}</small>
           </div>
         </Tooltip>
       )
@@ -111,8 +112,10 @@ function Cell({ d }: { d?: RosterDay }) {
     default: {
       const r = d.offReason ?? (d.dayType === 'OFF' ? 'OFF tuần' : '')
       return (
-        <Tooltip title={`${d.offReason ?? d.dayType}${d.isManual ? ` · sửa tay bởi ${d.editedBy ?? '?'}` : ''} · bấm để thêm ca`}>
-          <span className={`rb-off ${r === 'OFF bận' ? 'busy' : ''}`}>{OFF_LABEL[r] ?? (d.dayType === 'OFF' ? 'OFF' : '–')}{d.isManual ? ' ✎' : ''}</span>
+        <Tooltip title={`${d.offReason ?? d.dayType}${d.isDraft ? ' · chưa lưu' : d.isManual ? ` · sửa tay bởi ${d.editedBy ?? '?'}` : ''} · bấm để thêm ca`}>
+          <span className={`rb-off ${r === 'OFF bận' ? 'busy' : ''} ${d.isDraft ? 'draft' : ''}`}>
+            {OFF_LABEL[r] ?? (d.dayType === 'OFF' ? 'OFF' : '–')}{d.isManual ? ' ✎' : ''}
+          </span>
         </Tooltip>
       )
     }

@@ -92,10 +92,10 @@ export function ProficiencyPage() {
     <main className="page">
       <div className="head">
         <div>
-          <div className="kicker">Proficiency Chart{store ? ` · Store ${store}` : ''}</div>
-          <h1 className="action-title">{list.data ? `${assessed}/${rows.length} nhân viên đã có điểm skill` : 'Skill nhân viên theo quầy'}</h1>
+          <div className="kicker">Bảng kỹ năng theo quầy{store ? ` · Store ${store}` : ''}</div>
+          <h1 className="action-title">{list.data ? `${assessed}/${rows.length} nhân viên đã được đánh giá kỹ năng` : 'Kỹ năng nhân viên theo quầy'}</h1>
           <div className="sub">
-            Level 1–3 cho 6 quầy (3 = đạt ISB level 3) · cập nhật trước ngày 15 hàng tháng · dùng để kiểm tra mỗi giờ có nhân viên level 3 ở quầy bắt buộc:
+            Mức 1–3 cho 6 quầy (3 = đạt ISB mức 3) · cập nhật trước ngày 15 hàng tháng · dùng để kiểm tra mỗi giờ có nhân viên mức 3 ở quầy bắt buộc:
             ≥ 6 người thì đủ 6 quầy; &lt; 6 người thì Cashier &gt; Topping &gt; Presenter
           </div>
         </div>
@@ -106,7 +106,7 @@ export function ProficiencyPage() {
         {canManage && (
           <>
             <Button type="primary" icon={<UploadOutlined />} disabled={!store} loading={imp.isPending} onClick={() => fileRef.current?.click()}>
-              Import Proficiency Chart
+              Nhập bảng kỹ năng
             </Button>
             <input ref={fileRef} type="file" accept=".xlsx,.xlsm" hidden
               onChange={(e) => { const f = e.target.files?.[0]; if (f) imp.mutate(f); e.target.value = '' }} />
@@ -133,12 +133,12 @@ export function ProficiencyPage() {
           <Table<ProficiencyRow> size="small" rowKey="employeeDbId" columns={columns} dataSource={rows} pagination={false} scroll={{ x: 1100 }} />
         </div>
       )}
-      <Modal open={!!editing} title={editing ? `Skill · ${editing.employeeName}` : ''} onCancel={() => setEditing(null)}
+      <Modal open={!!editing} title={editing ? `Kỹ năng · ${editing.employeeName}` : ''} onCancel={() => setEditing(null)}
         onOk={submit} okText="Lưu" cancelText="Hủy" confirmLoading={save.isPending} destroyOnHidden>
         <Form form={form} layout="vertical">
           {STATIONS.map((s) => (
             <Form.Item key={s.key} name={s.key} label={s.label} style={{ marginBottom: 10 }}>
-              <Select allowClear placeholder="Chưa đánh giá" options={[1, 2, 3].map((n) => ({ value: n, label: `Level ${n}` }))} />
+              <Select allowClear placeholder="Chưa đánh giá" options={[1, 2, 3].map((n) => ({ value: n, label: `Mức ${n}` }))} />
             </Form.Item>
           ))}
           <Form.Item name="assessedOn" label="Ngày được đánh giá">

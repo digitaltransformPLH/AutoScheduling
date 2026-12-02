@@ -147,7 +147,7 @@ export function Timeline({ week, day, roster, hourly }: { week: ScheduleWeek; da
             {rows.map((r) => (
               <div key={r.employeeId} className="tl-row">
                 <div className="who">
-                  <b title={r.employeeName}>{r.skillNote && <i className="skill-dot" title={`Thiếu skill: ${r.skillNote}`} />}{r.employeeName}</b>
+                  <b title={r.employeeName}>{r.skillNote && <i className="skill-dot" title={`Thiếu kỹ năng: ${r.skillNote}`} />}{r.employeeName}</b>
                   <span>{r.position} · {r.employmentType}{r.laborGroup !== 'Regular' ? ` · ${r.laborGroup}` : ''}{r.homeStore ? ` · mượn ${r.homeStore}` : ''}</span>
                 </div>
                 <div className="lane">

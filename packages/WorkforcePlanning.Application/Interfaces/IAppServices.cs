@@ -294,11 +294,11 @@ public interface ISchedulingRunService
         string requestedByEmail,
         CancellationToken cancellationToken = default);
 
-    /// <summary>Manual shift edit on a stored roster (Python recomputes coverage / KPI, no optimiser run).</summary>
-    Task<ShiftEditResultDto> EditShiftAsync(
+    /// <summary>Draft shift edits of a store-week: rule check (dry run) or one write; Python recomputes coverage / KPI, no optimiser run.</summary>
+    Task<ShiftEditBatchResultDto> EditShiftsAsync(
         string storeCode,
         DateOnly weekStart,
-        ShiftEditRequest request,
+        ShiftEditBatchRequest request,
         string editedByEmail,
         CancellationToken cancellationToken = default);
 }

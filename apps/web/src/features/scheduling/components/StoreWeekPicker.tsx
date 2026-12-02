@@ -127,7 +127,7 @@ export function StoreWeekPicker({ showActions = true, showWeek = true, readyOnly
             {/* a <button> (not href/<a>) so it lines up with "Tạo lại lịch" */}
             <Button icon={<DownloadOutlined />} disabled={!hasSchedule}
               onClick={() => { window.location.href = fileUrl(`/schedules/${store}/${week}/file2`) }}>
-              File upload chấm công
+              Download lịch làm việc
             </Button>
           </Space>
         </div>

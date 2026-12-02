@@ -172,13 +172,48 @@ public class ShiftEditRequest
     public string? Note { get; set; }
 }
 
-public class ShiftEditResultDto
+/// <summary>Draft shift edits of a store-week sent together; DryRun = only check the rules, nothing is written.</summary>
+public class ShiftEditBatchRequest
+{
+    public List<ShiftEditRequest> Edits { get; set; } = new();
+    public bool DryRun { get; set; }
+}
+
+public class ShiftEditBatchResultDto
 {
     public bool Ok { get; set; }
+    /// <summary>True when the edits were written to the schedule (not a dry run).</summary>
+    public bool Saved { get; set; }
     public string Message { get; set; } = string.Empty;
-    /// <summary>Rule warnings for that employee / day after the edit (Vietnamese).</summary>
-    public List<string> Warnings { get; set; } = new();
-    public double? WeeklyTcph { get; set; }
+    public int Edits { get; set; }
+    /// <summary>Rule breaches after the edits (Vietnamese), new ones first.</summary>
+    public List<ShiftViolationDto> Violations { get; set; } = new();
+    /// <summary>Breaches of the stored roster that the edits remove.</summary>
+    public int Resolved { get; set; }
+    public ShiftCheckSummaryDto? Before { get; set; }
+    public ShiftCheckSummaryDto? After { get; set; }
+}
+
+public class ShiftViolationDto
+{
+    /// <summary>Lỗi / Cảnh báo.</summary>
+    public string Severity { get; set; } = string.Empty;
+    public string Rule { get; set; } = string.Empty;
+    public string Message { get; set; } = string.Empty;
+    public string? EmployeeId { get; set; }
+    public string? WorkDate { get; set; }
+    /// <summary>Not in the stored roster before the edits (or worse).</summary>
+    public bool IsNew { get; set; }
+}
+
+public class ShiftCheckSummaryDto
+{
+    public double? Tcph { get; set; }
+    public double LaborHours { get; set; }
+    public double StaffGapHours { get; set; }
+    public double? TcphMin { get; set; }
+    public double? TcphMax { get; set; }
+    public double? TcphTarget { get; set; }
 }
 
 public class ScheduleIssueDto

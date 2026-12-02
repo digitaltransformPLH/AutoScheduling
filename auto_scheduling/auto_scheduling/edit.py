@@ -1,10 +1,11 @@
 """Manual shift edits on a stored roster, without re-running the optimiser.
 
-The stored roster (sched.ScheduleRoster) is rebuilt into an engine `Roster` on top of the store-week inputs, the edit is applied,
-then the same validation / coverage / skill / KPI / cost code as an engine run produces every Schedule* table again
-(`pipeline.evaluate_roster`), so the numbers after an edit match what the engine would show for that roster.
-Edited days keep IsManual = 1 (an engine re-run replaces the whole week, edits included) and every edit goes to
-sched.schedule_edit_log.
+The UI keeps the edits as a draft and sends them together: the stored roster (sched.ScheduleRoster) is rebuilt into an
+engine `Roster` on top of the store-week inputs and every rule is checked before / after the edits (`check_roster`:
+SPEC H01-H17, skill, staff vs demand, TCPH) so the user sees what the edits break (dry run). On confirm the edits are
+applied and the same validation / coverage / skill / KPI / cost code as an engine run produces every Schedule* table again
+(`pipeline.evaluate_roster`) in one write. Edited days keep IsManual = 1 (an engine re-run replaces the whole week,
+edits included) and every edit goes to sched.schedule_edit_log.
 """
 from __future__ import annotations
 
@@ -26,12 +27,16 @@ from .output.db_writer import (
     DAYTYPE_OFF,
     DAYTYPE_WORK,
     SHIFT_ROLE_VI,
+    WEEKDAY_VI,
     build_payload,
     write_payload,
 )
+from .output.tables import build_daily_kpi, build_slot_coverage
 from .pipeline import RunResult, SqlSource, evaluate_roster, prepare_store_week
 from .settings import get_settings
 from .timeutil import fmt_hhmm, parse_hhmm
+from .validation.rules import validate_roster
+from .validation.skills import evaluate_skills
 
 TZ = ZoneInfo("Asia/Ho_Chi_Minh")
 OFF_MANUAL = "Chỉnh tay"
@@ -145,15 +150,228 @@ def h17_conflict(r: Roster, employee_id: str, d: date, s: int, e: int, next_mond
     return None
 
 
-def apply_edit(store: str, week: date, employee_id: str, work_date: date, action: str, start: str | None = None,
-               end: str | None = None, note: str | None = None, user: str = "system", cfg: Config | None = None,
-               engine: Engine | None = None) -> dict:
-    """Set (add / move) or remove (-> OFF) one shift, then recompute and store the whole store-week.
-    Raises EditError with a Vietnamese message when the edit is not allowed."""
-    if action not in ACTIONS:
-        raise EditError(f"Thao tác không hợp lệ: {action}")
+# ----------------------------------------------------------------------------- rule check (Vietnamese, for the UI)
+ERR, WARN = "Lỗi", "Cảnh báo"
+
+
+def _day(d: date) -> str:
+    return f"{WEEKDAY_VI[d.weekday()]} {d:%d/%m}"
+
+
+def _slots(hours) -> str:
+    return ", ".join(f"{h:02d}h" for h in hours)
+
+
+def _issue_vi(i, r: Roster, cfg: Config) -> tuple[str, str, str]:
+    """Engine issue -> (severity, rule, message) in Vietnamese, with names / times taken from the roster."""
+    emp = r.emps.get(i.employee_id) if i.employee_id else None
+    who = f"{emp.name} ({emp.employee_id})" if emp else (i.employee_id or "")
+    d = i.date
+    sh = r.shift_of(i.employee_id, d) if emp and d else None
+    span = f"ca {sh.start_hhmm}-{sh.end_hhmm} ({sh.hours:g}h)" if sh else "ca"
+    at = f"{who} {_day(d)}" if d else who
+    c, cal, store = i.code, r.cal, r.store
+    if c in ("INVALID_OPEN_SHIFT_START", "INVALID_SHIFT_AFTER_CLEAN_END"):
+        return ERR, "Ngoài giờ hoạt động", f"{at}: {span} ngoài khung {fmt_hhmm(cal.setup_start)}–{fmt_hhmm(cal.clean_end)} (setup → dọn dẹp)"
+    if c == "EMPLOYEE_BUSY_CONFLICT":
+        return ERR, "Trùng lịch bận", f"{at}: {span} trùng giờ bận / nghỉ phép / đi hỗ trợ đã đăng ký"
+    if c in ("INVALID_FT_SHIFT_LENGTH", "INVALID_MANAGER_SHIFT_LENGTH"):
+        return ERR, "Độ dài ca", f"{at}: {span}, FT / quản lý phải làm đúng {cfg.ft_shift_hours}h"
+    if c == "INVALID_PT_FRACTIONAL_SHIFT_LENGTH":
+        return ERR, "Độ dài ca", f"{at}: {span}, PT phải {cfg.pt_min_hours}–{cfg.pt_max_hours} giờ chẵn"
+    if c == "INVALID_SPECIAL_LABOR_PT_SHIFT_LENGTH":
+        if d:
+            return ERR, "Độ dài ca", f"{at}: {span}, PT đặc biệt phải đúng {cfg.special_pt_hours}h"
+        hrs = r.weekly_hours(emp.employee_id) if emp else 0
+        return ERR, "Giờ công tuần", f"{who}: {hrs:g}h/tuần > tối đa {cfg.special_pt_weekly_max}h"
+    if c == "REQUIRED_SHIFT_NO_CODE":
+        return ERR, "Mã ca chấm công", f"{at}: {span} không có mã ca chấm công (không xuất được File 2)"
+    if c == "MULTIPLE_SHIFTS_PER_DAY":
+        return ERR, "1 ca / ngày", f"{at}: nhiều hơn 1 ca trong ngày"
+    if c == "WEEKLY_HOUR_LIMIT":
+        cap = cfg.ft_max_weekly_hours if emp is None or emp.is_fixed else cfg.pt_regular_weekly_cap
+        hrs = r.weekly_hours(emp.employee_id) if emp else 0
+        return ERR, "Giờ công tuần", f"{who}: {hrs:g}h/tuần > tối đa {cap:g}h"
+    if c == "INVALID_FT_WEEKLY_RULE":
+        n = r.days_worked(emp.employee_id) if emp else 0
+        return ERR, "6 ngày làm + 1 OFF", f"{who}: FT / quản lý phải làm 6 ngày + 1 OFF tuần (đang {n} ngày làm ở store)"
+    if c == "MORNING_AFTER_NIGHT_SHIFT":
+        return ERR, "Ca đêm → ca sáng (store 24h)", f"{at}: làm ca đêm hôm trước nên không được ca sáng (bắt đầu trước {fmt_hhmm(r.morning_cutoff)})"
+    if c == "SKILL_GAP":
+        return WARN, "Skill", i.message
+    if d is not None and d in r.open_dates:
+        st = r.day_state(d)
+        if c == "INSUFFICIENT_OPENERS":
+            return ERR, "Mở cửa", f"{_day(d)}: {st.openers}/{store.open_staff} người ca mở cửa"
+        if c == "INSUFFICIENT_CLOSERS":
+            return ERR, "Đóng cửa", f"{_day(d)}: {st.closers}/{store.close_staff} người ca đóng cửa"
+        if c == "MANAGER_OPEN_GAP":
+            o = cal.ft_open_shift(cfg.ft_shift_hours)
+            return ERR, "Mở cửa", f"{_day(d)}: không có quản lý làm ca mở cửa {fmt_hhmm(o[0])}-{fmt_hhmm(o[1])}"
+        if c == "MANAGER_CLOSE_GAP":
+            o = cal.ft_close_shift(cfg.ft_shift_hours)
+            return ERR, "Đóng cửa", f"{_day(d)}: không có quản lý làm ca đóng cửa {fmt_hhmm(o[0])}-{fmt_hhmm(o[1])}"
+        if c == "INVALID_MANAGER_COVERAGE":
+            hs = [h for h in cal.operating_hours if st.scheduled_manager(h) < 1]
+            return ERR, "Quản lý (MOD)", f"{_day(d)}: không có quản lý lúc {_slots(hs)}"
+        if c == "MIN_STORE_COVERAGE_VIOLATION":
+            hs = [h for h in cal.operating_hours if st.staff.get(h, 0) < store.min_staff_per_slot]
+            return ERR, "Số người tối thiểu", f"{_day(d)}: dưới {store.min_staff_per_slot} người lúc {_slots(hs)}"
+        if c == "TRAINING_MANAGER_REGULAR_PAIR_REQUIRED":
+            return ERR, "Quản lý Training", f"{at}: quản lý Training không có quản lý Regular làm cùng ca"
+        if c == "MANAGER_GROUP_SAME_DAY_OFF_BREACH":
+            return WARN, "OFF quản lý", f"{_day(d)}: nhiều quản lý cùng OFF"
+    return (ERR if i.severity == CRITICAL else WARN), c, i.message
+
+
+def _num(v) -> float | None:
+    return None if v is None or v != v else float(v)      # NaN -> None
+
+
+def check_roster(swi, r: Roster, cfg: Config) -> tuple[list[dict], dict]:
+    """Rules of an (edited) roster: SPEC hard rules H01-H17, skill (Proficiency), staff vs demand, TCPH day / week.
+    Returns (violations, summary); a violation has a `key` (same problem) and a `metric` (bigger = worse)."""
+    log = IssueLog(store_id=r.store.store_id, week_start=r.week_start)
+    validate_roster(r, swi.shift_codes, cfg, log)
+    evaluate_skills(r, swi.proficiency, log)
+    out: list[dict] = []
+    seen: set = set()
+    for i in log:
+        if i.severity not in (CRITICAL, WARNING):
+            continue
+        sev, rule, msg = _issue_vi(i, r, cfg)
+        key = (rule, i.employee_id, i.date, msg)
+        if key not in seen:
+            seen.add(key)
+            out.append({"severity": sev, "rule": rule, "message": msg, "employeeId": i.employee_id, "workDate": i.date,
+                        "key": key, "metric": 0.0})
+    store = r.store
+    daily = build_daily_kpi(swi, r, build_slot_coverage(swi, r, cfg))
+    for x in daily.to_dict("records"):
+        d = x["date"]
+        if x.get("status") != "OPEN":
+            continue
+        gap = _num(x.get("staff_gap_hours")) or 0.0
+        if gap > 0:
+            out.append({"severity": WARN, "rule": "Thiếu người theo nhu cầu", "employeeId": None, "workDate": d,
+                        "message": f"{_day(d)}: thiếu {gap:g} giờ-người so với nhu cầu theo forecast",
+                        "key": ("staff_gap", d), "metric": gap})
+        tcph = _num(x.get("tcph"))
+        if tcph is not None and not x.get("tcph_in_band"):
+            hrs = (_num(x.get("labor_reg")) or 0) + (_num(x.get("labor_train")) or 0)
+            lo, hi = _num(x.get("band_min_hours")), _num(x.get("band_max_hours"))
+            side = "thấp" if tcph < store.tcph_floor else "cao"
+            band = f", khung {lo:.1f}–{hi:.1f}h" if lo is not None and hi is not None else ""
+            out.append({"severity": WARN, "rule": "TCPH ngày", "employeeId": None, "workDate": d,
+                        "message": f"{_day(d)}: TCPH {tcph:.2f} {side} hơn khung {store.tcph_floor:.2f}–{store.tcph_ceiling:.2f} "
+                                   f"(giờ công {hrs:g}h{band})",
+                        "key": ("tcph_day", d, side), "metric": abs(tcph - store.tcph_target)})
+    tc = float(daily["adtc"].fillna(0).sum()) if "adtc" in daily else 0.0
+    hours = float(daily["labor_reg"].fillna(0).sum() + daily["labor_train"].fillna(0).sum()) if len(daily) else 0.0
+    wk = tc / hours if hours > 0 else None
+    if wk is not None and not store.tcph_floor - 1e-9 <= wk <= store.tcph_ceiling + 1e-9:
+        side = "thấp" if wk < store.tcph_floor else "cao"
+        out.append({"severity": WARN, "rule": "TCPH tuần", "employeeId": None, "workDate": None,
+                    "message": f"TCPH tuần {wk:.2f} {side} hơn khung {store.tcph_floor:.2f}–{store.tcph_ceiling:.2f} "
+                               f"(target {store.tcph_target:.2f}; giờ công {hours:g}h)",
+                    "key": ("tcph_week", side), "metric": abs(wk - store.tcph_target)})
+    gap_total = float(daily["staff_gap_hours"].fillna(0).sum()) if "staff_gap_hours" in daily else 0.0
+    summary = {"tcph": round(wk, 2) if wk is not None else None, "laborHours": round(hours, 1), "staffGapHours": round(gap_total, 1),
+               "tcphMin": round(store.tcph_floor, 2), "tcphMax": round(store.tcph_ceiling, 2), "tcphTarget": round(store.tcph_target, 2)}
+    return out, summary
+
+
+def diff_violations(before: list[dict], after: list[dict]) -> tuple[list[dict], int]:
+    """Violations after the edits; `isNew` = not there before the edits (or worse). Plus how many old ones are gone."""
+    old = {v["key"]: v["metric"] for v in before}
+    now = {v["key"] for v in after}
+    res = []
+    for v in after:
+        m = old.get(v["key"])
+        res.append({"severity": v["severity"], "rule": v["rule"], "message": v["message"], "employeeId": v["employeeId"],
+                    "workDate": v["workDate"].isoformat() if v["workDate"] else None, "isNew": m is None or v["metric"] > m + 1e-9})
+    res.sort(key=lambda v: (not v["isNew"], v["severity"] != ERR, v["workDate"] or "", v["rule"]))
+    return res, sum(1 for k in old if k not in now)
+
+
+# ----------------------------------------------------------------------------- batch edit
+@dataclass
+class ShiftEdit:
+    employee_id: str
+    work_date: date
+    action: str
+    start: str | None = None
+    end: str | None = None
+    note: str | None = None
+
+
+def refuse_past_days(edits: list[ShiftEdit], today: date) -> None:
+    """Days up to today are history (attendance already counted): manual edits only from tomorrow on."""
+    past = sorted({x.work_date for x in edits if x.work_date <= today})
+    if past:
+        days = ", ".join(f"{d:%d/%m}" for d in past)
+        raise EditError(f"Không sửa được ca của ngày đã qua hoặc hôm nay ({days}); chỉ sửa từ ngày {(today + timedelta(days=1)):%d/%m} trở đi")
+
+
+def apply_one(r: Roster, stored: dict, x: ShiftEdit, next_monday_start: int | None = None) -> tuple[str, list[dict]]:
+    """Apply one edit to the roster. EditError for an edit that cannot exist at all (leave / closed day / bad times);
+    rule breaches are not refused here (check_roster reports them). Returns (label for the edit log, extra violations
+    the roster validation cannot see: H17 against next week's Monday)."""
+    emp = r.emps.get(x.employee_id)
+    if emp is None:
+        raise EditError(f"Nhân viên {x.employee_id} không thuộc lịch store {r.store.store_id} tuần này")
+    d = x.work_date
+    at = f"{emp.name} {d:%d/%m}"
+    if x.action not in ACTIONS:
+        raise EditError(f"{at}: thao tác không hợp lệ ({x.action})")
+    if d not in r.dates:
+        raise EditError(f"{at}: ngày không thuộc tuần {r.week_start:%d/%m/%Y}")
+    if d not in r.open_dates:
+        raise EditError(f"{at}: store đóng cửa ngày này")
+    if d in r.al.get(x.employee_id, ()):
+        raise EditError(f"{at}: nhân viên nghỉ phép ngày này (sửa ở màn Availability)")
+    if d in r.away.get(x.employee_id, {}):
+        raise EditError(f"{at}: nhân viên đi hỗ trợ store {r.away[x.employee_id][d]} (sửa ở màn Secondment)")
+    if d in r.not_here.get(x.employee_id, ()):
+        raise EditError(f"{at}: nhân viên làm ở store gốc {emp.home_store} ngày này")
+    if x.action == "off":
+        r.remove(x.employee_id, d)
+        r.off[x.employee_id].add(d)
+        return f"OFF ({OFF_MANUAL})", []
+    s, e = parse_hhmm(x.start or ""), parse_hhmm(x.end or "")
+    if s is None or e is None:
+        raise EditError(f"{at}: giờ bắt đầu / kết thúc không hợp lệ (HH:mm)")
+    if e <= s:
+        if not r.store.is_24h:
+            raise EditError(f"{at}: giờ kết thúc phải sau giờ bắt đầu")
+        e += 24 * 60
+    if not MIN_SHIFT_MIN <= e - s <= MAX_SHIFT_MIN:
+        raise EditError(f"{at}: ca phải dài từ 1 đến 12 giờ")
+    old = stored.get((x.employee_id, d))
+    keep = _tags(old.role) if old and old.day_type == DAYTYPE_WORK else set()
+    r.remove(x.employee_id, d)
+    r.off[x.employee_id].discard(d)
+    r.add(x.employee_id, d, s, e, keep | {"MANUAL"})
+    extra = []
+    if next_monday_start is not None and e > 24 * 60 and d == r.dates[-1]:
+        msg = h17_conflict(r, x.employee_id, d, s, e, next_monday_start)
+        if msg:
+            extra.append({"severity": ERR, "rule": "Ca đêm → ca sáng (store 24h)", "message": f"{emp.name}: {msg}",
+                          "employeeId": x.employee_id, "workDate": d, "key": ("h17_next_week", x.employee_id), "metric": 0.0})
+    return f"{fmt_hhmm(s)}-{fmt_hhmm(e)}", extra
+
+
+def apply_edits(store: str, week: date, edits: list[ShiftEdit], user: str = "system", dry_run: bool = False,
+                cfg: Config | None = None, engine: Engine | None = None) -> dict:
+    """Apply several manual shift edits at once on the stored roster, check every rule and, unless dry_run, store the
+    recomputed store-week in one write. Rule breaches do not block saving: the UI lists them and the user decides.
+    Raises EditError (Vietnamese) when the week cannot be edited or an edit is impossible."""
+    if not edits:
+        raise EditError("Chưa có thay đổi nào")
     engine = engine or get_engine()
     cfg = cfg or DEFAULT_CONFIG.with_overrides(allow_past_weeks=get_settings().allow_past_weeks)
+    last = {(x.employee_id, x.work_date): x for x in edits}            # one edit per employee-day (the last one wins)
+    refuse_past_days(list(last.values()), _now().date())
     with engine.connect() as conn:
         busy = conn.execute(text("SELECT COUNT(*) FROM sched.engine_run WHERE StoreCode = :s AND WeekStart = :w "
                                  "AND Status IN ('queued', 'running')"), {"s": store, "w": week}).scalar()
@@ -164,6 +382,10 @@ def apply_edit(store: str, week: date, employee_id: str, work_date: date, action
         if stale:
             raise EditError("Lịch cũ: điều động của tuần đã đổi sau khi tạo lịch. Bấm \"Tạo lại lịch\" trước khi sửa ca")
         wk, stored = load_stored(conn, store, week)
+        sunday = week + timedelta(days=6)
+        nxt_mon = {eid: _minutes(v) for eid, v in conn.execute(text(
+            "SELECT EmployeeId, StartTime FROM sched.ScheduleRoster WHERE StoreCode = :s AND WorkDate = :d AND DayType = N'Làm'"),
+            {"s": store, "d": sunday + timedelta(days=1)}).all()} if any(d == sunday for _, d in last) else {}
 
     issues = IssueLog(store_id=store, week_start=week)
     swi, issues = prepare_store_week(store, week, cfg, SqlSource(availability_week=wk["AvailabilityWeek"]), issues=issues)
@@ -175,78 +397,42 @@ def apply_edit(store: str, week: date, employee_id: str, work_date: date, action
     if skipped:
         raise EditError("Dữ liệu nhân viên đã đổi sau khi tạo lịch (" + "; ".join(skipped[:3]) + "). Bấm \"Tạo lại lịch\" trước khi sửa ca")
 
-    emp = r.emps.get(employee_id)
-    if emp is None:
-        raise EditError(f"Nhân viên {employee_id} không thuộc lịch store {store} tuần này")
-    if work_date not in r.dates:
-        raise EditError(f"Ngày {work_date:%d/%m/%Y} không thuộc tuần {week:%d/%m/%Y}")
-    if work_date not in r.open_dates:
-        raise EditError("Store đóng cửa ngày này")
-    if work_date in r.al.get(employee_id, ()):
-        raise EditError(f"{emp.name} nghỉ phép ngày này (sửa ở màn Availability)")
-    if work_date in r.away.get(employee_id, {}):
-        raise EditError(f"{emp.name} đi hỗ trợ store {r.away[employee_id][work_date]} ngày này (sửa ở màn Secondment)")
-    if work_date in r.not_here.get(employee_id, ()):
-        raise EditError(f"{emp.name} làm ở store gốc {emp.home_store} ngày này")
-
-    old = stored.get((employee_id, work_date))
-    if action == "set":
-        s, e = parse_hhmm(start or ""), parse_hhmm(end or "")
-        if s is None or e is None:
-            raise EditError("Giờ bắt đầu / kết thúc không hợp lệ (HH:mm)")
-        if e <= s:
-            e += 24 * 60
-            if not r.store.is_24h:
-                raise EditError("Giờ kết thúc phải sau giờ bắt đầu")
-        if not MIN_SHIFT_MIN <= e - s <= MAX_SHIFT_MIN:
-            raise EditError("Ca phải dài từ 1 đến 12 giờ")
-        nxt_mon = None
-        if r.store.is_24h and e > 24 * 60 and work_date == r.dates[-1]:      # Sunday night vs next week's Monday morning
-            with engine.connect() as conn:
-                v = conn.execute(text("SELECT StartTime FROM sched.ScheduleRoster WHERE StoreCode = :s AND EmployeeId = :e "
-                                      "AND WorkDate = :d AND DayType = N'Làm'"),
-                                 {"s": store, "e": employee_id, "d": work_date + timedelta(days=1)}).scalar()
-            nxt_mon = _minutes(v)
-        msg = h17_conflict(r, employee_id, work_date, s, e, nxt_mon)
-        if msg:
-            raise EditError(msg)
-        r.remove(employee_id, work_date)
-        r.off[employee_id].discard(work_date)
-        keep = _tags(old.role) if old and old.day_type == DAYTYPE_WORK else set()
-        r.add(employee_id, work_date, s, e, keep | {"MANUAL"})
-        new_label = f"{fmt_hhmm(s)}-{fmt_hhmm(e)}"
-    else:
-        if r.remove(employee_id, work_date) is None:
-            raise EditError(f"{emp.name} không có ca ngày {work_date:%d/%m}")
-        r.off[employee_id].add(work_date)
-        new_label = f"OFF ({OFF_MANUAL})"
+    before, sum_before = check_roster(swi, r, cfg)
+    labels: dict[tuple[str, date], str] = {}
+    extra: list[dict] = []
+    for k, x in last.items():
+        labels[k], more = apply_one(r, stored, x, nxt_mon.get(x.employee_id) if r.store.is_24h else None)
+        extra += more
+    after, sum_after = check_roster(swi, r, cfg)
+    violations, resolved = diff_violations(before, after + extra)
+    errors = sum(1 for v in violations if v["isNew"] and v["severity"] == ERR)
+    out = {"ok": True, "saved": False, "violations": violations, "resolved": resolved, "before": sum_before, "after": sum_after,
+           "edits": len(last), "message": f"{len(last)} thay đổi: " + (f"{errors} lỗi mới" if errors else "không có lỗi mới")}
+    if dry_run:
+        return out
 
     evaluate_roster(res, r, cfg, sql_inputs=True)
     now = _now()
     payload = build_payload(res, cfg, created_by=wk["CreatedBy"], run_id=wk["RunId"])
-    w = payload["ScheduleWeeks"][0]
-    w["CreatedAt"] = wk["CreatedAt"]                     # keep when / by whom the schedule was made
+    payload["ScheduleWeeks"][0]["CreatedAt"] = wk["CreatedAt"]          # keep when / by whom the schedule was made
+    manual = {k: v for k, v in stored.items() if v.is_manual and k not in last}
 
-    manual = {k: v for k, v in stored.items() if v.is_manual}
-    key = (employee_id, work_date)
-    note = (note or "").strip()[:200] or None
-
-    def after(conn) -> None:
+    def after_write(conn) -> None:
         upd = text("UPDATE sched.ScheduleRoster SET IsManual = 1, EditedBy = :by, EditedAt = :at, "
                    "OffReason = CASE WHEN DayType = N'OFF' THEN :off ELSE OffReason END, Note = COALESCE(:note, Note) "
                    "WHERE StoreCode = :s AND WeekStart = :w AND EmployeeId = :e AND WorkDate = :d")
         for (eid, d), v in manual.items():
-            if (eid, d) != key:
-                conn.execute(upd, {"by": v.edited_by, "at": v.edited_at, "off": OFF_MANUAL, "note": v.note, "s": store, "w": week,
-                                   "e": eid, "d": d})
-        conn.execute(upd, {"by": user, "at": now, "off": OFF_MANUAL, "note": note, "s": store, "w": week, "e": employee_id, "d": work_date})
-        conn.execute(text("INSERT INTO sched.schedule_edit_log (StoreCode, WeekStart, WorkDate, EmployeeId, EmployeeName, Action, "
-                          "OldValue, NewValue, Note, EditedBy, EditedAt) VALUES (:s, :w, :d, :e, :n, :a, :o, :nv, :note, :by, :at)"),
-                     {"s": store, "w": week, "d": work_date, "e": employee_id, "n": emp.name, "a": action, "o": _label(old)[:100],
-                      "nv": new_label[:100], "note": note, "by": user, "at": now})
+            conn.execute(upd, {"by": v.edited_by, "at": v.edited_at, "off": OFF_MANUAL, "note": v.note, "s": store, "w": week,
+                               "e": eid, "d": d})
+        log = text("INSERT INTO sched.schedule_edit_log (StoreCode, WeekStart, WorkDate, EmployeeId, EmployeeName, Action, "
+                   "OldValue, NewValue, Note, EditedBy, EditedAt) VALUES (:s, :w, :d, :e, :n, :a, :o, :nv, :note, :by, :at)")
+        for (eid, d), x in last.items():
+            note = (x.note or "").strip()[:200] or None
+            conn.execute(upd, {"by": user, "at": now, "off": OFF_MANUAL, "note": note, "s": store, "w": week, "e": eid, "d": d})
+            conn.execute(log, {"s": store, "w": week, "d": d, "e": eid, "n": r.emps[eid].name, "a": x.action,
+                               "o": _label(stored.get((eid, d)))[:100], "nv": labels[(eid, d)][:100], "note": note, "by": user, "at": now})
 
-    write_payload(engine, payload, built_by=user, after=after)
-    mine = [i.message for i in res.issues if i.severity in (CRITICAL, WARNING) and i.employee_id == employee_id
-            and (i.date is None or i.date == work_date)]
-    return {"ok": True, "message": f"Đã cập nhật ca {emp.name} ngày {work_date:%d/%m}: {new_label}",
-            "warnings": (mine + skipped)[:20], "weeklyTcph": res.kpi.weekly_tcph if res.kpi else None}
+    write_payload(engine, payload, built_by=user, after=after_write)
+    out["saved"] = True
+    out["message"] = f"Đã lưu {len(last)} thay đổi vào lịch" + (f" ({errors} lỗi mới vẫn còn)" if errors else "")
+    return out

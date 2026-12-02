@@ -33,7 +33,7 @@ export function RunsPage() {
     <main className="page">
       <div className="head">
         <div>
-          <div className="kicker">Lịch sử chạy engine</div>
+          <div className="kicker">Lịch sử xếp lịch</div>
           <h1 className="action-title">Mỗi lần "Tạo lịch" là một lần chạy; lịch mới thay lịch cũ của store-tuần đó.</h1>
           <div className="sub">Tự làm mới mỗi 2 giây khi có lần chạy đang chờ / đang chạy.</div>
         </div>

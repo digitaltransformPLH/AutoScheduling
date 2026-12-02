@@ -190,7 +190,7 @@ export function EmployeesPage() {
   }
 
   async function onCancelSecondment(row: EmployeeSecondmentListItemDto) {
-    if (!window.confirm(`Hủy điều động của ${row.fullName}?`)) return
+    if (!window.confirm(`Hủy lịch đi hỗ trợ của ${row.fullName}?`)) return
     try {
       await employeesApi.cancelEmployeeSecondment(row.id)
       await qc.invalidateQueries({ queryKey: ['employee-secondments'] })
@@ -278,7 +278,7 @@ export function EmployeesPage() {
             className={`btn${mainTab === 'secondments' ? ' primary' : ''}`}
             onClick={() => setMainTab('secondments')}
           >
-            Điều động tạm
+            Đi hỗ trợ
           </button>
         </div>
 
@@ -375,7 +375,7 @@ export function EmployeesPage() {
                                 >
                                   <option value="">— Chọn —</option>
                                   <option value="edit">Sửa</option>
-                                  <option value="secondment">Điều động tạm</option>
+                                  <option value="secondment">Đi hỗ trợ</option>
                                   <option value="delete">Xóa</option>
                                 </select>
                               </td>

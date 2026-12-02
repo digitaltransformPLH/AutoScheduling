@@ -52,12 +52,12 @@ export function AdminLayout() {
     <div className="admin-shell">
       <aside className="admin-sidebar">
         <div className="admin-brand">
-          <h1><img className="admin-brand-logo" src={logoUrl} alt="Phúc Long Workforce Planning" /></h1>
+          <h1><img className="admin-brand-logo" src={logoUrl} alt="Phúc Long Auto Scheduling" /></h1>
         </div>
 
-        <AdminNavSection title="Lịch làm việc" show={showSchedView}>
+        <AdminNavSection title="Xếp lịch" show={showSchedView}>
           <NavLink to="/scheduling/roster" className={navClass}>
-            Roster tuần
+            Lịch làm việc
           </NavLink>
         </AdminNavSection>
 
@@ -69,7 +69,7 @@ export function AdminLayout() {
           )}
           {showEmployees && showSchedView && (
             <NavLink to="/proficiency" className={navClass}>
-              Proficiency
+              Kỹ năng nhân viên
             </NavLink>
           )}
           {showEmployeeAvailability && (
@@ -89,7 +89,7 @@ export function AdminLayout() {
             Tổng quan
           </NavLink>
           <NavLink to="/scheduling/area" className={navClass}>
-            Khu vực (OM / AM)
+            Báo cáo khu vực
           </NavLink>
         </AdminNavSection>
 
@@ -101,7 +101,7 @@ export function AdminLayout() {
           )}
           {showAmOm && (
             <NavLink to="/am-om" className={navClass}>
-              Mapping AM → OM
+              Phân cấp AM → OM
             </NavLink>
           )}
         </AdminNavSection>
@@ -119,7 +119,7 @@ export function AdminLayout() {
           )}
           {showSchedView && (
             <NavLink to="/scheduling/runs" className={navClass}>
-              Lịch sử engine
+              Lịch sử xếp lịch
             </NavLink>
           )}
         </AdminNavSection>
@@ -128,7 +128,7 @@ export function AdminLayout() {
       <div className="admin-main">
         <header className="admin-header">
           <div>
-            <h2>Workforce Planning</h2>
+            <h2>Auto Scheduling</h2>
             <p>Quản trị dữ liệu, xếp lịch và phân quyền</p>
           </div>
           <div className="admin-user">

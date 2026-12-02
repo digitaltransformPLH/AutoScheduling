@@ -21,7 +21,7 @@ export function AmOmPage() {
     <>
       <div className="pl-admin-shell">
         <div className="pl-admin-toolbar">
-          <h3>Mapping AM → OM</h3>
+          <h3>Phân cấp AM → OM</h3>
           <button
             type="button"
             className="btn primary"

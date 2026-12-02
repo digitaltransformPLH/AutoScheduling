@@ -10,7 +10,7 @@ const LABELS: Record<string, string> = {
   STAFF_GAP_NO_AVAILABLE_STAFF: 'Thiếu người, không còn PT rảnh để xếp',
   COVERAGE_SACRIFICED_FOR_TCPH_BAND: 'Để trống giờ thiếu người để giữ TCPH trong khung',
   TCPH_OUT_OF_BAND: 'TCPH ngày nằm ngoài khung target',
-  SKILL_GAP: 'Quầy bắt buộc chưa có nhân viên level 3',
+  SKILL_GAP: 'Quầy bắt buộc chưa có nhân viên mức 3',
   STORE_HOURS_NOT_ON_HOUR: 'Giờ mở / đóng cửa không tròn giờ',
   GAP_WINDOW: 'Khung giờ thiếu người, nên thêm ca PT',
   OVERSTAFF: 'Thừa giờ công so với dự báo',
@@ -35,12 +35,12 @@ export function IssueSummary({ ov, rosterLink }: { ov: Overview; rosterLink: str
       <div className="card-head">
         <div>
           <div className="card-title">Cần xử lý</div>
-          <div className="card-sub">Lỗi / cảnh báo / gợi ý của engine theo loại · chi tiết từng giờ ở Roster tuần</div>
+          <div className="card-sub">Lỗi / cảnh báo / gợi ý của engine theo loại · chi tiết từng giờ ở Lịch làm việc</div>
         </div>
-        <Link to={rosterLink}>Xem Roster tuần →</Link>
+        <Link to={rosterLink}>Xem lịch làm việc →</Link>
       </div>
       <div className="issue-list">
-        {w.isStale && <div className="issue-row"><Tag color="red">Lịch cũ</Tag><span>Điều động đổi sau khi tạo lịch, cần chạy lại</span></div>}
+        {w.isStale && <div className="issue-row"><Tag color="red">Lịch cũ</Tag><span>Lịch đi hỗ trợ đổi sau khi tạo lịch, cần chạy lại</span></div>}
         {!!w.manualEdits && <div className="issue-row"><Tag>Sửa tay</Tag><span>{w.manualEdits} ca đã sửa tay (mất nếu tạo lại lịch)</span></div>}
         {list.map((g) => {
           const days = [...new Set(g.items.map((i) => i.workDate).filter(Boolean) as string[])].sort()

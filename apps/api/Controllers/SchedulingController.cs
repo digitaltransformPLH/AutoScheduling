@@ -106,18 +106,19 @@ public class SchedulingController : ControllerBase
         }
     }
 
-    /// <summary>Manual shift edit (set / off) on the stored roster; coverage + KPI are recomputed, the optimiser is not run.</summary>
+    /// <summary>Draft manual shift edits (set / off) of a store-week: dryRun = rule check only (H01-H17, skill, staff, TCPH);
+    /// otherwise one write of the stored roster with coverage + KPI recomputed (the optimiser is not run).</summary>
     [HttpPost("schedules/{store}/{week}/shifts")]
-    public async Task<ActionResult<ShiftEditResultDto>> EditShift(
+    public async Task<ActionResult<ShiftEditBatchResultDto>> EditShifts(
         string store,
         string week,
-        [FromBody] ShiftEditRequest request,
+        [FromBody] ShiftEditBatchRequest request,
         CancellationToken cancellationToken)
     {
         if (!await _currentUser.HasPermissionAsync(PermissionCodes.PublishSchedule, cancellationToken))
             throw new UnauthorizedAccessException("Missing Action.Publish.Schedule.");
         await EnsureStoreAsync(store, cancellationToken);
-        var result = await _runs.EditShiftAsync(store, ParseWeek(week), request, _currentUser.Email, cancellationToken);
+        var result = await _runs.EditShiftsAsync(store, ParseWeek(week), request, _currentUser.Email, cancellationToken);
         return result.Ok ? Ok(result) : Conflict(new { detail = result.Message });
     }
 

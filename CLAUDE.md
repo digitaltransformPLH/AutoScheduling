@@ -35,7 +35,13 @@ User: Thanh (OPS, Phúc Long). Trả lời bằng tiếng Việt, giữ thuật 
 - Store 24h (H17): NV làm ca qua đêm thì hôm sau không được ca sáng (bắt đầu trước `morning_shift_cutoff` 12:00), kể cả qua tuần
   (đọc ca Chủ nhật tuần trước từ `sched.ScheduleRoster`) và khi sửa ca tay (chặn). Store là 24h khi `dim_store_detail` OpenTime 00:00 và
   CloseTime 24:00/23:59/00:00 (TSN 2072/2077/2215 chưa có giờ → chưa được nhận là 24h).
-- Skill (Proficiency Chart, 6 quầy, bảng `dbo.employee_proficiency` do migration 0006 tạo, SM import trang "Proficiency"): engine chỉ kiểm tra +
+- UI tiếng Việt: app "Auto Scheduling"; trang "Lịch làm việc" (nút "Download lịch làm việc" = File 2), "Kỹ năng nhân viên" (Proficiency),
+  tab "Đi hỗ trợ" (secondment) ở Nhân viên, "Lịch sử xếp lịch". Giữ nhóm Manager / FT / PT / NSO Training / Hỗ trợ, TCPH / TC / MOD.
+- Sửa ca tay (trang "Lịch làm việc"): "Lưu tạm" giữ ở trình duyệt → "Xác nhận" gửi cả lô `POST schedules/{store}/{week}/shifts`
+  (`dryRun` = chỉ kiểm tra, `edit.apply_edits` + `check_roster`: H01–H17, skill, thiếu người, TCPH ngày/tuần; vi phạm mới so với
+  lịch đang lưu) → user "Lưu xuống hệ thống" (vi phạm không chặn lưu) → ghi 1 lần, IsManual + `schedule_edit_log`.
+  Chỉ sửa ngày sau hôm nay (giờ VN; chặn cả ở UI và `refuse_past_days`, kể cả khi bật back-test).
+- Skill (Proficiency Chart, 6 quầy, bảng `dbo.employee_proficiency` do migration 0006 tạo, SM import trang "Kỹ năng nhân viên"): engine chỉ kiểm tra +
   cảnh báo, không đổi lịch. Mỗi giờ: ≥ 6 người → đủ 6 quầy; < 6 → Cashier > Topping > Presenter; mỗi người 1 quầy (MOD tính),
   ưu tiên level 3 > 2 > 1, chưa đánh giá = level 1. Thiếu level 3: level 1 → WARNING `SKILL_GAP`, level 2 → INFO.
 - Chi phí nhân sự ước tính (chỉ hiển thị, engine không tối ưu theo chi phí): `sched.labor_cost_rate` (migration 0009), nạp bằng
@@ -43,7 +49,7 @@ User: Thanh (OPS, Phúc Long). Trả lời bằng tiếng Việt, giữ thuật 
   khử trùng lặp snapshot, VND = hsl × 100). FT/QL = bình quân chuỗi / người / 26 ngày, tính theo ngày đi làm + ngày phép; PT = giờ ×
   đơn giá giờ (chưa có giờ PT thật: chi phí 3P ÷ (số PT × 20h/tuần), `--pt-rate` để nhập tay). Hệ số vị trí `sched.labor_cost_position_weight`
   (mặc định 1). Doanh thu ước tính = TC dự báo × giá trị bill (doanh thu SAP ÷ bill `sched.actual_tc_hourly`). Người mượn tính cho store nhận.
-- Báo cáo: "Tổng quan" (SM, 1 store) + "Khu vực (OM / AM)" (`/api/v1/sched/area`, OM/AM từ `dim_store_detail` qua
+- Báo cáo: "Tổng quan" (SM, 1 store) + "Báo cáo khu vực" (`/api/v1/sched/area`, OM/AM từ `dim_store_detail` qua
   `sched.vw_store_org`; không truyền om = OM đầu tiên, `om=*` = tất cả store của user). Số OM/AM tính lại từ tổng.
   Khu vực có "Giờ công theo tháng" (kỳ lương 26 → 25, `/api/v1/sched/working-time`, view `sched.vw_working_time_daily` migration 0015):
   giờ trả lương / nghỉ có lương / OT theo store và từng NV, nguồn Lịch (`ScheduleRoster`) hoặc Chấm công (`actual_attendance`); 1 công = 8h.

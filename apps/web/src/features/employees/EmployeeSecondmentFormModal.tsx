@@ -100,7 +100,7 @@ export function EmployeeSecondmentFormModal({
   return (
     <div className={`modal-back${open ? ' show' : ''}`} onClick={onClose}>
       <div className="modal" onClick={(ev) => ev.stopPropagation()}>
-        <h3>{isEdit ? 'Sửa điều động tạm' : 'Điều động tạm nhân sự'}</h3>
+        <h3>{isEdit ? 'Sửa lịch đi hỗ trợ' : 'Đi hỗ trợ store khác'}</h3>
         {contextEmployee && (
           <p style={{ fontSize: 13, color: '#5a6b5f', margin: '0 0 12px' }}>
             {contextEmployee.employeeNumber} — {contextEmployee.fullName}

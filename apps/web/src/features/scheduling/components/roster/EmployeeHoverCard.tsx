@@ -34,14 +34,14 @@ export function EmployeeHoverCard({ row, store, periodStart, periodEnd }: Props)
         </div>
       )}
       <div className="rb-hover-sep" />
-      <div className="rb-hover-row"><span>Skill (Proficiency)</span><b>{top ? `Mức ${top}` : 'Chưa đánh giá'}</b></div>
+      <div className="rb-hover-row"><span>Kỹ năng</span><b>{top ? `Mức ${top}` : 'Chưa đánh giá'}</b></div>
       <div className="rb-hover-skills">
         {STATIONS.map((s) => {
           const v = sk?.[s.key] as number | null | undefined
           return <span key={s.key} className={`lv ${v ? `lv-${v}` : 'lv-none'}`} title={s.label}>{s.label.split(' ')[0]} {v ?? '—'}</span>
         })}
       </div>
-      <div className="rb-hover-note">Bấm vào tên để xem / sửa hồ sơ, skill, lịch bận</div>
+      <div className="rb-hover-note">Bấm vào tên để xem / sửa hồ sơ, kỹ năng, lịch bận</div>
     </div>
   )
 }

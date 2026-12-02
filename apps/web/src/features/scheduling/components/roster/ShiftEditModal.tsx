@@ -1,11 +1,11 @@
 // "Chỉnh ca" dialog (like Palexy): set start / end (or pick a shift used this week), note, delete -> OFF.
-// Saving writes the stored roster directly (no engine re-run); coverage, TCPH and warnings are recomputed server side.
-import { DeleteOutlined, SaveOutlined } from '@ant-design/icons'
-import { Alert, Button, Input, Modal, Popconfirm, Space, TimePicker, Tooltip, message, notification } from 'antd'
+// "Lưu tạm" only keeps the change in the page (draft); the Roster page sends every draft together on "Xác nhận",
+// where the server checks all rules (H01-H17, skill, staff, TCPH) before writing to the DB.
+import { DeleteOutlined, RollbackOutlined, SaveOutlined } from '@ant-design/icons'
+import { Alert, Button, Input, Modal, Space, TimePicker, Tooltip } from 'antd'
 import dayjs, { type Dayjs } from 'dayjs'
 import { useEffect, useMemo, useState } from 'react'
-import type { RosterDay } from '../../api/client'
-import { useEditShift } from '../../api/hooks'
+import type { RosterDay, ShiftEditRequest } from '../../api/client'
 import { ddmm, fmt, toMin } from '../../lib/format'
 import { spanHours } from '../../lib/rosterBoard'
 import type { BoardRow } from './BoardTable'
@@ -13,8 +13,6 @@ import type { BoardRow } from './BoardTable'
 type Props = {
   open: boolean
   onClose: () => void
-  store: string
-  week: string
   row: BoardRow | null
   date: string | null
   weekday?: string
@@ -22,6 +20,13 @@ type Props = {
   closing?: string | null
   presets: { start: string; end: string; n: number }[]
   canEdit: boolean
+  /** keep the change as a draft (not saved to the DB yet) */
+  onDraft: (req: ShiftEditRequest) => void
+  /** drop the draft of this cell (back to the saved shift) */
+  onDiscard: () => void
+  hasDraft: boolean
+  /** why this day cannot be edited at all (e.g. day already passed) */
+  lockedReason?: string | null
 }
 
 const LOCKED: Record<string, string> = {
@@ -30,16 +35,38 @@ const LOCKED: Record<string, string> = {
   'Ở store gốc': 'Nhân viên mượn làm ở store gốc ngày này.',
 }
 
+const MAX_SHIFT_H = 8
 const t = (v?: string | null) => (v ? dayjs(`2000-01-01T${v}`) : null)
 
-export function ShiftEditModal({ open, onClose, store, week, row, date, weekday, opening, closing, presets, canEdit }: Props) {
+/** Quick checks while typing (the full rule check runs on "Xác nhận"). */
+function hints(row: BoardRow, s: string | null, e: string | null, hours: number, opening?: string | null, closing?: string | null) {
+  const out: string[] = []
+  if (!s || !e) return out
+  const fixed = row.type === 'FT' || row.group === 'manager'
+  if (hours > MAX_SHIFT_H) out.push(`Ca ${fmt(hours, 1)}h vượt tối đa ${MAX_SHIFT_H}h.`)
+  if (fixed && hours !== 8 && hours <= MAX_SHIFT_H) out.push('FT / quản lý phải làm đúng 8h.')
+  if (!fixed && (hours < 4 || !Number.isInteger(hours))) out.push('PT phải làm 4–8 giờ chẵn.')
+  if (opening && closing) {
+    const o = toMin(opening)
+    const c = toMin(closing) || 24 * 60
+    const a = toMin(s)
+    let b = toMin(e)
+    if (b <= a) b += 24 * 60
+    // 30' setup before opening / clean-up after closing are allowed
+    if (c > o && (a < o - 30 || b > c + 30)) out.push(`Ca nằm ngoài giờ mở cửa ${opening}–${closing}.`)
+  }
+  return out
+}
+
+export function ShiftEditModal({ open, onClose, row, date, weekday, opening, closing, presets, canEdit, onDraft, onDiscard, hasDraft,
+  lockedReason }: Props) {
   const day: RosterDay | undefined = row && date ? row.days[date] : undefined
   const isWork = day?.dayType === 'Làm'
-  const locked = day ? LOCKED[day.dayType] ?? (day.offReason === 'Store đóng cửa' ? 'Store đóng cửa ngày này.' : null) : null
+  const locked = lockedReason
+    ?? (day ? LOCKED[day.dayType] ?? (day.offReason === 'Store đóng cửa' ? 'Store đóng cửa ngày này.' : null) : null)
   const [start, setStart] = useState<Dayjs | null>(null)
   const [end, setEnd] = useState<Dayjs | null>(null)
   const [note, setNote] = useState('')
-  const edit = useEditShift(store, week)
 
   useEffect(() => {
     if (!open) return
@@ -53,6 +80,7 @@ export function ShiftEditModal({ open, onClose, store, week, row, date, weekday,
   const hours = spanHours(s, e)
   const changed = !isWork || s !== day?.startTime || e !== day?.endTime || (note || '') !== ((day?.isManual && day.note) || '')
   const valid = !!s && !!e && hours >= 1 && hours <= 12
+  const warn = row && !locked ? hints(row, s, e, hours, opening, closing) : []
 
   // bar across the opening hours: where the shift sits in the day
   const bar = useMemo(() => {
@@ -66,39 +94,34 @@ export function ShiftEditModal({ open, onClose, store, week, row, date, weekday,
     return { left: (a / span) * 100, width: Math.min(100 - (a / span) * 100, ((b - a) / span) * 100), o, c }
   }, [s, e, opening, closing])
 
-  const submit = (action: 'set' | 'off') => {
+  const keep = (action: 'set' | 'off') => {
     if (!row || !date) return
-    edit.mutate({ employeeId: row.id, workDate: date, action, startTime: s, endTime: e, note: note || null }, {
-      onSuccess: (r) => {
-        message.success(r.message)
-        if (r.warnings?.length) {
-          notification.warning({ message: 'Lưu ý sau khi sửa ca', description: <ul style={{ paddingLeft: 18, margin: 0 }}>{r.warnings.map((w) => <li key={w}>{w}</li>)}</ul>, duration: 10 })
-        }
-        onClose()
-      },
-      onError: (err) => message.error((err as Error).message),
-    })
+    onDraft({ employeeId: row.id, workDate: date, action, startTime: action === 'set' ? s : null, endTime: action === 'set' ? e : null,
+      note: note || null })
+    onClose()
   }
 
   if (!row || !date) return null
   return (
-    <Modal open={open} onCancel={onClose} width={620} destroyOnHidden maskClosable={!edit.isPending}
+    <Modal open={open} onCancel={onClose} width={620} destroyOnHidden
       title={<span>Chỉnh ca của <b>{row.name}</b> · {weekday} {ddmm(date)}</span>}
       footer={
         <Space style={{ width: '100%', justifyContent: 'space-between' }}>
-          <span>
-            {isWork && canEdit && !locked && (
-              <Popconfirm title="Xóa ca này?" description="Ngày này thành OFF (lý do: Chỉnh tay)." okText="Xóa" cancelText="Không"
-                okButtonProps={{ danger: true }} onConfirm={() => submit('off')}>
-                <Button danger icon={<DeleteOutlined />} disabled={edit.isPending}>Xóa ca</Button>
-              </Popconfirm>
-            )}
-          </span>
           <Space>
-            <Button onClick={onClose} disabled={edit.isPending}>Đóng</Button>
+            {isWork && canEdit && !locked && (
+              <Button danger icon={<DeleteOutlined />} onClick={() => keep('off')}>Xóa ca</Button>
+            )}
+            {hasDraft && (
+              <Tooltip title="Bỏ thay đổi chưa lưu của ô này, trở về ca đang lưu">
+                <Button icon={<RollbackOutlined />} onClick={() => { onDiscard(); onClose() }}>Bỏ thay đổi</Button>
+              </Tooltip>
+            )}
+          </Space>
+          <Space>
+            <Button onClick={onClose}>Đóng</Button>
             {canEdit && !locked && (
-              <Button type="primary" icon={<SaveOutlined />} loading={edit.isPending} disabled={!valid || !changed} onClick={() => submit('set')}>
-                {edit.isPending ? 'Đang tính lại lịch…' : isWork ? 'Lưu' : 'Thêm ca'}
+              <Button type="primary" icon={<SaveOutlined />} disabled={!valid || !changed} onClick={() => keep('set')}>
+                {isWork ? 'Lưu tạm' : 'Thêm ca (tạm)'}
               </Button>
             )}
           </Space>
@@ -109,7 +132,7 @@ export function ShiftEditModal({ open, onClose, store, week, row, date, weekday,
           {row.position} · {row.type}{row.laborGroup !== 'Regular' ? ` · ${row.laborGroup}` : ''} · mã {row.id}
           {day && (
             <span className="rb-edit-now">
-              Hiện tại: {isWork ? `${day.startTime} - ${day.endTime}${day.shiftCode ? ` (mã ${day.shiftCode})` : ''}` : day.offReason ?? day.dayType}
+              {day.isDraft ? 'Đang sửa (chưa lưu)' : 'Hiện tại'}: {isWork ? `${day.startTime} - ${day.endTime}${day.shiftCode ? ` (mã ${day.shiftCode})` : ''}` : day.offReason ?? day.dayType}
             </span>
           )}
         </div>
@@ -125,7 +148,8 @@ export function ShiftEditModal({ open, onClose, store, week, row, date, weekday,
               <div className="field"><label>Kết thúc</label>
                 <TimePicker value={end} onChange={setEnd} format="HH:mm" minuteStep={15} needConfirm={false} disabled={!canEdit} allowClear={false} />
               </div>
-              <div className="rb-edit-dur"><b>{fmt(hours, 1)}h</b><span>{hours < 1 || hours > 12 ? 'ca phải 1–12h' : 'giờ công'}</span></div>
+              <div className={`rb-edit-dur ${hours > MAX_SHIFT_H ? 'warn' : ''}`}><b>{fmt(hours, 1)}h</b>
+                <span>{hours < 1 || hours > 12 ? 'ca phải 1–12h' : 'giờ công'}</span></div>
             </div>
             {presets.length > 0 && canEdit && (
               <div className="rb-edit-presets">
@@ -144,6 +168,10 @@ export function ShiftEditModal({ open, onClose, store, week, row, date, weekday,
                 <div className="rb-edit-axis"><span>{opening ?? '06:00'}</span><span>Giờ mở cửa</span><span>{closing ?? '23:00'}</span></div>
               </div>
             )}
+            {warn.length > 0 && canEdit && (
+              <Alert type="warning" showIcon style={{ marginTop: 10 }} message="Ca này đang vi phạm ràng buộc"
+                description={<ul style={{ paddingLeft: 18, margin: 0 }}>{warn.map((w) => <li key={w}>{w}</li>)}</ul>} />
+            )}
             <div className="field" style={{ marginTop: 10 }}>
               <label>Ghi chú</label>
               <Input.TextArea value={note} onChange={(ev) => setNote(ev.target.value)} maxLength={200} showCount rows={2} disabled={!canEdit}
@@ -151,12 +179,12 @@ export function ShiftEditModal({ open, onClose, store, week, row, date, weekday,
             </div>
           </>
         )}
-        {day?.isManual && (
+        {day?.isManual && !day.isDraft && (
           <div className="rb-edit-foot">Sửa tay bởi {day.editedBy ?? '?'}{day.editedAt ? ` lúc ${day.editedAt.slice(11, 16)} ${ddmm(day.editedAt.slice(0, 10))}` : ''}</div>
         )}
         <div className="rb-edit-foot">
-          Lưu sẽ cập nhật thẳng lịch trong hệ thống (không chạy lại engine): số người theo giờ, TCPH, giờ công và cảnh báo được tính lại.
-          Bấm "Tạo lại lịch" sẽ thay toàn bộ lịch, kể cả ca sửa tay.
+          "Lưu tạm" chỉ giữ thay đổi trên trang. Sửa xong các ca, bấm <b>Xác nhận</b> để kiểm tra ràng buộc (giờ ca, mở / đóng cửa, quản lý,
+          số người tối thiểu, kỹ năng, TCPH, giờ công tuần…) rồi lưu xuống hệ thống một lần.
         </div>
       </div>
     </Modal>
