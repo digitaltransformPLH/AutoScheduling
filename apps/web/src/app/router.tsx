@@ -146,7 +146,7 @@ export function AppRouter() {
             <Route
               path="/scheduling/runs"
               element={
-                <RequireAnyPermission permissions={schedViewPerms}>
+                <RequireAnyPermission permissions={[PermissionCodes.UserManage, PermissionCodes.RoleManage]}>
                   <SchedulingShell>
                     <RunsPage />
                   </SchedulingShell>

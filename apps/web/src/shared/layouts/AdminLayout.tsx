@@ -50,7 +50,8 @@ export function AdminLayout() {
     hasPermission(PermissionCodes.StoreConfigManage)
   const showDataInputs = showEmployees || showEmployeeAvailability || showStoreConfig
   const showOrganization = showStores || showAmOm
-  const showSystem = showUsers || showRoles || showSchedView
+  // "Lịch sử xếp lịch" = admin page (users / roles managers); SM / OM / AM see the active run on the schedule page
+  const showSystem = showUsers || showRoles
 
   return (
     <div className="admin-shell">
@@ -118,7 +119,7 @@ export function AdminLayout() {
               {t('Vai trò & quyền')}
             </NavLink>
           )}
-          {showSchedView && (
+          {showSystem && (
             <NavLink to="/scheduling/runs" className={navClass}>
               {t('Lịch sử xếp lịch')}
             </NavLink>
