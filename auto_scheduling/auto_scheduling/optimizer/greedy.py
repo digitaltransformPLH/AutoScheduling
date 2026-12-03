@@ -1,16 +1,20 @@
-"""Greedy optimizer v0 (SPEC 6.4), band-first [DECISION 12-Nov-2026].
+"""Greedy optimizer v0 (SPEC 6.4), band-first [DECISION 12-Nov-2026], skill after MOD [DECISION 03-Dec-2026].
 
-Steps (numbers follow 6.4):
+Steps (numbers follow 6.4; busy / AL / secondment days are fixed before step 1 by Roster):
  1  weekly OFF days (managers first, lowest-demand days, max 1 manager OFF/day, forced OFF from busy; AL never on the OFF)
- 2  lock manager open + close shifts (H10), MOD gap-fill (4.4), pair Training managers (H12)
+ 2  lock manager open + close shifts (H10), MOD gap-fill (4.4), pair Training managers (H12); among valid managers the
+    one who fills a station without a level-3 person is picked first (optimizer.skill)
+ S  skill fill: FT / PT with the best level (3 > 2 > 1) on the mandatory stations still below level 3, only within the
+    required headcount and never worsening the TCPH band; these shifts are locked (skipped without a Proficiency Chart)
  3  remaining fixed (FT / manager / Barista Trainer) 8h shifts on the best window
  4  open / close headcount with PT (H09)
- 5  PT gap fill: new shift for the lowest-hour PT first, then extend existing PT shifts (objective-gated => band-first)
+ 5  PT gap fill: new shift for the lowest-hour PT first (with a chart: the PT that closes a skill gap first), then
+    extend existing PT shifts (objective-gated => band-first)
  6-7  efficiency / balance pass on non-locked PT: shorten, remove, move, extend; accept when the objective improves,
       never below the H09 / H11 / H13 floors
  8-9  daily + weekly TCPH band report
  10 evening repair is part of the objective (S08 terms) and of steps 5 / 7
- 11 weekly PT fairness swaps (S07)
+ 11 weekly PT fairness swaps (S07), never one that opens a skill gap
  12 hard repair: >= min_staff every slot (H13)
  13 special PT (Training / NSO) 4h shifts toward 5 days / 20h (S09)
  14 validation runs in `validation.rules` after this module
@@ -27,6 +31,7 @@ from ..timeutil import WEEKDAYS
 from .objective import Objective
 from .preflight import FIXED, PT, SPECIAL, Template, TemplateSet
 from .roster import DayDemand, DayState, Roster
+from .skill import SkillScorer
 
 
 def build_day_demand(swi) -> dict[date, DayDemand]:
@@ -56,7 +61,8 @@ class GreedyScheduler:
         self.store = swi.store
         self.r = Roster(swi.employees, swi.busy, swi.calendar, swi.week_start, templates, cfg, prev_night=swi.prev_night)
         self.demand = build_day_demand(swi)
-        self.obj = Objective(self.r, self.demand, cfg.tcph_priority)
+        self.skill = SkillScorer.for_store(swi.employees, getattr(swi, "proficiency", None))
+        self.obj = Objective(self.r, self.demand, cfg.tcph_priority, self.skill)
         self.ops = self.cal.operating_hours
         self.templates = templates
 
@@ -108,18 +114,25 @@ class GreedyScheduler:
     def demand_hours(self) -> set[int]:
         return set(self.ops)
 
+    def _skill_gain(self, d: date, eid: str, s: int, e: int) -> float:
+        """Drop of the weighted skill term if eid worked s-e on d (0 without a chart)."""
+        return -self.obj.skill_delta(d, [self.r.make_shift(eid, d, s, e)]) if self.skill is not None else 0.0
+
     def _pick_manager(self, d: date, s: int, e: int, order: str) -> str | None:
-        """S06: SM -> ASM -> SS (tie: fewer weekly hours); Barista Trainer only when no manager can."""
+        """S06: SM -> ASM -> SS (tie: fewer weekly hours); Barista Trainer only when no manager can.
+        With a Proficiency Chart the manager who fills a station without a level-3 person comes first."""
         cands = [m for m in self.managers() if self.r.available(m.employee_id, d, s, e)]
         if cands:
-            if order == "rank":
-                key = lambda m: (m.manager_rank or 9, self.r.weekly_hours(m.employee_id), m.employee_id)
-            else:
-                key = lambda m: (self.r.weekly_hours(m.employee_id), m.manager_rank or 9, m.employee_id)
+            def key(m: Employee) -> tuple:
+                rank, hours = m.manager_rank or 9, self.r.weekly_hours(m.employee_id)
+                tie = (rank, hours) if order == "rank" else (hours, rank)
+                return (-self._skill_gain(d, m.employee_id, s, e), *tie, m.employee_id)
+
             return min(cands, key=key).employee_id
         bts = [t for t in self.trainers() if self.r.available(t.employee_id, d, s, e)]
         if bts:
-            return min(bts, key=lambda t: (self.r.weekly_hours(t.employee_id), t.employee_id)).employee_id
+            return min(bts, key=lambda t: (-self._skill_gain(d, t.employee_id, s, e), self.r.weekly_hours(t.employee_id),
+                                           t.employee_id)).employee_id
         return None
 
     def _hard_ok(self, old: DayState, new: DayState) -> bool:
@@ -139,6 +152,7 @@ class GreedyScheduler:
     def run(self) -> Roster:
         self.step1_off_days()
         self.step2_manager_open_close()
+        self.step_skill_fill()
         self.step3_fixed_windows()
         self.step4_pt_open_close()
         self.step5_pt_gap_fill()
@@ -258,6 +272,52 @@ class GreedyScheduler:
                         r.add(eid, d, s.start_min, s.end_min, {"PAIR"}, locked=True)
                         break
 
+    # ------------------------------------------------------------------ skill (after step 2)
+    def step_skill_fill(self) -> None:
+        """Mandatory stations still below level 3 (after the managers): add the shift that lowers the skill term the
+        most. FT first (they work anyway, this only picks their window), then PT whose shift stays within the required
+        headcount of every hour it covers and does not worsen the TCPH band, counting the 8h of the FT not placed yet.
+        Not locked: the skill term keeps these shifts, but a later step may still drop one for the band (band first)."""
+        if self.skill is None:
+            return
+        r, obj = self.r, self.obj
+        fixed = sorted(self._emps(lambda e: e.is_fixed), key=lambda e: e.employee_id)
+        for d in r.open_dates:
+            dem = self.demand[d]
+            for _ in range(60):
+                st = r.day_state(d)
+                if obj.day(d).skill <= 0:
+                    break
+                # FT still to be placed in step 3 (hours only): the band of the finished day, not of today's partial one
+                pending = [r.make_shift(e.employee_id, d, ts[0].start_min, ts[0].end_min) for e in fixed
+                           if r.shift_of(e.employee_id, d) is None
+                           and (ts := r.available_templates(e.employee_id, d, FIXED))]
+                band_now = obj.day(d, pending).tcph_out_of_band
+                best = None
+                for group, kind in ((fixed, FIXED), (self.by_hours(self.regular_pt()), PT)):
+                    for emp in group:
+                        eid = emp.employee_id
+                        if r.shift_of(eid, d) is not None:
+                            continue
+                        for t in r.available_templates(eid, d, kind):
+                            if kind == PT and any(st.staff.get(h, 0) >= dem.required[h] for h in self.covered(t)):
+                                continue
+                            gain = self._skill_gain(d, eid, t.start_min, t.end_min)
+                            if gain <= 1e-6:
+                                continue
+                            if kind == PT and obj.day(d, [*pending, r.make_shift(eid, d, t.start_min, t.end_min)]
+                                                      ).tcph_out_of_band > band_now + 1e-9:
+                                continue
+                            key = (gain, -t.hours, self.presence(t.start_min, t.end_min), -t.start_min)
+                            if best is None or key > best[0]:
+                                best = (key, eid, t)
+                    if best is not None:            # an FT closes a gap -> no PT this round
+                        break
+                if best is None:
+                    break
+                _, eid, t = best
+                r.add(eid, d, t.start_min, t.end_min, {"SKILL"})
+
     # ------------------------------------------------------------------ step 3
     def step3_fixed_windows(self) -> None:
         r = self.r
@@ -371,9 +431,10 @@ class GreedyScheduler:
                 above_ceiling = ds.tcph is None or ds.tcph > self.store.tcph_ceiling
                 if not gaps and not above_ceiling:
                     break
-                accepted = False
-                # (a) new shift for the lowest-hour PT first
-                for emp in self.by_hours(self.regular_pt()):
+                # (a) new shift for the lowest-hour PT first; with a chart the PT whose shift closes the most
+                # skill gap wins (ties keep the lowest-hour order)
+                pick = None
+                for idx, emp in enumerate(self.by_hours(self.regular_pt())):
                     eid = emp.employee_id
                     best = None
                     bonus = w_unused if r.weekly_hours(eid) == 0 else 0.0
@@ -384,11 +445,17 @@ class GreedyScheduler:
                         pres = self.presence(t.start_min, t.end_min)
                         if delta < -1e-6 and self._better(delta, pres, best):
                             best = (delta, pres, t)
-                    if best is not None:
-                        r.add(eid, d, best[2].start_min, best[2].end_min)
-                        accepted = True
+                    if best is None:
+                        continue
+                    t = best[2]
+                    key = (-self._skill_gain(d, eid, t.start_min, t.end_min), idx)
+                    if pick is None or key < pick[0]:
+                        pick = (key, eid, t)
+                    if self.skill is None:
                         break
-                if accepted:
+                if pick is not None:
+                    _, eid, t = pick
+                    r.add(eid, d, t.start_min, t.end_min)
                     continue
                 # (b) extend an existing non-locked regular PT shift
                 best = None
@@ -532,6 +599,9 @@ class GreedyScheduler:
                 if r.emps[lo].can_act_as_manager != r.emps[hi].can_act_as_manager:
                     break
                 if r.available(lo, sh.date, sh.start_min, sh.end_min):
+                    if self.skill is not None and self.obj.skill_delta(
+                            sh.date, [r.make_shift(lo, sh.date, sh.start_min, sh.end_min)], {(hi, sh.date)}) > 1e-6:
+                        continue                                    # the swap would open a skill gap
                     tags = {t for t in sh.tags if t != "LOCKED"}
                     r.remove(hi, sh.date)
                     r.add(lo, sh.date, sh.start_min, sh.end_min, tags)

@@ -4,7 +4,7 @@ and per-day coverage snapshots used by the objective and the greedy steps.
 from __future__ import annotations
 
 from collections import defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, timedelta
 
 from ..calendar import StoreCalendar
@@ -39,6 +39,7 @@ class DayState:
     hours_nso: float = 0.0
     short_pt: int = 0
     n_shifts: int = 0
+    people: dict[int, list[str]] = field(default_factory=dict)    # hour -> employees on the floor (skill term)
 
     def scheduled_manager(self, h: int) -> int:
         m = self.mod.get(h, 0)
@@ -232,7 +233,7 @@ class Roster:
         return st
 
     def _compute_state(self, d: date, shifts: list[Shift]) -> DayState:
-        st = DayState(staff=defaultdict(int), mod=defaultdict(int), acting=defaultdict(int))
+        st = DayState(staff=defaultdict(int), mod=defaultdict(int), acting=defaultdict(int), people=defaultdict(list))
         ops = set(self.cal.operating_hours)
         for sh in shifts:
             if sh.is_paid_leave:
@@ -246,6 +247,7 @@ class Roster:
                 if (same_day and off == 0) or (prev_day and off == 1):
                     if h in ops:
                         st.staff[h] += 1
+                        st.people[h].append(sh.employee_id)
                         if sh.labor_group != "Training":
                             if sh.is_manager:
                                 st.mod[h] += 1

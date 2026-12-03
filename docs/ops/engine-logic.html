@@ -270,6 +270,8 @@ footer .wrap { padding-block: 18px 40px; color: var(--muted); font-size: 14px; }
         <span class="vi">Luôn ≥ 2 người, luôn có quản lý ca, đủ người mở và đóng cửa</span><span class="en">Always ≥ 2 people, always a shift manager, enough people to open and close</span></div></div>
       <div class="rung top"><div><b class="vi">Giữ TCPH trong khoảng target ± 5%</b><b class="en">Keep TCPH within target ± 5%</b>
         <span class="vi">Ví dụ target 6,00 → TCPH ngày và tuần nằm trong 5,70 – 6,30, càng gần 6,00 càng tốt</span><span class="en">Example: target 6.00 → daily and weekly TCPH between 5.70 and 6.30, the closer to 6.00 the better</span></div></div>
+      <div class="rung"><div><b class="vi">Người giỏi ở quầy chính</b><b class="en">Skilled people on the key stations</b>
+        <span class="vi">Có level 3 ở Cashier, Topping, Presenter (đủ 6 quầy khi từ 6 người) — chỉ chọn ai làm, không thêm người, không làm TCPH ra ngoài khoảng</span><span class="en">Level 3 on Cashier, Topping, Presenter (all 6 stations from 6 people) — only picks who works, never adds people or pushes TCPH out of range</span></div></div>
       <div class="rung"><div><b class="vi">Đủ người theo từng giờ</b><b class="en">Enough people every hour</b>
         <span class="vi">Lấp giờ thiếu người, giờ đông khách trước</span><span class="en">Fill short-staffed hours, busiest hours first</span></div></div>
       <div class="rung"><div><b class="vi">Buổi tối không bị bỏ thiếu</b><b class="en">Don't leave the evening short</b>
@@ -288,9 +290,10 @@ footer .wrap { padding-block: 18px 40px; color: var(--muted); font-size: 14px; }
     <h3 style="margin:32px 0 12px;font-size:20px"><span class="vi">Thứ tự xếp</span><span class="en">Order of building</span></h3>
     <ol class="steps">
       <li><b class="vi">Chọn ngày OFF</b><b class="en">Pick OFF days</b><span class="vi">Quản lý trước, vào ngày vắng</span><span class="en">Managers first, on quiet days</span></li>
-      <li><b class="vi">Xếp quản lý</b><b class="en">Place managers</b><span class="vi">1 mở cửa, 1 đóng cửa, thêm nếu còn giờ trống</span><span class="en">1 opens, 1 closes, more if hours are uncovered</span></li>
+      <li><b class="vi">Xếp quản lý</b><b class="en">Place managers</b><span class="vi">1 mở cửa, 1 đóng cửa, thêm nếu còn giờ trống; nhiều người hợp lệ thì chọn người lấp quầy đang thiếu level 3</span><span class="en">1 opens, 1 closes, more if hours are uncovered; among several, the one who fills a station lacking level 3</span></li>
+      <li><b class="vi">Xếp người giỏi vào quầy</b><b class="en">Place skilled people</b><span class="vi">Quầy chính còn thiếu level 3: chọn FT rồi PT giỏi nhất (3 &gt; 2 &gt; 1), trong số người cần của giờ đó</span><span class="en">Key stations still lacking level 3: the best FT, then PT (3 &gt; 2 &gt; 1), within the hour's headcount</span></li>
       <li><b class="vi">Xếp FT</b><b class="en">Place FT</b><span class="vi">Vào khung 8 tiếng đang thiếu người nhất</span><span class="en">Into the 8-hour window that needs people most</span></li>
-      <li><b class="vi">Xếp PT</b><b class="en">Place PT</b><span class="vi">Mở/đóng cửa, rồi lấp giờ thiếu</span><span class="en">Opening/closing, then the gaps</span></li>
+      <li><b class="vi">Xếp PT</b><b class="en">Place PT</b><span class="vi">Mở/đóng cửa, rồi lấp giờ thiếu (người giỏi quầy đang thiếu được chọn trước)</span><span class="en">Opening/closing, then the gaps (whoever fills a weak station goes first)</span></li>
       <li><b class="vi">Tinh chỉnh</b><b class="en">Fine-tune</b><span class="vi">Cắt, dời ca PT dư; chia giờ đều cho PT</span><span class="en">Trim or move extra PT shifts; even out PT hours</span></li>
       <li><b class="vi">Kiểm tra</b><b class="en">Check</b><span class="vi">Soát lại mọi quy tắc và chấm điểm lịch</span><span class="en">Recheck every rule and grade the roster</span></li>
     </ol>
@@ -307,8 +310,8 @@ footer .wrap { padding-block: 18px 40px; color: var(--muted); font-size: 14px; }
   <section class="ch" id="skill"><div class="wrap">
     <div class="kicker">03</div>
     <h2><span class="vi">Ưu tiên skill trong ca</span><span class="en">Skill priority in each shift</span></h2>
-    <p class="lead vi">Dựa trên Proficiency Chart của cửa hàng (level 1 – 3 cho 6 quầy). Hệ thống kiểm tra và cảnh báo, không tự đổi ca.</p>
-    <p class="lead en">Based on the store's Proficiency Chart (level 1 – 3 for 6 stations). The system checks and warns; it does not change shifts by itself.</p>
+    <p class="lead vi">Dựa trên Proficiency Chart của cửa hàng (level 1 – 3 cho 6 quầy). Hệ thống dùng skill ngay khi xếp ca (sau quản lý ca), nhưng TCPH vẫn đứng trước: skill chỉ quyết định ai làm, không thêm người. Cửa hàng chưa nhập Proficiency thì chỉ kiểm tra và cảnh báo.</p>
+    <p class="lead en">Based on the store's Proficiency Chart (level 1 – 3 for 6 stations). The system uses skills while building the roster (right after the shift managers), but TCPH still comes first: skills only decide who works, never add people. Stores without a Proficiency Chart get checks and warnings only.</p>
 
     <div class="stations">
       <span class="st m"><i>1</i>Cashier</span><span class="st m"><i>2</i>Topping</span><span class="st m"><i>3</i>Presenter</span>
@@ -343,12 +346,12 @@ footer .wrap { padding-block: 18px 40px; color: var(--muted); font-size: 14px; }
         <ul class="vi">
           <li>Quầy bắt buộc chỉ có người <b>level 1</b> → cảnh báo <b>"Thiếu skill"</b> trên lịch, lịch thành "Cần chú ý"</li>
           <li>Chỉ có người <b>level 2</b> → ghi chú, không tính là cảnh báo</li>
-          <li>SM xử lý bằng cách đổi người trong ca, hoặc đào tạo thêm</li>
+          <li>Còn cảnh báo nghĩa là không có người giỏi rảnh mà vẫn giữ được TCPH: SM đổi người trong ca, hoặc đào tạo thêm</li>
         </ul>
         <ul class="en">
           <li>A mandatory station has only a <b>level 1</b> person → <b>"Thiếu skill"</b> (skill gap) warning on the roster, graded "Cần chú ý"</li>
           <li>Only a <b>level 2</b> person → a note, not a warning</li>
-          <li>The SM fixes it by swapping people in the shift, or by training</li>
+          <li>A remaining warning means no skilled person was free without breaking TCPH: the SM swaps people in the shift, or trains</li>
         </ul>
       </div>
     </div>

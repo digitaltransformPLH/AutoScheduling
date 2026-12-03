@@ -55,6 +55,7 @@ dim_employee + busy (availability) ──┘            │
 | 12-Nov-2026 | `forecast_tc_hourly` is a DB table (system source), removed from the manual input list; `ops_input` renamed to **`ops_store_config`** | Sections 2, 2.1 |
 | 13-Nov-2026 | Slot status **OVERSTAFF only when scheduled > required_staff** (whole people); fractional overstaff stays an efficiency metric | Section 5.3 |
 | 13-Nov-2026 | **Use forecast only inside opening hours**; TC outside them is ignored (INFO for audit, no warning) | Section 5.1 |
+| 03-Dec-2026 | **Skill (Proficiency Chart) is used while scheduling**, right after the manager open / close / MOD shifts: managers that fill a station without a level-3 person first, then a skill-fill step, levels 3 > 2 > 1. **Band first**: skill only decides who works within the required headcount, never more people or a worse TCPH band. Store without a chart: skill check only (as on 30-Nov) | Sections 6.3, 6.4 |
 
 ---
 
@@ -276,7 +277,8 @@ H14 (peak coverage hard rule) was removed with the return to band-first [DECISIO
 
 ```python
 # DEFAULT (TCPH_PRIORITY = "band_first")  [DECISION 12-Nov-2026] = demo
-score = 1e8*tcph_out_of_band**2 + 1e6*manager_gap**2 + 1e4*close_gap \
+score = 1e8*tcph_out_of_band**2 + 1e6*manager_gap**2 \
+      + 1e5*skill_gap_lv1 + 3e4*skill_gap_lv2 + 1e4*close_gap \
       + 1e4*dist_to_band_center**2 + 1e3*staff_gap**2 + 1e3*overtime**2 \
       + 250*evening_gap + 25*overstaff + 25*daypart_imbalance \
       + 10*unused_available + 2*short_pt_shifts
@@ -288,21 +290,27 @@ score = 1e8*manager_gap**2 + 1e7*peak_staff_gap**2 + 1e6*(open_gap + close_gap) 
       + 10*unused_available + 2*short_pt_shifts + w_fair*pt_hours_variance
 ```
 
+`skill_gap_lv1 / lv2` [DECISION 03-Dec-2026]: per operating hour, the mandatory stations for the hour's **required**
+headcount (>= 6 -> all six, else Cashier > Topping > Presenter) without a level-3 person after the best placement of the
+people on the floor (MOD included; no level or unstaffed station = level 1). A move's skill gain is not counted when
+the move worsens the TCPH band or puts more people on the floor than required. Without a store chart the terms are 0.
+
 ### 6.4 v0 — greedy pipeline (order matters, band-first = demo)
 
 Before step 1: run the pre-flight (6.0).
 
 1. Assign weekly OFF days (managers first, lowest-demand days, max 1 manager OFF/day; forced OFF from busy). AL days are placed on working days, never on the OFF.
-2. Lock manager open + close shifts per day (H10); add MOD gap-fill shifts (4.4); pair Training managers (H12).
+2. Lock manager open + close shifts per day (H10); add MOD gap-fill shifts (4.4); pair Training managers (H12). Among valid managers the one who fills a station without a level-3 person comes first (then S06 rank / hours).
+2b. **Skill fill** [DECISION 03-Dec-2026]: while a mandatory station is below level 3, add the shift that lowers the skill term most: FT first (only picks their 8h window), then PT whose shift stays within the required headcount of every hour and does not worsen the TCPH band (counting the FT still to place). Not locked: later steps may drop it for the band.
 3. Place remaining FT 8h shifts on the best 8h window: score = manager_gap × 160 + labor_gap × 100 + peak × 20 − overstaff × 30.
 4. Fill remaining open/close headcount with PT (4–8h anchored at setup_start / clean_end; side with larger gap first).
-5. Fill coverage gaps with PT: new shifts for lowest-hour PT first, then extend existing PT shifts (evening weight 1.25).
+5. Fill coverage gaps with PT: new shifts for lowest-hour PT first (with a chart: the PT that closes the most skill gap first), then extend existing PT shifts (evening weight 1.25).
 6. Balance PT hours within the day (swap/shift without creating gaps).
 7. Efficiency pass on non-locked PT only: shorten 1h → remove shift → move ±1h; accept if objective improves.
 8. Daily KPI feedback loop (TCPH + coverage).
 9. Weekly TCPH band check and roster completion.
 10. Evening coverage repair (S08).
-11. Weekly PT fairness swaps (S07).
+11. Weekly PT fairness swaps (S07), never a swap that opens a skill gap.
 12. Hard repair: ≥ 2 staff every slot (H13).
 13. Fill special PT (Training/NSO) 4h shifts toward 5 days / 20h.
 14. Run validation (Section 8).

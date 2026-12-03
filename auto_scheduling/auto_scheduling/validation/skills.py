@@ -1,5 +1,6 @@
-"""Skill check from the store's Proficiency Chart [DECISION 30-Nov-2026, Thanh] — check + warnings only, the
-roster is not changed.
+"""Skill check from the store's Proficiency Chart [DECISION 30-Nov-2026, Thanh]: warnings on the final roster.
+Since 03-Dec-2026 the optimizer also uses the same rules while scheduling (optimizer.skill: step 4 + objective term);
+this module stays the final check.
 
 Six stations. For every operating hour with n people on the floor (managers / MOD included):
 * n >= 6: all six stations must be staffed;
@@ -68,6 +69,29 @@ def assign_people(levels: list[dict[str, int]], n_required: int) -> dict[str, tu
     return out
 
 
+def has_chart(emps, proficiency: dict[str, dict[str, int]] | None) -> bool:
+    """Only the store's own employees decide whether the store has a chart (a borrowed employee brings the chart of
+    their home store, which alone would flag every other employee as level 1)."""
+    return bool(proficiency) and any(e.employee_id in proficiency for e in emps if not e.is_borrowed)
+
+
+def station_gaps(levels: list[dict[str, int]], n_people: int) -> tuple[int, int]:
+    """Mandatory stations for n_people (required_stations) without a level-3 person after the best placement of
+    `levels`; an unstaffed station counts as level 1. -> (stations at level 1, stations at level 2)."""
+    req = required_stations(n_people)
+    if not req:
+        return 0, 0
+    placed = assign_people(levels, len(req))
+    lv1 = lv2 = 0
+    for s in req:
+        lv = placed[s][0] if placed[s] else 1
+        if lv <= 1:
+            lv1 += 1
+        elif lv < TARGET_LEVEL:
+            lv2 += 1
+    return lv1, lv2
+
+
 @dataclass
 class SkillResult:
     notes: dict[tuple[date, int], str | None] = field(default_factory=dict)   # (date, hour) -> "Cashier lv1, ..." (gaps only)
@@ -110,9 +134,7 @@ def evaluate_skills(roster, proficiency: dict[str, dict[str, int]] | None, issue
     if proficiency is None:
         return res
     emps = roster.emps
-    # only the store's own employees decide whether the store has a chart (a borrowed employee brings the chart of
-    # their home store, which alone would flag every other employee as level 1)
-    if not any(e.employee_id in proficiency for e in emps.values() if not e.is_borrowed):
+    if not has_chart(emps.values(), proficiency):
         issues.info("SKILL_DATA_MISSING", "Chưa có Proficiency Chart cho nhân viên của store: bỏ qua kiểm tra skill")
         return res
     unassessed = sorted(e.name for e in emps.values() if e.employee_id not in proficiency)

@@ -85,3 +85,74 @@ def test_borrowed_employee_chart_alone_does_not_trigger_check(cfg):
     log = IssueLog()
     res = evaluate_skills(r, {"B1": dict(ALL3)}, log)
     assert not res.checked and "SKILL_DATA_MISSING" in log.codes("INFO")
+
+
+# ------------------------------------------------------------------ skill while scheduling [DECISION 03-Dec-2026]
+def test_station_gaps_unstaffed_counts_as_level1():
+    from auto_scheduling.validation.skills import station_gaps
+    assert station_gaps([ALL3, ALL3], 2) == (0, 0)
+    assert station_gaps([{"CASHIER": 2}], 2) == (1, 1)            # Cashier lv2, Topping unstaffed (lv1)
+    assert station_gaps([], 0) == (0, 0)
+
+
+def _run(cfg, prof):
+    from auto_scheduling.validation.rules import validate_roster
+    swi, issues = make_swi(cfg, team_a())
+    swi.proficiency = prof
+    r = optimise(swi, build_templates(swi.calendar, swi.shift_codes, cfg, issues), cfg, issues)
+    validate_roster(r, swi.shift_codes, cfg, issues)
+    return swi, r, issues
+
+
+def _cashier_only_pt3():
+    prof = {e.employee_id: dict(ALL3) for e in team_a()}
+    for e in prof:
+        if e != "PT3":
+            prof[e]["CASHIER"] = 1                     # only PT3 runs the Cashier at level 3
+    return prof
+
+
+def test_optimizer_uses_the_chart_band_first(cfg):
+    prof = _cashier_only_pt3()
+    _, base, _ = _run(cfg, None)                       # no chart: skill ignored while scheduling
+    swi, r, issues = _run(cfg, prof)
+    assert "SKILL" in {t for s in r.all_shifts() for t in s.tags}
+    assert evaluate_skills(r, prof, IssueLog()).coverage_pct > evaluate_skills(base, prof, IssueLog()).coverage_pct
+    assert not issues.codes("CRITICAL")
+    for e in r.emps.values():                          # FT / managers: still 6 days x 8h, skill only picks the window
+        if e.is_fixed:
+            sh = [s for s in r.all_shifts() if s.employee_id == e.employee_id]
+            assert len(sh) + len(r.al.get(e.employee_id, ())) == 6 and all(s.hours == 8 for s in sh)
+    band = [i for i in issues if i.code == "TCPH_OUT_OF_BAND"]
+    _, _, base_issues = _run(cfg, None)
+    assert len(band) <= len([i for i in base_issues if i.code == "TCPH_OUT_OF_BAND"])
+
+
+def test_optimizer_without_store_chart_is_unchanged(cfg):
+    _, base, _ = _run(cfg, None)
+    for prof in ({}, {"OTHER": dict(ALL3)}):           # empty chart / chart of nobody in the store
+        _, r, _ = _run(cfg, prof)
+        assert [(s.employee_id, s.date, s.start_min, s.end_min) for s in r.all_shifts()] == \
+               [(s.employee_id, s.date, s.start_min, s.end_min) for s in base.all_shifts()]
+
+
+def test_skill_gain_needs_band_and_headcount(cfg):
+    """Objective.delta drops a skill gain that puts more people on the floor than required."""
+    from auto_scheduling.optimizer.greedy import GreedyScheduler
+    prof = _cashier_only_pt3()
+    swi, issues = make_swi(cfg, team_a())
+    swi.proficiency = prof
+    g = GreedyScheduler(swi, build_templates(swi.calendar, swi.shift_codes, cfg, issues), cfg, issues)
+    r, d = g.r, g.r.open_dates[0]
+    dem = g.demand[d]
+    h = dem.hours[0]
+    s, e = h * 60, h * 60 + 4 * 60
+    # fill the first hours up to the required headcount with weak cashiers, then PT3 is one person too many
+    for emp in ("PT1", "PT2", "PT4", "FT1", "FT2", "SS", "ASM", "SM")[:dem.required[h]]:
+        r.add(emp, d, s, e + 4 * 60 if r.emps[emp].is_fixed else e)
+    extra = [r.make_shift("PT3", d, s, e)]
+    gain = -g.obj.skill_delta(d, extra)
+    assert gain > 0                                               # PT3 would close the Cashier gap ...
+    assert g.obj.day(d, extra).excess > g.obj.day(d).excess       # ... as one person more than required
+    raw = g.obj.day(d, extra).total - g.obj.day(d).total
+    assert abs(g.obj.delta(d, extra) - (raw + gain)) < 1e-6        # ... so the gain is dropped

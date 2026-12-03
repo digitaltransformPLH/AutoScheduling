@@ -48,9 +48,12 @@ User: Thanh (OPS, Phúc Long). Trả lời bằng tiếng Việt, giữ thuật 
   (`dryRun` = chỉ kiểm tra, `edit.apply_edits` + `check_roster`: H01–H17, skill, thiếu người, TCPH ngày/tuần; vi phạm mới so với
   lịch đang lưu) → user "Lưu xuống hệ thống" (vi phạm không chặn lưu) → ghi 1 lần, IsManual + `schedule_edit_log`.
   Chỉ sửa ngày sau hôm nay (giờ VN; chặn cả ở UI và `refuse_past_days`, kể cả khi bật back-test).
-- Skill (Proficiency Chart, 6 quầy, bảng `dbo.employee_proficiency` do migration 0006 tạo, SM import trang "Kỹ năng nhân viên"): engine chỉ kiểm tra +
-  cảnh báo, không đổi lịch. Mỗi giờ: ≥ 6 người → đủ 6 quầy; < 6 → Cashier > Topping > Presenter; mỗi người 1 quầy (MOD tính),
+- Skill (Proficiency Chart, 6 quầy, bảng `dbo.employee_proficiency` do migration 0006 tạo, SM import trang "Kỹ năng nhân viên").
+  Mỗi giờ: ≥ 6 người → đủ 6 quầy; < 6 → Cashier > Topping > Presenter; mỗi người 1 quầy (MOD tính),
   ưu tiên level 3 > 2 > 1, chưa đánh giá = level 1. Thiếu level 3: level 1 → WARNING `SKILL_GAP`, level 2 → INFO.
+  Từ 03/12 engine dùng skill khi xếp (`optimizer/skill.py`): sau ca mở/đóng + MOD (chọn quản lý lấp quầy thiếu level 3) có bước
+  lấp skill (FT chọn khung, PT trong số người cần), điểm phạt skill dưới band + MOD; **band trước**: skill chỉ đổi ai làm, không
+  thêm người / làm xấu band. Store chưa có chart → chỉ kiểm tra như cũ.
 - Chi phí nhân sự ước tính (chỉ hiển thị, engine không tối ưu theo chi phí): `sched.labor_cost_rate` (migration 0009), nạp bằng
   `labor-rates --sap-file …` từ SAP ACDOCA TK 641170* theo tháng (Databricks `udp_plh_pro.udp_staging_silver.saps4plh_acdoca`,
   khử trùng lặp snapshot, VND = hsl × 100). FT/QL = bình quân chuỗi / người / 26 ngày, tính theo ngày đi làm + ngày phép; PT = giờ ×
