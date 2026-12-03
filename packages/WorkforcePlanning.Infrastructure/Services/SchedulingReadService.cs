@@ -334,12 +334,17 @@ public class SchedulingReadService : ISchedulingReadService
         static string Key(object? d) => SchedulingValueFormatter.DateToString(d) ?? "";
 
         var sched = (await conn.QueryAsync(new CommandDefinition(
-            "SELECT WeekStart, WeeklyTcph, LaborHours, NsoHours, ForecastTc, TcphTarget, Status, EstLaborCost, EstLaborCostPct, StaffCoveragePct "
+            "SELECT WeekStart, WeeklyTcph, LaborHours, NsoHours, ForecastTc, TcphTarget, Status, EstLaborCost, EstLaborCostPct, StaffCoveragePct, EstRevenue "
             + "FROM sched.vw_schedule_week "
             + "WHERE StoreCode = @s AND WeekStart BETWEEN @a AND @b", p, cancellationToken: cancellationToken)))
             .ToDictionary(r => Key(r.WeekStart));
         var band = (await conn.QueryAsync(new CommandDefinition(
-            "SELECT WeekStart, SUM(TargetHoursMin) AS HMin, SUM(TargetHoursMax) AS HMax, SUM(RegularHours) AS Reg, SUM(TrainingHours) AS Train "
+            "SELECT WeekStart, SUM(TargetHoursMin) AS HMin, SUM(TargetHoursMax) AS HMax, SUM(RegularHours) AS Reg, SUM(TrainingHours) AS Train, "
+            // weekday (Mon-Fri) / weekend (Sat-Sun) TC and Regular + Training hours -> TCPH split (1900-01-01 was a Monday)
+            + "SUM(CASE WHEN DATEDIFF(day, '19000101', WorkDate) % 7 < 5 THEN ForecastTc END) AS WdTc, "
+            + "SUM(CASE WHEN DATEDIFF(day, '19000101', WorkDate) % 7 < 5 THEN ISNULL(RegularHours, 0) + ISNULL(TrainingHours, 0) END) AS WdH, "
+            + "SUM(CASE WHEN DATEDIFF(day, '19000101', WorkDate) % 7 >= 5 THEN ForecastTc END) AS WeTc, "
+            + "SUM(CASE WHEN DATEDIFF(day, '19000101', WorkDate) % 7 >= 5 THEN ISNULL(RegularHours, 0) + ISNULL(TrainingHours, 0) END) AS WeH "
             + "FROM sched.vw_schedule_daily "
             + "WHERE StoreCode = @s AND WeekStart BETWEEN @a AND @b GROUP BY WeekStart", p, cancellationToken: cancellationToken)))
             .ToDictionary(r => Key(r.WeekStart));
@@ -360,6 +365,15 @@ public class SchedulingReadService : ISchedulingReadService
         var col = (await conn.QueryAsync(new CommandDefinition(
             ActualColByWeek + " WHERE StoreCode = @s AND WorkDate BETWEEN @a AND @bEnd GROUP BY StoreCode, " + MondayOf,
             p, cancellationToken: cancellationToken))).ToDictionary(r => Key(r.WeekStart));
+        // actual net sales per week (Databricks bills, sched.actual_sales_daily, migration 0016)
+        var sales = (await conn.QueryAsync(new CommandDefinition(
+            """
+            SELECT DATEADD(day, -(DATEDIFF(day, '19000101', BusinessDate) % 7), BusinessDate) AS WeekStart,
+                   SUM(NetSales) AS Sales, COUNT(*) AS Days
+            FROM sched.vw_actual_sales_daily
+            WHERE StoreCode = @s AND BusinessDate BETWEEN @a AND @bEnd
+            GROUP BY DATEADD(day, -(DATEDIFF(day, '19000101', BusinessDate) % 7), BusinessDate)
+            """, p, cancellationToken: cancellationToken))).ToDictionary(r => Key(r.WeekStart));
 
         // forecast of weeks without a schedule: latest run, opening hours of the store only (as the engine does)
         var hours = await conn.QuerySingleOrDefaultAsync(new CommandDefinition(
@@ -394,8 +408,9 @@ public class SchedulingReadService : ISchedulingReadService
             actual.TryGetValue(k, out var ac);
             forecast.TryGetValue(k, out var fc);
             col.TryGetValue(k, out var cl);
+            sales.TryGetValue(k, out var sa);
             var scheduled = sc is not null && (string?)sc.Status == "Nháp";
-            if (!scheduled && ac is null && fc is null && cl is null) continue;
+            if (!scheduled && ac is null && fc is null && cl is null && sa is null) continue;
             if (wk > weekStart && !scheduled && fc is null) continue;     // future weeks: only with a schedule / forecast
             var t = new WeekTrendDto
             {
@@ -416,10 +431,21 @@ public class SchedulingReadService : ISchedulingReadService
                 EstLaborCost = scheduled ? SchedulingValueFormatter.ToDouble(sc!.EstLaborCost) : null,
                 EstLaborCostPct = scheduled ? SchedulingValueFormatter.ToDouble(sc!.EstLaborCostPct) : null,
                 StaffCoveragePct = scheduled ? SchedulingValueFormatter.ToDouble(sc!.StaffCoveragePct) : null,
+                EstRevenue = scheduled ? SchedulingValueFormatter.ToDouble(sc!.EstRevenue) : null,
+                ActualSales = sa is null ? null : SchedulingValueFormatter.ToDouble(sa.Sales),
+                SalesDays = sa is null ? 0 : SchedulingValueFormatter.ToInt(sa.Days),
                 ScheduledStores = scheduled ? 1 : 0,
                 StoreCount = 1
             };
             t.ScheduledForecastTc = scheduled ? t.ForecastTc : null;
+            if (scheduled && bd is not null)
+            {
+                static double? Ratio(object? tc, object? h) =>
+                    SchedulingValueFormatter.ToDouble(h) is double hh && hh > 0 && SchedulingValueFormatter.ToDouble(tc) is double c
+                        ? Math.Round(c / hh, 2) : null;
+                t.WeekdayTcph = Ratio(bd.WdTc, bd.WdH);
+                t.WeekendTcph = Ratio(bd.WeTc, bd.WeH);
+            }
             SetActualCol(t, cl);
             if (t.TcphTarget is { } tt)
             {
@@ -523,7 +549,8 @@ public class SchedulingReadService : ISchedulingReadService
                 """, p, cancellationToken: cancellationToken)))
             .ToDictionary(sk);
         var slots = (await conn.QueryAsync(new CommandDefinition(
-                "SELECT StoreCode, WeekStart, COUNT(*) AS Slots FROM sched.vw_schedule_hourly "
+                "SELECT StoreCode, WeekStart, COUNT(*) AS Slots, SUM(CASE WHEN MissingStaff > 0 THEN 1 ELSE 0 END) AS GapSlots "
+                + "FROM sched.vw_schedule_hourly "
                 + "WHERE StoreCode IN @c AND WeekStart BETWEEN @a AND @w GROUP BY StoreCode, WeekStart",
                 p, cancellationToken: cancellationToken)))
             .ToDictionary(sk);
@@ -633,6 +660,7 @@ public class SchedulingReadService : ISchedulingReadService
                 row.EstRevenue = D(sc.EstRevenue);
                 row.EstLaborCostPct = D(sc.EstLaborCostPct);
                 row.Slots = sl is null ? 0 : I(sl.Slots);
+                row.StaffGapSlots = sl is null ? 0 : I(sl.GapSlots);
                 if (dy is not null)
                 {
                     row.OpenDays = I(dy.OpenDays);

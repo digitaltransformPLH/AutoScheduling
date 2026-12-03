@@ -9,6 +9,9 @@ import type { RosterDay, ShiftEditRequest } from '../../api/client'
 import { ddmm, fmt, toMin } from '../../lib/format'
 import { spanHours } from '../../lib/rosterBoard'
 import type { BoardRow } from './BoardTable'
+import { useI18n } from '../../../../shared/i18n/I18nContext'
+
+type T = ReturnType<typeof useI18n>['t']
 
 type Props = {
   open: boolean
@@ -36,16 +39,16 @@ const LOCKED: Record<string, string> = {
 }
 
 const MAX_SHIFT_H = 8
-const t = (v?: string | null) => (v ? dayjs(`2000-01-01T${v}`) : null)
+const tm = (v?: string | null) => (v ? dayjs(`2000-01-01T${v}`) : null)
 
 /** Quick checks while typing (the full rule check runs on "Xác nhận"). */
-function hints(row: BoardRow, s: string | null, e: string | null, hours: number, opening?: string | null, closing?: string | null) {
+function hints(t: T, row: BoardRow, s: string | null, e: string | null, hours: number, opening?: string | null, closing?: string | null) {
   const out: string[] = []
   if (!s || !e) return out
   const fixed = row.type === 'FT' || row.group === 'manager'
-  if (hours > MAX_SHIFT_H) out.push(`Ca ${fmt(hours, 1)}h vượt tối đa ${MAX_SHIFT_H}h.`)
-  if (fixed && hours !== 8 && hours <= MAX_SHIFT_H) out.push('FT / quản lý phải làm đúng 8h.')
-  if (!fixed && (hours < 4 || !Number.isInteger(hours))) out.push('PT phải làm 4–8 giờ chẵn.')
+  if (hours > MAX_SHIFT_H) out.push(t('Ca {h}h vượt tối đa {max}h.', { h: fmt(hours, 1), max: MAX_SHIFT_H }))
+  if (fixed && hours !== 8 && hours <= MAX_SHIFT_H) out.push(t('FT / quản lý phải làm đúng 8h.'))
+  if (!fixed && (hours < 4 || !Number.isInteger(hours))) out.push(t('PT phải làm 4–8 giờ chẵn.'))
   if (opening && closing) {
     const o = toMin(opening)
     const c = toMin(closing) || 24 * 60
@@ -53,13 +56,14 @@ function hints(row: BoardRow, s: string | null, e: string | null, hours: number,
     let b = toMin(e)
     if (b <= a) b += 24 * 60
     // 30' setup before opening / clean-up after closing are allowed
-    if (c > o && (a < o - 30 || b > c + 30)) out.push(`Ca nằm ngoài giờ mở cửa ${opening}–${closing}.`)
+    if (c > o && (a < o - 30 || b > c + 30)) out.push(t('Ca nằm ngoài giờ mở cửa {open}–{close}.', { open: opening, close: closing }))
   }
   return out
 }
 
 export function ShiftEditModal({ open, onClose, row, date, weekday, opening, closing, presets, canEdit, onDraft, onDiscard, hasDraft,
   lockedReason }: Props) {
+  const { t } = useI18n()
   const day: RosterDay | undefined = row && date ? row.days[date] : undefined
   const isWork = day?.dayType === 'Làm'
   const locked = lockedReason
@@ -70,8 +74,8 @@ export function ShiftEditModal({ open, onClose, row, date, weekday, opening, clo
 
   useEffect(() => {
     if (!open) return
-    setStart(t(isWork ? day?.startTime : presets[0]?.start ?? '08:00'))
-    setEnd(t(isWork ? day?.endTime : presets[0]?.end ?? '16:00'))
+    setStart(tm(isWork ? day?.startTime : presets[0]?.start ?? '08:00'))
+    setEnd(tm(isWork ? day?.endTime : presets[0]?.end ?? '16:00'))
     setNote(day?.isManual ? day.note ?? '' : '')
   }, [open, day, isWork, presets])
 
@@ -80,7 +84,7 @@ export function ShiftEditModal({ open, onClose, row, date, weekday, opening, clo
   const hours = spanHours(s, e)
   const changed = !isWork || s !== day?.startTime || e !== day?.endTime || (note || '') !== ((day?.isManual && day.note) || '')
   const valid = !!s && !!e && hours >= 1 && hours <= 12
-  const warn = row && !locked ? hints(row, s, e, hours, opening, closing) : []
+  const warn = row && !locked ? hints(t, row, s, e, hours, opening, closing) : []
 
   // bar across the opening hours: where the shift sits in the day
   const bar = useMemo(() => {
@@ -104,24 +108,24 @@ export function ShiftEditModal({ open, onClose, row, date, weekday, opening, clo
   if (!row || !date) return null
   return (
     <Modal open={open} onCancel={onClose} width={620} destroyOnHidden
-      title={<span>Chỉnh ca của <b>{row.name}</b> · {weekday} {ddmm(date)}</span>}
+      title={<span>{t('Chỉnh ca của')} <b>{row.name}</b> · {weekday} {ddmm(date)}</span>}
       footer={
         <Space style={{ width: '100%', justifyContent: 'space-between' }}>
           <Space>
             {isWork && canEdit && !locked && (
-              <Button danger icon={<DeleteOutlined />} onClick={() => keep('off')}>Xóa ca</Button>
+              <Button danger icon={<DeleteOutlined />} onClick={() => keep('off')}>{t('Xóa ca')}</Button>
             )}
             {hasDraft && (
-              <Tooltip title="Bỏ thay đổi chưa lưu của ô này, trở về ca đang lưu">
-                <Button icon={<RollbackOutlined />} onClick={() => { onDiscard(); onClose() }}>Bỏ thay đổi</Button>
+              <Tooltip title={t('Bỏ thay đổi chưa lưu của ô này, trở về ca đang lưu')}>
+                <Button icon={<RollbackOutlined />} onClick={() => { onDiscard(); onClose() }}>{t('Bỏ thay đổi')}</Button>
               </Tooltip>
             )}
           </Space>
           <Space>
-            <Button onClick={onClose}>Đóng</Button>
+            <Button onClick={onClose}>{t('Đóng')}</Button>
             {canEdit && !locked && (
               <Button type="primary" icon={<SaveOutlined />} disabled={!valid || !changed} onClick={() => keep('set')}>
-                {isWork ? 'Lưu tạm' : 'Thêm ca (tạm)'}
+                {isWork ? t('Lưu tạm') : t('Thêm ca (tạm)')}
               </Button>
             )}
           </Space>
@@ -129,35 +133,35 @@ export function ShiftEditModal({ open, onClose, row, date, weekday, opening, clo
       }>
       <div className="rb-edit">
         <div className="rb-edit-meta">
-          {row.position} · {row.type}{row.laborGroup !== 'Regular' ? ` · ${row.laborGroup}` : ''} · mã {row.id}
+          {row.position} · {row.type}{row.laborGroup !== 'Regular' ? ` · ${row.laborGroup}` : ''} · {t('mã {id}', { id: row.id })}
           {day && (
             <span className="rb-edit-now">
-              {day.isDraft ? 'Đang sửa (chưa lưu)' : 'Hiện tại'}: {isWork ? `${day.startTime} - ${day.endTime}${day.shiftCode ? ` (mã ${day.shiftCode})` : ''}` : day.offReason ?? day.dayType}
+              {day.isDraft ? t('Đang sửa (chưa lưu)') : t('Hiện tại')}: {isWork ? `${day.startTime} - ${day.endTime}${day.shiftCode ? ` (${t('mã {id}', { id: day.shiftCode })})` : ''}` : t(day.offReason ?? day.dayType)}
             </span>
           )}
         </div>
-        {locked && <Alert type="info" showIcon message={locked} />}
-        {!canEdit && <Alert type="warning" showIcon message="Tài khoản chưa có quyền sửa lịch (Action.Publish.Schedule)." />}
+        {locked && <Alert type="info" showIcon message={t(locked)} />}
+        {!canEdit && <Alert type="warning" showIcon message={t('Tài khoản chưa có quyền sửa lịch (Action.Publish.Schedule).')} />}
         {!locked && (
           <>
             <div className="rb-edit-times">
-              <div className="field"><label>Bắt đầu</label>
+              <div className="field"><label>{t('Bắt đầu')}</label>
                 <TimePicker value={start} onChange={setStart} format="HH:mm" minuteStep={15} needConfirm={false} disabled={!canEdit} allowClear={false} />
               </div>
               <span className="rb-edit-dash">–</span>
-              <div className="field"><label>Kết thúc</label>
+              <div className="field"><label>{t('Kết thúc')}</label>
                 <TimePicker value={end} onChange={setEnd} format="HH:mm" minuteStep={15} needConfirm={false} disabled={!canEdit} allowClear={false} />
               </div>
               <div className={`rb-edit-dur ${hours > MAX_SHIFT_H ? 'warn' : ''}`}><b>{fmt(hours, 1)}h</b>
-                <span>{hours < 1 || hours > 12 ? 'ca phải 1–12h' : 'giờ công'}</span></div>
+                <span>{hours < 1 || hours > 12 ? t('ca phải 1–12h') : t('giờ công')}</span></div>
             </div>
             {presets.length > 0 && canEdit && (
               <div className="rb-edit-presets">
-                <span>Ca đang dùng trong tuần:</span>
+                <span>{t('Ca đang dùng trong tuần:')}</span>
                 {presets.slice(0, 10).map((p) => (
-                  <Tooltip key={`${p.start}-${p.end}`} title={`${p.n} ca trong tuần`}>
+                  <Tooltip key={`${p.start}-${p.end}`} title={t('{n} ca trong tuần', { n: p.n })}>
                     <button type="button" className={`rb-preset ${s === p.start && e === p.end ? 'on' : ''}`}
-                      onClick={() => { setStart(t(p.start)); setEnd(t(p.end)) }}>{p.start} - {p.end}</button>
+                      onClick={() => { setStart(tm(p.start)); setEnd(tm(p.end)) }}>{p.start} - {p.end}</button>
                   </Tooltip>
                 ))}
               </div>
@@ -165,26 +169,25 @@ export function ShiftEditModal({ open, onClose, row, date, weekday, opening, clo
             {bar && (
               <div className="rb-edit-bar">
                 <div className="rb-edit-track"><div className="rb-edit-fill" style={{ left: `${bar.left}%`, width: `${bar.width}%` }} /></div>
-                <div className="rb-edit-axis"><span>{opening ?? '06:00'}</span><span>Giờ mở cửa</span><span>{closing ?? '23:00'}</span></div>
+                <div className="rb-edit-axis"><span>{opening ?? '06:00'}</span><span>{t('Giờ mở cửa')}</span><span>{closing ?? '23:00'}</span></div>
               </div>
             )}
             {warn.length > 0 && canEdit && (
-              <Alert type="warning" showIcon style={{ marginTop: 10 }} message="Ca này đang vi phạm ràng buộc"
+              <Alert type="warning" showIcon style={{ marginTop: 10 }} message={t('Ca này đang vi phạm ràng buộc')}
                 description={<ul style={{ paddingLeft: 18, margin: 0 }}>{warn.map((w) => <li key={w}>{w}</li>)}</ul>} />
             )}
             <div className="field" style={{ marginTop: 10 }}>
-              <label>Ghi chú</label>
+              <label>{t('Ghi chú')}</label>
               <Input.TextArea value={note} onChange={(ev) => setNote(ev.target.value)} maxLength={200} showCount rows={2} disabled={!canEdit}
-                placeholder="vd: đổi ca theo yêu cầu nhân viên" />
+                placeholder={t('vd: đổi ca theo yêu cầu nhân viên')} />
             </div>
           </>
         )}
         {day?.isManual && !day.isDraft && (
-          <div className="rb-edit-foot">Sửa tay bởi {day.editedBy ?? '?'}{day.editedAt ? ` lúc ${day.editedAt.slice(11, 16)} ${ddmm(day.editedAt.slice(0, 10))}` : ''}</div>
+          <div className="rb-edit-foot">{t('Sửa tay bởi {by}', { by: day.editedBy ?? '?' })}{day.editedAt ? ` ${t('lúc {time} {date}', { time: day.editedAt.slice(11, 16), date: ddmm(day.editedAt.slice(0, 10)) })}` : ''}</div>
         )}
         <div className="rb-edit-foot">
-          "Lưu tạm" chỉ giữ thay đổi trên trang. Sửa xong các ca, bấm <b>Xác nhận</b> để kiểm tra ràng buộc (giờ ca, mở / đóng cửa, quản lý,
-          số người tối thiểu, kỹ năng, TCPH, giờ công tuần…) rồi lưu xuống hệ thống một lần.
+          {t('"Lưu tạm" chỉ giữ thay đổi trên trang. Sửa xong các ca, bấm')} <b>{t('Xác nhận')}</b> {t('để kiểm tra ràng buộc (giờ ca, mở / đóng cửa, quản lý, số người tối thiểu, kỹ năng, TCPH, giờ công tuần…) rồi lưu xuống hệ thống một lần.')}
         </div>
       </div>
     </Modal>

@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using WorkforcePlanning.Application.DTOs;
 using WorkforcePlanning.Application.Interfaces;
+using WorkforcePlanning.Domain.Constants;
 using WorkforcePlanning.Domain.Entities;
 using WorkforcePlanning.Infrastructure.Persistence;
 
@@ -309,10 +310,16 @@ public class RoleAdminService : IRoleAdminService
 
     public async Task<List<PermissionDto>> ListPermissionsAsync(CancellationToken cancellationToken = default)
     {
-        return await _db.Permissions.AsNoTracking()
-            .OrderBy(p => p.Id)
+        // Catalog order (grouped by menu on the Roles page); obsolete permissions are hidden.
+        var order = PermissionCodes.Catalog.Select((c, i) => (c.Code, i))
+            .ToDictionary(x => x.Code, x => x.i, StringComparer.OrdinalIgnoreCase);
+        var rows = await _db.Permissions.AsNoTracking()
             .Select(p => new PermissionDto { Id = p.Id, Code = p.Code, Name = p.Name })
             .ToListAsync(cancellationToken);
+        return rows
+            .Where(p => !PermissionCodes.Obsolete.Contains(p.Code, StringComparer.OrdinalIgnoreCase))
+            .OrderBy(p => order.GetValueOrDefault(p.Code, int.MaxValue)).ThenBy(p => p.Id)
+            .ToList();
     }
 
     private IQueryable<Role> Query() =>

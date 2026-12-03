@@ -1,15 +1,20 @@
 // Store + week selectors shared by the pages (state on the URL), plus "Tạo lịch" (engine run) and File 2 export.
 import { DownloadOutlined, ThunderboltOutlined } from '@ant-design/icons'
 import { Button, Modal, Select, Space, Tooltip, message } from 'antd'
-import { useEffect, useMemo, useRef } from 'react'
+import { type ReactNode, useEffect, useMemo, useRef } from 'react'
 import { fileUrl } from '../api/client'
 import { useAuth } from '../../auth/AuthContext'
 import { PermissionCodes } from '../../../shared/api/types'
+import { useI18n } from '../../../shared/i18n/I18nContext'
 import { useForecastWeeks, useMeta, useRuns, useSchedules, useStartRun, useStores } from '../api/hooks'
 import { addDays, ddmm, isoWeek } from '../lib/format'
 import { useUrlFilters } from '../lib/useUrlFilters'
 
-type Props = { showActions?: boolean; showWeek?: boolean; readyOnly?: boolean }
+type Props = {
+  showActions?: boolean; showWeek?: boolean; readyOnly?: boolean
+  /** more buttons after "Download lịch làm việc" (e.g. "Báo cáo" of the Lịch làm việc page) */
+  extra?: ReactNode
+}
 
 /** Monday after the current week, Vietnam time (SPEC 8.4: only later weeks can be scheduled; the API refuses the others). */
 function firstPlanningWeek(now = new Date()) {
@@ -19,8 +24,9 @@ function firstPlanningWeek(now = new Date()) {
   return new Date(monday).toISOString().slice(0, 10)
 }
 
-export function StoreWeekPicker({ showActions = true, showWeek = true, readyOnly = true }: Props) {
+export function StoreWeekPicker({ showActions = true, showWeek = true, readyOnly = true, extra }: Props) {
   const [{ store, week }, setFilters] = useUrlFilters()
+  const { t, lang } = useI18n()
   const { hasPermission } = useAuth()
   const canRun = hasPermission(PermissionCodes.PublishSchedule)
   const stores = useStores(readyOnly)
@@ -50,10 +56,10 @@ export function StoreWeekPicker({ showActions = true, showWeek = true, readyOnly
       const s = done.get(w)
       return {
         value: w,
-        label: `Tuần ${isoWeek(w)} · ${ddmm(w)} – ${ddmm(addDays(w, 6))}${s ? '' : ' · chưa có lịch'}`,
+        label: `${t('Tuần {n}', { n: isoWeek(w) })} · ${ddmm(w)} – ${ddmm(addDays(w, 6))}${s ? '' : ` · ${t('chưa có lịch')}`}`,
       }
     })
-  }, [schedules.data, fweeks.data])
+  }, [schedules.data, fweeks.data, t])
 
   const active = runs.data?.find((r) => r.storeCode === store && r.weekStart === week && (r.status === 'queued' || r.status === 'running'))
   const lastRunId = useRef<number | null>(null)
@@ -61,11 +67,11 @@ export function StoreWeekPicker({ showActions = true, showWeek = true, readyOnly
     // tell the user when the run started from this page finishes
     const r = runs.data?.find((x) => x.runId === lastRunId.current)
     if (r && (r.status === 'done' || r.status === 'failed')) {
-      if (r.status === 'done') message.success(`Đã xếp lịch store ${r.storeCode} (${r.assessment ?? ''})`)
-      else message.error(`Xếp lịch thất bại: ${r.message ?? ''}`)
+      if (r.status === 'done') message.success(t('Đã xếp lịch store {store} ({a})', { store: r.storeCode, a: r.assessment ?? '' }))
+      else message.error(t('Xếp lịch thất bại: {m}', { m: r.message ?? '' }))
       lastRunId.current = null
     }
-  }, [runs.data])
+  }, [runs.data, t])
 
   const current = schedules.data?.find((s) => s.weekStart === week)
   const first = firstPlanningWeek()
@@ -76,11 +82,11 @@ export function StoreWeekPicker({ showActions = true, showWeek = true, readyOnly
     const manual = current?.manualEdits ?? 0
     if (manual > 0) {
       Modal.confirm({
-        title: 'Tạo lại lịch sẽ thay toàn bộ lịch tuần này',
-        content: `Tuần này có ${manual} ngày đã sửa ca bằng tay; các chỉnh sửa này sẽ mất sau khi engine tạo lại lịch.`,
-        okText: 'Vẫn tạo lại',
+        title: t('Tạo lại lịch sẽ thay toàn bộ lịch tuần này'),
+        content: t('Tuần này có {n} ngày đã sửa ca bằng tay; các chỉnh sửa này sẽ mất sau khi engine tạo lại lịch.', { n: manual }),
+        okText: t('Vẫn tạo lại'),
         okButtonProps: { danger: true },
-        cancelText: 'Không',
+        cancelText: t('Không'),
         onOk: startRun,
       })
       return
@@ -90,7 +96,7 @@ export function StoreWeekPicker({ showActions = true, showWeek = true, readyOnly
   const startRun = () => {
     if (!store || !week) return
     start.mutate({ storeCode: store, weekStart: week }, {
-      onSuccess: (r) => { lastRunId.current = r.data.runId; message.info(`Đang xếp lịch store ${store}…`) },
+      onSuccess: (r) => { lastRunId.current = r.data.runId; message.info(t('Đang xếp lịch store {store}…', { store })) },
       onError: (e) => message.error(String((e as Error).message)),
     })
   }
@@ -98,14 +104,14 @@ export function StoreWeekPicker({ showActions = true, showWeek = true, readyOnly
   return (
     <div className="filters">
       <div className="field">
-        <label>Cửa hàng</label>
+        <label>{lang === 'en' ? 'Store' : 'Cửa hàng'}</label>
         <Select style={{ minWidth: 260 }} value={store ?? undefined} loading={stores.isLoading} showSearch optionFilterProp="label"
           onChange={(v) => setFilters({ store: v }, false)}
           options={(stores.data ?? []).map((s) => ({ value: s.storeCode, label: `${s.storeCode} · ${s.storeName}` }))} />
       </div>
       {showWeek && (
         <div className="field">
-          <label>Tuần</label>
+          <label>{t('Tuần')}</label>
           <Select style={{ minWidth: 250 }} value={week ?? undefined} onChange={(v) => setFilters({ week: v }, false)} options={weekOptions} />
         </div>
       )}
@@ -116,19 +122,20 @@ export function StoreWeekPicker({ showActions = true, showWeek = true, readyOnly
           <Space align="center">
             {canRun && (
               <Tooltip title={pastWeek
-                ? `Không tạo lịch cho tuần đã qua hoặc tuần hiện tại. Chỉ tạo lịch từ tuần ${ddmm(first)}/${first.slice(0, 4)} trở đi.`
-                : 'Chạy engine cho store-tuần này (lịch cũ sẽ bị thay)'}>
+                ? t('Không tạo lịch cho tuần đã qua hoặc tuần hiện tại. Chỉ tạo lịch từ tuần {d} trở đi.', { d: `${ddmm(first)}/${first.slice(0, 4)}` })
+                : t('Chạy engine cho store-tuần này (lịch cũ sẽ bị thay)')}>
                 <Button type="primary" icon={<ThunderboltOutlined />} loading={!!active || start.isPending} onClick={run}
                   disabled={!store || !week || pastWeek}>
-                  {active ? 'Đang xếp lịch…' : hasSchedule ? 'Tạo lại lịch' : 'Tạo lịch'}
+                  {active ? t('Đang xếp lịch…') : hasSchedule ? t('Tạo lại lịch') : t('Tạo lịch')}
                 </Button>
               </Tooltip>
             )}
             {/* a <button> (not href/<a>) so it lines up with "Tạo lại lịch" */}
             <Button icon={<DownloadOutlined />} disabled={!hasSchedule}
               onClick={() => { window.location.href = fileUrl(`/schedules/${store}/${week}/file2`) }}>
-              Download lịch làm việc
+              {t('Download lịch làm việc')}
             </Button>
+            {extra}
           </Space>
         </div>
       )}

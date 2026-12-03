@@ -1,12 +1,14 @@
 import { useState, type FormEvent } from 'react'
 import { Navigate, useLocation, useNavigate } from 'react-router-dom'
 import { PageLoading } from '../../shared/components/PageLoading'
+import { LanguageSwitch, useI18n } from '../../shared/i18n/I18nContext'
 import { useAuth } from './AuthContext'
 import { defaultAdminPath } from './routing'
 import logoUrl from '../../assets/phuclong-logo.png'
 
 export function LoginPage() {
   const { me, loading, login } = useAuth()
+  const { t } = useI18n()
   const navigate = useNavigate()
   const location = useLocation()
   const returnParam = new URLSearchParams(location.search).get('return')
@@ -41,7 +43,7 @@ export function LoginPage() {
       const target = from && from !== '/login' ? from : defaultAdminPath(loggedIn)
       navigate(target, { replace: true })
     } catch (ex) {
-      setErr(ex instanceof Error ? ex.message : 'Đăng nhập thất bại')
+      setErr(ex instanceof Error ? ex.message : t('Đăng nhập thất bại'))
     } finally {
       setSubmitting(false)
     }
@@ -50,9 +52,10 @@ export function LoginPage() {
   return (
     <div className="login-page">
       <form className="login-card" onSubmit={onSubmit}>
+        <div className="login-lang"><LanguageSwitch /></div>
         <img className="login-brand-logo" src={logoUrl} alt="Phúc Long" />
-        <h1>Đăng nhập</h1>
-        <p className="sub">Phúc Long — Quản trị hệ thống</p>
+        <h1>{t('Đăng nhập')}</h1>
+        <p className="sub">{t('Phúc Long — Quản trị hệ thống')}</p>
         <div className="field">
           <label htmlFor="email">Email</label>
           <input
@@ -66,7 +69,7 @@ export function LoginPage() {
           />
         </div>
         <div className="field">
-          <label htmlFor="password">Mật khẩu</label>
+          <label htmlFor="password">{t('Mật khẩu')}</label>
           <input
             id="password"
             type="password"
@@ -77,7 +80,7 @@ export function LoginPage() {
           />
         </div>
         <button type="submit" className="btn primary" style={{ width: '100%' }} disabled={submitting}>
-          {submitting ? 'Đang đăng nhập...' : 'Đăng nhập'}
+          {submitting ? t('Đang đăng nhập...') : t('Đăng nhập')}
         </button>
         <div className="err">{err}</div>
       </form>

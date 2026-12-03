@@ -385,6 +385,9 @@ public class WeekTrendDto
     public double? TcphTarget { get; set; }
     public double? TcphMin { get; set; }
     public double? TcphMax { get; set; }
+    /// <summary>Scheduled TCPH of Mon-Fri / Sat-Sun (forecast TC / Regular + Training hours of those days; store trend only).</summary>
+    public double? WeekdayTcph { get; set; }
+    public double? WeekendTcph { get; set; }
     /// <summary>Regular / Training split of LaborHours (daily summary of the schedule).</summary>
     public double? RegularHours { get; set; }
     public double? TrainingHours { get; set; }
@@ -393,6 +396,11 @@ public class WeekTrendDto
     public double? StaffCoveragePct { get; set; }
     /// <summary>Forecast TC of the scheduled stores only (base of target hours; = ForecastTc for one store).</summary>
     public double? ScheduledForecastTc { get; set; }
+    /// <summary>Estimated sales of the schedule = forecast TC x bill value (VND; store trend only).</summary>
+    public double? EstRevenue { get; set; }
+    /// <summary>Actual net sales (VND, after discount, VAT included) from sched.actual_sales_daily; SalesDays &lt; 7 = partial week.</summary>
+    public double? ActualSales { get; set; }
+    public int SalesDays { get; set; }
     /// <summary>Area trend: stores with a schedule / stores in scope (1 / 1 for a store).</summary>
     public int ScheduledStores { get; set; }
     public int StoreCount { get; set; }
@@ -467,6 +475,8 @@ public class AreaStoreRowDto
     public int DaysInTarget { get; set; }
     /// <summary>Open hour slots of the week (base of manager coverage when summing stores).</summary>
     public int Slots { get; set; }
+    /// <summary>Open hour slots with fewer staff than needed (non-coverage slots).</summary>
+    public int StaffGapSlots { get; set; }
     public int NeededStaffHours { get; set; }
     public int MissingStaffHours { get; set; }
     public int HoursWithoutManager { get; set; }

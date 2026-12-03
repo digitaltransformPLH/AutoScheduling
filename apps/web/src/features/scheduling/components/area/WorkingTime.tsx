@@ -1,7 +1,7 @@
 // Giờ công theo tháng (kỳ lương 26 -> 25) trong báo cáo Khu vực, kiểu "Báo cáo thời gian làm việc" Palexy:
 // OM -> AM -> store (bấm mở từng nhân viên), cột kỳ lương + từng tuần của kỳ; nguồn Lịch / Chấm công / So sánh.
 import { DownloadOutlined } from '@ant-design/icons'
-import { Button, Empty, Segmented, Spin, Table, Tooltip } from 'antd'
+import { Button, Empty, Modal, Segmented, Spin, Table, Tooltip } from 'antd'
 import type { ColumnsType } from 'antd/es/table'
 import { useMemo, useState } from 'react'
 import type { AreaStoreRow, WorkingTimeCells, WorkingTimeReport, WorkingTimeRow } from '../../api/client'
@@ -109,10 +109,6 @@ function columns(report: WorkingTimeReport, mode: Mode, nameTitle: string): Colu
   ]
 }
 
-/** OM / AM rows stay visible as group rows; only store rows open to the employees */
-const flatten = (tree: Node[]): Node[] =>
-  tree.flatMap((om) => [{ ...om, children: undefined }, ...(om.children ?? []).flatMap((am) => [{ ...am, children: undefined }, ...(am.children ?? [])])])
-
 function EmployeeTable({ store, month, mode }: { store: string; month: string; mode: Mode }) {
   const q = useWorkingTime(month, [store], store)
   const report = q.data && q.data.month === month ? q.data : undefined
@@ -123,9 +119,13 @@ function EmployeeTable({ store, month, mode }: { store: string; month: string; m
     sub: [r.employeeId, r.employmentType, r.position].filter(Boolean).join(' · '),
     plan: r.plan ?? null, actual: r.actual ?? null, isFt: r.employmentType === 'FT',
   }))
+  const n = report.weeks.length
+  // store total first (sum of its employees), then one row per employee
+  const total: Node = { key: `${store}:total`, level: 0, name: `Tổng store ${store}`, sub: `${nodes.length} nhân viên`,
+    plan: sumCells(nodes.map((x) => x.plan), n), actual: sumCells(nodes.map((x) => x.actual), n) }
   return (
-    <Table<Node> size="small" bordered pagination={false} rowKey="key" dataSource={nodes} scroll={{ x: 'max-content' }}
-      columns={columns(report, mode, `Nhân viên store ${store}`)} className="wt-emp" />
+    <Table<Node> size="small" bordered pagination={false} rowKey="key" dataSource={[total, ...nodes]} scroll={{ x: 'max-content', y: 520 }}
+      columns={columns(report, mode, 'Nhân viên')} className="wt-emp" rowClassName={(x) => (x.level === 0 ? 'lvl-0' : '')} />
   )
 }
 
@@ -135,13 +135,9 @@ export function WorkingTime({ stores, month }: { stores: AreaStoreRow[]; month: 
   const report = q.data && q.data.month === month ? q.data : undefined
   const hasActual = !!report?.rows.some((r) => r.actual)
   const [picked, setMode] = useState<Mode | null>(null)
+  const [openStore, setOpenStore] = useState<Node | null>(null)
   const mode: Mode = picked ?? (hasActual ? 'actual' : 'plan')
   const tree = useMemo(() => (report ? buildTree(stores, report) : []), [stores, report])
-  const total = useMemo(() => report ? {
-    key: 'total', level: 0 as const, name: 'Tổng phạm vi lọc', sub: `${stores.length} store`,
-    plan: sumCells(report.rows.map((r) => r.plan), report.weeks.length), actual: sumCells(report.rows.map((r) => r.actual), report.weeks.length),
-  } : null, [report, stores.length])
-
   const exportCsv = () => {
     if (!report) return
     const wk = report.weeks.map((w) => `W-${isoWeek(w.start)} ${ddmm(w.start)}-${ddmm(w.end)}`)
@@ -176,25 +172,17 @@ export function WorkingTime({ stores, month }: { stores: AreaStoreRow[]; month: 
         </div>
       </div>
       {!report ? <Spin /> : (
-        <Table<Node> className="area-tree wt-table" size="small" bordered pagination={false} rowKey="key" dataSource={flatten(tree)}
-          columns={columns(report, mode, 'OM / AM / Store')} scroll={{ x: 'max-content' }} rowClassName={(x) => `lvl-${x.level}`}
-          expandable={{
-            rowExpandable: (x) => !!x.storeCode,
-            expandedRowRender: (x) => (x.storeCode ? <EmployeeTable store={x.storeCode} month={month} mode={mode} /> : null),
-          }}
-          summary={() => total && (
-            <Table.Summary fixed="top">
-              <Table.Summary.Row className="lvl-0">
-                {columns(report, mode, '').flatMap((c) => ('children' in c && c.children ? c.children : [c])).map((c, i) => (
-                  <Table.Summary.Cell key={i} index={i} align={(c as { align?: 'right' }).align}>
-                    {i === 0 ? <b>Tổng phạm vi lọc · {stores.length} store</b>
-                      : (c as { render?: (v: unknown, n: Node, i: number) => React.ReactNode }).render?.(null, total, 0)}
-                  </Table.Summary.Cell>
-                ))}
-              </Table.Summary.Row>
-            </Table.Summary>
-          )} />
+        <Table<Node> className="area-tree wt-table" size="small" bordered pagination={false} rowKey="key" dataSource={tree}
+          columns={columns(report, mode, 'OM / AM / Store')} scroll={{ x: 'max-content' }}
+          rowClassName={(x) => `lvl-${x.level}${x.storeCode ? ' wt-store-row' : ''}`}
+          // OM -> AM -> store tree (open by default); a store row opens its employees in a popup
+          expandable={{ defaultExpandAllRows: true }}
+          onRow={(x) => (x.storeCode ? { onClick: () => setOpenStore(x), title: 'Bấm để xem từng nhân viên' } : {})} />
       )}
+      <Modal open={!!openStore} onCancel={() => setOpenStore(null)} footer={null} width="min(1280px, 96vw)" destroyOnHidden
+        title={openStore ? `Giờ công từng nhân viên · ${openStore.name}` : ''}>
+        {openStore?.storeCode && <EmployeeTable store={openStore.storeCode} month={month} mode={mode} />}
+      </Modal>
     </div>
   )
 }

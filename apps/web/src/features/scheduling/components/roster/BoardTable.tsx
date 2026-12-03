@@ -1,11 +1,12 @@
 // Weekly board like Palexy "Lịch làm việc": sticky KPI header per day, employees grouped in coloured bands, shift chips.
 import { CheckOutlined, ExclamationOutlined, FundOutlined } from '@ant-design/icons'
 import { Popover, Tooltip } from 'antd'
-import type { ReactNode } from 'react'
+import { type ReactNode, useState } from 'react'
 import type { BoardDay, BoardEmployee, DaySummary, HourCoverage, RosterDay, ScheduleWeek } from '../../api/client'
 import { ddmm, fmt } from '../../lib/format'
 import { dm, eventLabel, GROUPS, type GroupKey, pctChange, shiftTone, STATIONS, topLevel, weatherInfo } from '../../lib/rosterBoard'
 import { EmployeeHoverCard } from './EmployeeHoverCard'
+import { useI18n } from '../../../../shared/i18n/I18nContext'
 
 export type BoardRow = {
   id: string
@@ -40,7 +41,14 @@ type Props = {
   /** bấm header ngày -> timeline "Ai làm lúc nào" của ngày đó */
   onDayClick: (date: string) => void
   selectedDay?: string | null
+  /** cell can take part in drag & drop (editable day of an editable employee) */
+  canDrag?: (row: BoardRow, date: string) => boolean
+  /** a shift block dropped on another cell: move (empty / OFF target) or swap (target has a shift) */
+  onShiftDrop?: (from: { id: string; date: string }, to: { id: string; date: string }) => void
 }
+
+type Spot = { id: string; date: string }
+const spotKey = (s: Spot) => `${s.id}|${s.date}`
 
 const OFF_LABEL: Record<string, string> = {
   'Chỉnh tay': 'OFF',
@@ -57,10 +65,11 @@ function Change({ v }: { v: number | null }) {
 }
 
 function SkillTag({ e }: { e?: BoardEmployee }) {
+  const { t } = useI18n()
   const top = topLevel(e)
   const tip = (
     <div className="rb-skill-tip">
-      <b>Kỹ năng (6 quầy)</b>
+      <b>{t('Kỹ năng (6 quầy)')}</b>
       {STATIONS.map((s) => {
         const v = e?.[s.key] as number | null | undefined
         return (
@@ -70,51 +79,52 @@ function SkillTag({ e }: { e?: BoardEmployee }) {
           </div>
         )
       })}
-      <small>Chưa đánh giá = engine tính mức 1</small>
+      <small>{t('Chưa đánh giá = engine tính mức 1')}</small>
     </div>
   )
   return (
     <Tooltip title={tip}>
-      <span className={`rb-skill ${top ? `lv-${top}` : 'lv-none'}`}>{top ? `Mức ${top}` : 'Chưa ĐG'}</span>
+      <span className={`rb-skill ${top ? `lv-${top}` : 'lv-none'}`}>{top ? t('Mức {n}', { n: top }) : t('Chưa ĐG')}</span>
     </Tooltip>
   )
 }
 
 function Cell({ d }: { d?: RosterDay }) {
+  const { t } = useI18n()
   if (!d) return <span className="rb-off">–</span>
   switch (d.dayType) {
     case 'Làm': {
-      const tip = [`${d.startTime} – ${d.endTime} (${fmt(d.hours, 1)}h)`, d.isDraft && 'Chưa lưu: bấm "Xác nhận" để lưu xuống hệ thống',
-        d.shiftCode && `Mã ca ${d.shiftCode}`, d.shiftRole, d.skillNote && `Thiếu kỹ năng: ${d.skillNote}`, d.note,
-        d.isManual && !d.isDraft && `Sửa tay bởi ${d.editedBy ?? '?'}`, 'Bấm để sửa ca']
+      const tip = [`${d.startTime} – ${d.endTime} (${fmt(d.hours, 1)}h)`, d.isDraft && t('Chưa lưu: bấm "Xác nhận" để lưu xuống hệ thống'),
+        d.shiftCode && t('Mã ca {c}', { c: d.shiftCode }), d.shiftRole, d.skillNote && t('Thiếu kỹ năng: {s}', { s: d.skillNote }), d.note,
+        d.isManual && !d.isDraft && t('Sửa tay bởi {u}', { u: d.editedBy ?? '?' }), t('Bấm để sửa ca')]
         .filter(Boolean).join(' · ')
       return (
         <Tooltip title={tip}>
           <div className={`rb-chip sh-${shiftTone(d.startTime)} ${d.isManual ? 'manual' : ''} ${d.isDraft ? 'draft' : ''}`}>
             {d.skillNote && !d.isDraft && <i className="rb-gap" />}
-            {d.isManual && <i className="rb-manual" title={d.isDraft ? 'Chưa lưu' : `Sửa tay bởi ${d.editedBy ?? '?'}`}>✎</i>}
+            {d.isManual && <i className="rb-manual" title={d.isDraft ? t('Chưa lưu') : t('Sửa tay bởi {u}', { u: d.editedBy ?? '?' })}>✎</i>}
             <b>{d.startTime} - {d.endTime}</b>
-            <small>{d.isDraft ? `Chưa lưu · ${fmt(d.hours, 1)}h` : `${d.shiftCode ?? ''}${d.shiftRole ? ` · ${d.shiftRole}` : ''}`}</small>
+            <small>{d.isDraft ? `${t('Chưa lưu')} · ${fmt(d.hours, 1)}h` : `${d.shiftCode ?? ''}${d.shiftRole ? ` · ${d.shiftRole}` : ''}`}</small>
           </div>
         </Tooltip>
       )
     }
     case 'Nghỉ phép':
-      return <div className="rb-chip sh-al"><b>Nghỉ phép</b><small>AL</small></div>
+      return <div className="rb-chip sh-al"><b>{t('Nghỉ phép')}</b><small>AL</small></div>
     case 'Đi hỗ trợ':
       return (
-        <Tooltip title={`${d.note ?? ''} Giờ công tính cho store nhận.`}>
-          <div className="rb-chip sh-away"><b>Đi hỗ trợ</b><small>Tại {d.supportStore ?? '?'}</small></div>
+        <Tooltip title={`${d.note ?? ''} ${t('Giờ công tính cho store nhận.')}`}>
+          <div className="rb-chip sh-away"><b>{t('Đi hỗ trợ')}</b><small>{t('Tại {s}', { s: d.supportStore ?? '?' })}</small></div>
         </Tooltip>
       )
     case 'Ở store gốc':
-      return <Tooltip title={d.note}><span className="rb-off">Ở store gốc</span></Tooltip>
+      return <Tooltip title={d.note}><span className="rb-off">{t('Ở store gốc')}</span></Tooltip>
     default: {
       const r = d.offReason ?? (d.dayType === 'OFF' ? 'OFF tuần' : '')
       return (
-        <Tooltip title={`${d.offReason ?? d.dayType}${d.isDraft ? ' · chưa lưu' : d.isManual ? ` · sửa tay bởi ${d.editedBy ?? '?'}` : ''} · bấm để thêm ca`}>
+        <Tooltip title={`${t(d.offReason ?? d.dayType)}${d.isDraft ? ` · ${t('chưa lưu')}` : d.isManual ? ` · ${t('sửa tay bởi {u}', { u: d.editedBy ?? '?' })}` : ''} · ${t('bấm để thêm ca')}`}>
           <span className={`rb-off ${r === 'OFF bận' ? 'busy' : ''} ${d.isDraft ? 'draft' : ''}`}>
-            {OFF_LABEL[r] ?? (d.dayType === 'OFF' ? 'OFF' : '–')}{d.isManual ? ' ✎' : ''}
+            {OFF_LABEL[r] ? t(OFF_LABEL[r]) : d.dayType === 'OFF' ? 'OFF' : '–'}{d.isManual ? ' ✎' : ''}
           </span>
         </Tooltip>
       )
@@ -125,6 +135,7 @@ function Cell({ d }: { d?: RosterDay }) {
 function DayHead({ date, wd, s, b, week, isToday }: {
   date: string; wd: string; s?: DaySummary; b?: BoardDay; week: ScheduleWeek; isToday: boolean
 }) {
+  const { t } = useI18n()
   const wx = weatherInfo(b?.weatherCode)
   const ev = eventLabel(b?.dayType, b?.eventKey)
   const fc = s?.forecastTc ?? null
@@ -135,22 +146,23 @@ function DayHead({ date, wd, s, b, week, isToday }: {
   return (
     <div className={`rb-dayhd ${isToday ? 'today' : ''}`}>
       <div className="rb-dayhd-top">
-        <b>{wd}, {ddmm(date)}</b>
+        <b>{t(wd)}, {ddmm(date)}</b>
         {wx && (
-          <Tooltip title={`${wx.label} · ${fmt(b?.tempMin, 0)}–${fmt(b?.tempMax, 0)}°C · mưa ${fmt(b?.precipMm, 1)} mm`
+          <Tooltip title={`${t(wx.label)} · ${fmt(b?.tempMin, 0)}–${fmt(b?.tempMax, 0)}°C · ${t('mưa')} ${fmt(b?.precipMm, 1)} mm`
             + (b?.precipProbMax !== null && b?.precipProbMax !== undefined ? ` (${b.precipProbMax}%)` : '')}>
             <span className="rb-wx">{wx.icon}<small>{fmt(b?.tempMax, 0)}°</small></span>
           </Tooltip>
         )}
       </div>
-      {ev && <div className="rb-ev"><span className={`rb-evchip ${ev.tone}`}>{ev.label}</span></div>}
-      <Tooltip title="TC dự báo / TC thực tế (bill) · % lệch thực tế so với dự báo">
+      {ev && <div className="rb-ev"><span className={`rb-evchip ${ev.tone}`}>{t(ev.label)}</span></div>}
+      <Tooltip title={t('TC dự báo / TC thực tế (bill) · % lệch thực tế so với dự báo')}>
         <div className="rb-tc">
           <u>{fmt(fc)}</u> / {act === null ? '—' : fmt(act)}
           {diff !== null && <span className={diff >= 0 ? 'pos' : 'neg'}> {diff >= 0 ? '+' : '−'}{fmt(Math.abs(diff) * 100, 1)}%</span>}
         </div>
       </Tooltip>
-      <Tooltip title={`TCPH ngày · giờ công (khung ${fmt(s?.targetHoursMin, 0)}–${fmt(s?.targetHoursMax, 0)}h; TCPH ${fmt(week.tcphMin, 2)}–${fmt(week.tcphMax, 2)})`}>
+      <Tooltip title={t('TCPH ngày · giờ công (khung {a}–{b}h; TCPH {c}–{d})',
+        { a: fmt(s?.targetHoursMin, 0), b: fmt(s?.targetHoursMax, 0), c: fmt(week.tcphMin, 2), d: fmt(week.tcphMax, 2) })}>
         <div className="rb-tcph"><span className={inBand === false ? 'out' : ''}>{fmt(s?.tcph, 2)}</span> · {fmt(hours, 0)}h</div>
       </Tooltip>
     </div>
@@ -159,6 +171,10 @@ function DayHead({ date, wd, s, b, week, isToday }: {
 
 export function BoardTable(p: Props) {
   const { week, dates, rows } = p
+  const { t } = useI18n()
+  // drag & drop of shift blocks (HTML5): the dragged cell and the cell under the pointer
+  const [drag, setDrag] = useState<Spot | null>(null)
+  const [over, setOver] = useState<string | null>(null)
   const bandMin = dates.reduce((a, d) => a + (p.daySummary[d]?.targetHoursMin ?? 0), 0)
   const bandMax = dates.reduce((a, d) => a + (p.daySummary[d]?.targetHoursMax ?? 0), 0)
   const hours = week.laborHours ?? 0
@@ -171,13 +187,13 @@ export function BoardTable(p: Props) {
     body.push(
       <tr key={`g-${g.key}`} className={`rb-group g-${g.key}`}>
         <th colSpan={dates.length + 1}>
-          <Tooltip title={g.hint}><span>{g.label}</span></Tooltip>
-          <small>{list.length} người · {fmt(list.reduce((a, r) => a + r.weekHours, 0), 0)}h</small>
+          <Tooltip title={t(g.hint)}><span>{t(g.label)}</span></Tooltip>
+          <small>{t('{n} người', { n: list.length })} · {fmt(list.reduce((a, r) => a + r.weekHours, 0), 0)}h</small>
         </th>
       </tr>,
     )
     if (!list.length) {
-      body.push(<tr key={`e-${g.key}`} className="rb-empty"><td className="rb-name" /><td colSpan={dates.length}>Không có nhân viên</td></tr>)
+      body.push(<tr key={`e-${g.key}`} className="rb-empty"><td className="rb-name" /><td colSpan={dates.length}>{t('Không có nhân viên')}</td></tr>)
     }
     for (const r of list) {
       body.push(
@@ -190,23 +206,47 @@ export function BoardTable(p: Props) {
               <div>
                 <b>{r.name}</b>
                 <div className="rb-emp-hours">
-                  {fmt(r.weekHours, 0)}h / {r.weekDays} ngày
-                  {period && <span> · kỳ {period}: {fmt(r.skill?.periodHours ?? 0, 0)}h / {r.skill?.periodDays ?? 0}n</span>}
+                  {fmt(r.weekHours, 0)}h / {t('{n} ngày', { n: r.weekDays })}
+                  {period && <span> · {t('kỳ {p}: {h}h / {d}n', { p: period, h: fmt(r.skill?.periodHours ?? 0, 0), d: r.skill?.periodDays ?? 0 })}</span>}
                 </div>
                 <div className="rb-emp-meta">
                   {r.type} · {r.position}{r.laborGroup && r.laborGroup !== 'Regular' ? ` · ${r.laborGroup}` : ''}
                   <SkillTag e={r.skill} />
-                  {r.home && r.home !== p.store && <span className="tag-borrowed">Từ {r.home}</span>}
+                  {r.home && r.home !== p.store && <span className="tag-borrowed">{t('Từ {s}', { s: r.home })}</span>}
                 </div>
               </div>
             </div>
             </Popover>
           </td>
-          {dates.map((d) => (
-            <td key={d} className={`rb-cell clickable ${d === p.today ? 'today' : ''}`} onClick={() => p.onCellClick(r, d)}>
-              <Cell d={r.days[d]} />
-            </td>
-          ))}
+          {dates.map((d) => {
+            const spot = { id: r.id, date: d }
+            const k = spotKey(spot)
+            const editable = !!p.onShiftDrop && !!p.canDrag?.(r, d)
+            const source = editable && r.days[d]?.dayType === 'Làm'
+            const target = editable && !!drag && spotKey(drag) !== k
+            return (
+              <td key={d} onClick={() => p.onCellClick(r, d)}
+                className={`rb-cell clickable ${d === p.today ? 'today' : ''} ${drag && spotKey(drag) === k ? 'dragging' : ''}`
+                  + `${over === k ? (r.days[d]?.dayType === 'Làm' ? ' drop-swap' : ' drop-move') : ''}${drag && !target && spotKey(drag) !== k ? ' no-drop' : ''}`}
+                draggable={source}
+                onDragStart={source ? (ev) => {
+                  ev.dataTransfer.effectAllowed = 'move'
+                  ev.dataTransfer.setData('text/plain', k)
+                  setDrag(spot)
+                } : undefined}
+                onDragEnd={() => { setDrag(null); setOver(null) }}
+                onDragOver={target ? (ev) => { ev.preventDefault(); ev.dataTransfer.dropEffect = 'move'; if (over !== k) setOver(k) } : undefined}
+                onDragLeave={target ? () => setOver((o) => (o === k ? null : o)) : undefined}
+                onDrop={target ? (ev) => {
+                  ev.preventDefault()
+                  if (drag) p.onShiftDrop!(drag, spot)
+                  setDrag(null)
+                  setOver(null)
+                } : undefined}>
+                <Cell d={r.days[d]} />
+              </td>
+            )
+          })}
         </tr>,
       )
     }
@@ -220,14 +260,14 @@ export function BoardTable(p: Props) {
             <th className="rb-corner">
               <div className="rb-kpis">
                 <div>
-                  <label>TCPH tuần</label>
+                  <label>{t('TCPH tuần')}</label>
                   <span className="rb-kpi-v">
                     <b className={week.tcphInTarget === false ? 'out' : ''}>{fmt(week.weeklyTcph, 2)}</b>
                     <Change v={pctChange(week.weeklyTcph, p.prevWeek?.weeklyTcph)} />
                   </span>
                 </div>
                 <div>
-                  <label>Giờ công</label>
+                  <label>{t('Giờ công')}</label>
                   <span className="rb-kpi-v">
                     <b>{fmt(hours, 0)}h</b>
                     <Change v={pctChange(week.laborHours, p.prevWeek?.laborHours)} />
@@ -236,14 +276,14 @@ export function BoardTable(p: Props) {
               </div>
               <div className="rb-corner-foot">
                 <span className={`rb-band ${inBand ? 'ok' : 'warn'}`}>
-                  {inBand ? <CheckOutlined /> : <ExclamationOutlined />} Khung {fmt(bandMin, 0)}–{fmt(bandMax, 0)}h
+                  {inBand ? <CheckOutlined /> : <ExclamationOutlined />} {t('Khung {a}–{b}h', { a: fmt(bandMin, 0), b: fmt(bandMax, 0) })}
                 </span>
-                <button type="button" className="rb-link" onClick={p.onOpenForecast}><FundOutlined /> Sự kiện &amp; Dự báo</button>
+                <button type="button" className="rb-link" onClick={p.onOpenForecast}><FundOutlined /> {t('Sự kiện & Dự báo')}</button>
               </div>
             </th>
             {dates.map((d) => (
               <th key={d} className={`rb-dayth ${d === p.today ? 'today' : ''} ${d === p.selectedDay ? 'sel' : ''}`}
-                onClick={() => p.onDayClick(d)} title="Bấm để xem timeline ai làm lúc nào trong ngày">
+                onClick={() => p.onDayClick(d)} title={t('Bấm để xem timeline ai làm lúc nào trong ngày')}>
                 <DayHead date={d} wd={p.weekdays[d]} s={p.daySummary[d]} b={p.board[d]} week={week} isToday={d === p.today} />
               </th>
             ))}

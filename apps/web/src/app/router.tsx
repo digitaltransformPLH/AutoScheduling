@@ -1,4 +1,4 @@
-import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom'
+import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom'
 import { getPathBase } from '../shared/api/pathBase'
 import { PermissionCodes } from '../shared/api/types'
 import { AdminLayout } from '../shared/layouts/AdminLayout'
@@ -14,7 +14,6 @@ import { EmployeesPage } from '../features/employees/EmployeesPage'
 import { EmployeeAvailabilityPage } from '../features/employee-availability/EmployeeAvailabilityPage'
 import { StoreConfigPage } from '../features/store-config/StoreConfigPage'
 import { SchedulingShell } from '../features/scheduling/SchedulingShell'
-import { OverviewPage } from '../features/scheduling/pages/OverviewPage'
 import { AreaPage } from '../features/scheduling/pages/AreaPage'
 import { RosterPage } from '../features/scheduling/pages/RosterPage'
 import { RunsPage } from '../features/scheduling/pages/RunsPage'
@@ -22,6 +21,12 @@ import { ProficiencyPage } from '../features/scheduling/pages/ProficiencyPage'
 
 const schedViewPerms = [PermissionCodes.PlanningOverviewView, PermissionCodes.PlanningAnalysisView]
 const basename = getPathBase() || undefined
+
+/** Old "Tổng quan" URL (/scheduling?store=&week=): merged into Lịch làm việc (button Báo cáo), keep store / week. */
+function ToRoster() {
+  const { search } = useLocation()
+  return <Navigate to={`/scheduling/roster${search}`} replace />
+}
 
 export function AppRouter() {
   return (
@@ -101,16 +106,14 @@ export function AppRouter() {
               path="/scheduling"
               element={
                 <RequireAnyPermission permissions={schedViewPerms}>
-                  <SchedulingShell>
-                    <OverviewPage />
-                  </SchedulingShell>
+                  <ToRoster />
                 </RequireAnyPermission>
               }
             />
             <Route
               path="/scheduling/area"
               element={
-                <RequireAnyPermission permissions={schedViewPerms}>
+                <RequireAnyPermission permissions={[PermissionCodes.PlanningAnalysisView]}>
                   <SchedulingShell>
                     <AreaPage />
                   </SchedulingShell>

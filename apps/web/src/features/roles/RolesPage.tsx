@@ -4,8 +4,10 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import type { RoleDto } from '../../shared/api/types'
 import * as rolesApi from './api'
 import { RolePermissionGrid } from './RolePermissionGrid'
+import { useI18n } from '../../shared/i18n/I18nContext'
 
 export function RolesPage() {
+  const { t } = useI18n()
   const qc = useQueryClient()
   const [selectedId, setSelectedId] = useState<number | null>(null)
   const [checkedIds, setCheckedIds] = useState<Set<number>>(new Set())
@@ -39,9 +41,9 @@ export function RolesPage() {
       rolesApi.setRolePermissions(selectedId!, { permissionIds: [...checkedIds] }),
     onSuccess: async () => {
       await qc.invalidateQueries({ queryKey: ['roles'] })
-      setMsg('Đã lưu quyền.')
+      setMsg(t('Đã lưu quyền.'))
     },
-    onError: (e) => setMsg(e instanceof Error ? e.message : 'Lỗi'),
+    onError: (e) => setMsg(e instanceof Error ? e.message : t('Lỗi')),
   })
 
   const createRole = useMutation({
@@ -51,7 +53,7 @@ export function RolesPage() {
       await qc.invalidateQueries({ queryKey: ['roles'] })
       setSelectedId(created.id)
     },
-    onError: (e) => setMsg(e instanceof Error ? e.message : 'Lỗi'),
+    onError: (e) => setMsg(e instanceof Error ? e.message : t('Lỗi')),
   })
 
   const cloneRole = useMutation({
@@ -60,7 +62,7 @@ export function RolesPage() {
       await qc.invalidateQueries({ queryKey: ['roles'] })
       setSelectedId(cloned.id)
     },
-    onError: (e) => setMsg(e instanceof Error ? e.message : 'Lỗi'),
+    onError: (e) => setMsg(e instanceof Error ? e.message : t('Lỗi')),
   })
 
   const removeRole = useMutation({
@@ -68,9 +70,9 @@ export function RolesPage() {
     onSuccess: async () => {
       await qc.invalidateQueries({ queryKey: ['roles'] })
       setSelectedId(null)
-      setMsg('Đã xóa role.')
+      setMsg(t('Đã xóa role.'))
     },
-    onError: (e) => setMsg(e instanceof Error ? e.message : 'Lỗi'),
+    onError: (e) => setMsg(e instanceof Error ? e.message : t('Lỗi')),
   })
 
   const busy =
@@ -82,7 +84,7 @@ export function RolesPage() {
   return (
     <div className="pl-admin-shell">
       <div className="pl-admin-toolbar">
-        <h3>Phân quyền</h3>
+        <h3>{t('Phân quyền')}</h3>
         <div style={{ display: 'flex', gap: 8 }}>
           <button
             type="button"
@@ -90,18 +92,18 @@ export function RolesPage() {
             disabled={!selectedId || busy}
             onClick={() => void cloneRole.mutate()}
           >
-            Nhân bản
+            {t('Nhân bản')}
           </button>
           <button
             type="button"
             className="btn primary"
             disabled={busy}
             onClick={() => {
-              const name = window.prompt('Tên role mới?')
+              const name = window.prompt(t('Tên role mới?'))
               if (name?.trim()) createRole.mutate(name.trim())
             }}
           >
-            + Tạo role
+            {t('+ Tạo role')}
           </button>
         </div>
       </div>
@@ -120,16 +122,16 @@ export function RolesPage() {
               >
                 <strong>{r.name}</strong>
                 {r.isSystem && (
-                  <span style={{ display: 'block', fontSize: 11, color: 'var(--muted)' }}>System</span>
+                  <span style={{ display: 'block', fontSize: 11, color: 'var(--muted)' }}>{t('Hệ thống')}</span>
                 )}
               </button>
             ))}
           </div>
 
           <div className="pl-role-panel">
-            <h3 style={{ marginTop: 0 }}>{selected?.name ?? 'Chọn role'}</h3>
+            <h3 style={{ marginTop: 0 }}>{selected?.name ?? t('Chọn role')}</h3>
             {selected?.description && (
-              <p style={{ color: 'var(--muted)', fontSize: 13 }}>{selected.description}</p>
+              <p style={{ color: 'var(--muted)', fontSize: 13 }}>{t(selected.description)}</p>
             )}
             <RolePermissionGrid
               permissions={permissions}
@@ -152,7 +154,7 @@ export function RolesPage() {
                 disabled={!selectedId || busy}
                 onClick={() => void savePerms.mutate()}
               >
-                Lưu quyền
+                {t('Lưu quyền')}
               </button>
               <button
                 type="button"
@@ -160,14 +162,14 @@ export function RolesPage() {
                 disabled={!selectedId || busy || selected?.isSystem}
                 onClick={() => {
                   if (!selected || selected.isSystem) return
-                  if (window.confirm(`Xóa role "${selected.name}"?`)) removeRole.mutate()
+                  if (window.confirm(t('Xóa role "{name}"?', { name: selected.name }))) removeRole.mutate()
                 }}
               >
-                Xóa role
+                {t('Xóa role')}
               </button>
             </div>
             {msg && (
-              <p style={{ color: msg.startsWith('Đã') ? 'var(--green)' : 'var(--red)' }}>{msg}</p>
+              <p style={{ color: msg === t('Đã lưu quyền.') || msg === t('Đã xóa role.') ? 'var(--green)' : 'var(--red)' }}>{msg}</p>
             )}
           </div>
         </div>

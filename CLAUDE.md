@@ -19,6 +19,10 @@ User: Thanh (OPS, Phúc Long). Trả lời bằng tiếng Việt, giữ thuật 
   tạo bằng Alembic (`db/`), .NET đọc/ghi bằng Dapper. Giữ nguyên chữ ký `execute_run` và không xóa/đổi tên cột trong view .NET đang đọc
   (thêm cột thì được; view `SELECT *` phải `sp_refreshview` trong migration).
 - Đăng nhập + phân quyền: tài khoản .NET (`dbo.Users/Roles/Permissions/UserStores`); API chỉ trả store của user (`ICurrentUserService`).
+  4 role (03/12): Administrator (= Admin, mọi quyền, tìm theo tên) / OM / AM / SM — tên + thứ tự quyền ở `PermissionCodes.Catalog`
+  (API ghi tên lúc khởi động, không migration), mặc định `SmDefaults` / `AreaDefaults` (OM = AM = SM + Báo cáo khu vực + quản lý
+  cấu hình cửa hàng) chỉ gán khi role chưa có quyền nào. Báo cáo khu vực cần `Planning.Analysis.View`. Tài khoản AM / ROM tự tạo từ
+  `dbo.Persons` vào role AM / OM, store gán theo phân cấp; tài khoản cũ ở role "Manager" được chuyển sang OM / AM lúc khởi động.
 - Sửa input trên .NET (màn Employees / Availability / Secondment / StoreConfig / Proficiency). Không xóa nhân viên (chuyển Inactive).
   Ghi input từ platform (`load-inputs`, Proficiency) tăng `sched.meta_build` (BuiltBy = email).
 - Engine chỉ đọc input qua view `sched.vw_engine_*`; .NET đọc qua `sched.vw_*`. Sửa view/bảng = migration mới.
@@ -35,6 +39,9 @@ User: Thanh (OPS, Phúc Long). Trả lời bằng tiếng Việt, giữ thuật 
 - Store 24h (H17): NV làm ca qua đêm thì hôm sau không được ca sáng (bắt đầu trước `morning_shift_cutoff` 12:00), kể cả qua tuần
   (đọc ca Chủ nhật tuần trước từ `sched.ScheduleRoster`) và khi sửa ca tay (chặn). Store là 24h khi `dim_store_detail` OpenTime 00:00 và
   CloseTime 24:00/23:59/00:00 (TSN 2072/2077/2215 chưa có giờ → chưa được nhận là 24h).
+- Ngôn ngữ UI: nút VI | EN cạnh tài khoản (và ở trang đăng nhập), lưu ở trình duyệt; `useI18n().t('câu tiếng Việt')`,
+  từ điển tiếng Anh `apps/web/src/shared/i18n/en/*.ts` (khóa = câu tiếng Việt, thiếu → hiện tiếng Việt). Dữ liệu từ DB / engine
+  (loại ngày, lý do OFF, thông báo vi phạm) giữ tiếng Việt; chỉ nhãn ngắn cố định mới dịch khi hiển thị.
 - UI tiếng Việt: app "Auto Scheduling"; trang "Lịch làm việc" (nút "Download lịch làm việc" = File 2), "Kỹ năng nhân viên" (Proficiency),
   tab "Đi hỗ trợ" (secondment) ở Nhân viên, "Lịch sử xếp lịch". Giữ nhóm Manager / FT / PT / NSO Training / Hỗ trợ, TCPH / TC / MOD.
 - Sửa ca tay (trang "Lịch làm việc"): "Lưu tạm" giữ ở trình duyệt → "Xác nhận" gửi cả lô `POST schedules/{store}/{week}/shifts`
@@ -49,7 +56,8 @@ User: Thanh (OPS, Phúc Long). Trả lời bằng tiếng Việt, giữ thuật 
   khử trùng lặp snapshot, VND = hsl × 100). FT/QL = bình quân chuỗi / người / 26 ngày, tính theo ngày đi làm + ngày phép; PT = giờ ×
   đơn giá giờ (chưa có giờ PT thật: chi phí 3P ÷ (số PT × 20h/tuần), `--pt-rate` để nhập tay). Hệ số vị trí `sched.labor_cost_position_weight`
   (mặc định 1). Doanh thu ước tính = TC dự báo × giá trị bill (doanh thu SAP ÷ bill `sched.actual_tc_hourly`). Người mượn tính cho store nhận.
-- Báo cáo: "Tổng quan" (SM, 1 store) + "Báo cáo khu vực" (`/api/v1/sched/area`, OM/AM từ `dim_store_detail` qua
+- Báo cáo: nút "Báo cáo" trên trang Lịch làm việc (SM, 1 store: lịch theo kỳ lương, đánh giá ngân sách, xu hướng chung;
+  trang "Tổng quan" đã bỏ 03/12, URL `/scheduling` chuyển về Lịch làm việc) + "Báo cáo khu vực" (`/api/v1/sched/area`, OM/AM từ `dim_store_detail` qua
   `sched.vw_store_org`; không truyền om = OM đầu tiên, `om=*` = tất cả store của user). Số OM/AM tính lại từ tổng.
   Khu vực có "Giờ công theo tháng" (kỳ lương 26 → 25, `/api/v1/sched/working-time`, view `sched.vw_working_time_daily` migration 0015):
   giờ trả lương / nghỉ có lương / OT theo store và từng NV, nguồn Lịch (`ScheduleRoster`) hoặc Chấm công (`actual_attendance`); 1 công = 8h.
@@ -61,17 +69,20 @@ User: Thanh (OPS, Phúc Long). Trả lời bằng tiếng Việt, giữ thuật 
 
 ## Commands (từ gốc repo, PowerShell)
 - Python: `.venv\Scripts\python` (3.13). Cài: `.venv\Scripts\python -m pip install -e auto_scheduling -e services/api`
-- DB: `.env` trỏ **10.235.64.126** (`AutoScheduling`, từ 30/11; .125 cũ không dùng nữa). Migrate: `.venv\Scripts\python -m alembic -c db/alembic.ini upgrade head` (đang ở 0015)
+- DB: `.env` trỏ **10.235.64.126** (`AutoScheduling`, từ 30/11; .125 cũ không dùng nữa). Migrate: `.venv\Scripts\python -m alembic -c db/alembic.ini upgrade head` (đang ở 0016)
 - Back-test (A lịch SM / A2 chấm công / B engine + forecast / C engine + TC thực tế, xem `auto_scheduling/BACKTEST.md`):
   `load-actuals --tc … --file2 … --attendance …` → `sched.actual_tc_hourly` / `sched.actual_roster`; `backtest --stores … --weeks 2026-10-26:2026-11-23`
   → `reports/backtest_*.xlsx` (engine chạy trong bộ nhớ, không ghi Schedule*); `backtest-template` = file mẫu điền TC thực tế.
+- Doanh thu thực tế (chart sales tuần): Databricks `plh_bill_detail_vw` (net_sale_amount, gồm VAT, trừ đơn trả hàng) → CSV
+  (`load-sales --print-query --stores … --from … --to …` in câu SQL; file ở `auto_scheduling/reports/sales`, không commit)
+  → `load-sales --file …` → `sched.actual_sales_daily` (migration 0016). Tạm thời; sau sẽ đọc view aggregate trên Databricks.
 - Chấm công HR (COL + back-test A2): SharePoint Tài chính `BI01- Finance/Data/Labor/HR_Bang cham cong/<năm>` đồng bộ OneDrive về máy
   ("Thêm lối tắt vào Tệp của tôi"), rồi `sync-attendance --load --stores …` (bản sao ở `auto_scheduling/reports/attendance`, không commit)
   → `labor-rates --sap-file …` (COL = đơn giá giờ chung × giờ công, migration 0014).
 - Nạp input: `cd auto_scheduling; ..\.venv\Scripts\python -m auto_scheduling load-inputs --stores 2189,2030 --week 2026-11-16 --tcph 2189=5.75,2184=6.08,2030=5.64`
 - Chạy engine → DB: `..\.venv\Scripts\python -m auto_scheduling run --stores 2189,2184,2030 --week 2026-11-09`
 - .NET SDK 10: `$env:USERPROFILE\.dotnet\dotnet.exe` (cài user-local, không có trong PATH). Build: `& "$env:USERPROFILE\.dotnet\dotnet.exe" build apps/api/WorkforcePlanning.Api.csproj`
-- Deploy .NET (IIS): DB đích phải ở Alembic head (0015) trước; `Scheduling:EngineRoot` = thư mục chứa
+- Deploy .NET (IIS): DB đích phải ở Alembic head (0016) trước; `Scheduling:EngineRoot` = thư mục chứa
   `auto_scheduling/auto_scheduling/service.py` (bản publish không có engine), `Scheduling:PythonExecutable` = python đã cài
   `auto_scheduling` deps; app pool phải đăng nhập được DB (engine dùng cùng connection string). Python không chạy được → run "failed" kèm lý do.
 - Web .NET: `cd apps/web; npm ci; npm run build` (ra `apps/api/wwwroot`, commit cùng code). Dev: `npm run dev`.

@@ -143,7 +143,8 @@ public class SchedulingController : ControllerBase
         [FromQuery] string? am,
         CancellationToken cancellationToken)
     {
-        await EnsureScheduleViewAsync(cancellationToken);
+        if (!await _currentUser.HasPermissionAsync(PermissionCodes.PlanningAnalysisView, cancellationToken))
+            throw new UnauthorizedAccessException("Missing Action.Planning.Analysis.View (Báo cáo khu vực).");
         var (allowed, allStores) = await GetStoreScopeAsync(cancellationToken);
         var data = await _read.GetAreaReportAsync(ParseWeek(week), om, am, allowed, allStores, cancellationToken);
         return Ok(await EnvelopeAsync(data, cancellationToken));

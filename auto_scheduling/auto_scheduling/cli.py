@@ -311,6 +311,37 @@ def _cmd_backtest_template(args) -> int:
     return 0
 
 
+def _cmd_load_sales(args) -> int:
+    """Doanh thu thực tế theo ngày (CSV từ Databricks plh_bill_detail_vw) -> sched.actual_sales_daily."""
+    import getpass
+
+    from .backtest.sales import query, read_sales, save_sales
+
+    if args.print_query:
+        if not (args.stores and args.date_from and args.date_to):
+            print("--print-query cần --stores, --from, --to")
+            return 1
+        print(query([s.strip() for s in args.stores.split(",") if s.strip()], to_date(args.date_from),
+                    to_date(args.date_to)))
+        return 0
+    files = _files(args.file or [])
+    if not files:
+        print("Không có file nào (--file)")
+        return 1
+    from .db import get_engine
+
+    eng = None if args.dry_run else get_engine()
+    user = args.user or getpass.getuser()
+    for f in files:
+        df = read_sales(f)
+        n = 0 if args.dry_run else save_sales(eng, df, f.name, user)
+        print(("[thử] " if args.dry_run else f"[ghi {n}] ") + f"{f.name}: {len(df)} store-ngày")
+        for s, g in df.groupby("store_id"):
+            print(f"   {s}: {g['date'].min():%d/%m}–{g['date'].max():%d/%m} · {g['bills'].sum():,} bill · "
+                  f"{g['net_sales'].sum() / 1e6:,.1f} triệu (gồm VAT)")
+    return 0
+
+
 def _cmd_load_attendance(args) -> int:
     """Payroll attendance (bảng chấm công HR) -> sched.actual_attendance (+ in/out times -> sched.actual_roster ATTENDANCE)."""
     import getpass
@@ -648,6 +679,16 @@ def main(argv: list[str] | None = None) -> int:
     la.add_argument("--user", default=None, help="LoadedBy (email)")
     la.add_argument("--dry-run", action="store_true", help="chỉ đọc và in, không ghi DB")
     la.set_defaults(func=_cmd_load_attendance)
+
+    ls = sub.add_parser("load-sales", help="doanh thu thực tế theo ngày (CSV từ Databricks plh_bill_detail_vw) -> sched.actual_sales_daily")
+    ls.add_argument("--file", nargs="+", default=None, help="CSV store_id,calday,bills,net_sales,net_sales_excl_vat (glob được)")
+    ls.add_argument("--print-query", action="store_true", help="in câu SQL Databricks để xuất CSV (cần --stores --from --to)")
+    ls.add_argument("--stores", default=None, help="vd 2189,2184,2030 (cho --print-query)")
+    ls.add_argument("--from", dest="date_from", default=None, help="YYYY-MM-DD (cho --print-query)")
+    ls.add_argument("--to", dest="date_to", default=None, help="YYYY-MM-DD (cho --print-query)")
+    ls.add_argument("--user", default=None, help="LoadedBy (email)")
+    ls.add_argument("--dry-run", action="store_true", help="chỉ đọc và in, không ghi DB")
+    ls.set_defaults(func=_cmd_load_sales)
 
     we = sub.add_parser("weather", help="thời tiết theo ngày (Open-Meteo) cho tỉnh/thành của các store -> sched.weather_daily")
     we.add_argument("--stores", default=None, help="mặc định: store đã/đang xếp lịch được")

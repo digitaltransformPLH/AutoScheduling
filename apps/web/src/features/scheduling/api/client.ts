@@ -269,6 +269,14 @@ export type WeekTrend = {
   tcphTarget?: number | null
   tcphMin?: number | null
   tcphMax?: number | null
+  /** TCPH theo lịch của Thứ 2–Thứ 6 / Thứ 7–Chủ nhật (chỉ xu hướng 1 store) */
+  weekdayTcph?: number | null
+  weekendTcph?: number | null
+  /** doanh thu ước tính của lịch = TC dự báo x giá trị bill (VND, chỉ xu hướng 1 store) */
+  estRevenue?: number | null
+  /** doanh thu thực tế (net sau giảm giá, gồm VAT; bill Databricks); salesDays < 7 = tuần chưa đủ */
+  actualSales?: number | null
+  salesDays?: number
   /** giờ Regular / Training của lịch */
   regularHours?: number | null
   trainingHours?: number | null
@@ -321,6 +329,8 @@ export type AreaStoreRow = {
   openDays: number
   daysInTarget: number
   slots: number
+  /** khung giờ mở cửa thiếu người so với nhu cầu */
+  staffGapSlots: number
   neededStaffHours: number
   missingStaffHours: number
   hoursWithoutManager: number

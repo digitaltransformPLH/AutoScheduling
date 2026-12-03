@@ -1,6 +1,8 @@
+import { CalendarOutlined } from '@ant-design/icons'
 import type { ReactNode } from 'react'
 import { NavLink, Outlet } from 'react-router-dom'
 import { useAuth } from '../../features/auth/AuthContext'
+import { LanguageSwitch, useI18n } from '../i18n/I18nContext'
 import { PermissionCodes } from '../api/types'
 import logoUrl from '../../assets/phuclong-logo.png'
 
@@ -28,6 +30,7 @@ function AdminNavSection({
 
 export function AdminLayout() {
   const { me, logout, hasPermission } = useAuth()
+  const { t } = useI18n()
 
   const showUsers = hasPermission(PermissionCodes.UserManage)
   const showRoles = hasPermission(PermissionCodes.RoleManage)
@@ -38,6 +41,7 @@ export function AdminLayout() {
   const showSchedView =
     hasPermission(PermissionCodes.PlanningOverviewView) ||
     hasPermission(PermissionCodes.PlanningAnalysisView)
+  const showAreaReport = hasPermission(PermissionCodes.PlanningAnalysisView)
   const showEmployeeAvailability =
     hasPermission(PermissionCodes.EmployeeAvailabilityView) ||
     hasPermission(PermissionCodes.EmployeeAvailabilityManage)
@@ -55,71 +59,68 @@ export function AdminLayout() {
           <h1><img className="admin-brand-logo" src={logoUrl} alt="Phúc Long Auto Scheduling" /></h1>
         </div>
 
-        <AdminNavSection title="Xếp lịch" show={showSchedView}>
+        <AdminNavSection title={t('Xếp lịch')} show={showSchedView}>
           <NavLink to="/scheduling/roster" className={navClass}>
-            Lịch làm việc
+            {t('Lịch làm việc')}
           </NavLink>
         </AdminNavSection>
 
-        <AdminNavSection title="Dữ liệu đầu vào" show={showDataInputs}>
+        <AdminNavSection title={t('Dữ liệu đầu vào')} show={showDataInputs}>
           {showEmployees && (
             <NavLink to="/employees" className={navClass}>
-              Nhân viên
+              {t('Nhân viên')}
             </NavLink>
           )}
           {showEmployees && showSchedView && (
             <NavLink to="/proficiency" className={navClass}>
-              Kỹ năng nhân viên
+              {t('Kỹ năng nhân viên')}
             </NavLink>
           )}
           {showEmployeeAvailability && (
             <NavLink to="/employee-availability" className={navClass}>
-              Lịch bận nhân viên
+              {t('Lịch bận nhân viên')}
             </NavLink>
           )}
           {showStoreConfig && (
             <NavLink to="/store-config" className={navClass}>
-              Cấu hình cửa hàng
+              {t('Cấu hình cửa hàng')}
             </NavLink>
           )}
         </AdminNavSection>
 
-        <AdminNavSection title="Báo cáo" show={showSchedView}>
-          <NavLink to="/scheduling" end className={navClass}>
-            Tổng quan
-          </NavLink>
+        <AdminNavSection title={t('Báo cáo')} show={showAreaReport}>
           <NavLink to="/scheduling/area" className={navClass}>
-            Báo cáo khu vực
+            {t('Báo cáo khu vực')}
           </NavLink>
         </AdminNavSection>
 
-        <AdminNavSection title="Tổ chức" show={showOrganization}>
+        <AdminNavSection title={t('Tổ chức')} show={showOrganization}>
           {showStores && (
             <NavLink to="/stores" className={navClass}>
-              Cửa hàng
+              {t('Cửa hàng')}
             </NavLink>
           )}
           {showAmOm && (
             <NavLink to="/am-om" className={navClass}>
-              Phân cấp AM → OM
+              {t('Phân cấp AM → OM')}
             </NavLink>
           )}
         </AdminNavSection>
 
-        <AdminNavSection title="Quản trị hệ thống" show={showSystem}>
+        <AdminNavSection title={t('Quản trị hệ thống')} show={showSystem}>
           {showUsers && (
             <NavLink to="/users" className={navClass}>
-              Người dùng
+              {t('Người dùng')}
             </NavLink>
           )}
           {showRoles && (
             <NavLink to="/roles" className={navClass}>
-              Vai trò & quyền
+              {t('Vai trò & quyền')}
             </NavLink>
           )}
           {showSchedView && (
             <NavLink to="/scheduling/runs" className={navClass}>
-              Lịch sử xếp lịch
+              {t('Lịch sử xếp lịch')}
             </NavLink>
           )}
         </AdminNavSection>
@@ -127,17 +128,18 @@ export function AdminLayout() {
 
       <div className="admin-main">
         <header className="admin-header">
-          <div>
-            <h2>Auto Scheduling</h2>
-            <p>Quản trị dữ liệu, xếp lịch và phân quyền</p>
+          <div className="admin-title">
+            <span className="admin-title-mark" aria-hidden><CalendarOutlined /></span>
+            <h2>Auto <span>Scheduling</span></h2>
           </div>
           <div className="admin-user">
+            <LanguageSwitch />
             <div className="meta">
               <b>{me?.displayName || me?.email || '—'}</b>
               <span>{me?.role || '—'}</span>
             </div>
             <button type="button" className="btn" onClick={() => void logout()}>
-              Đăng xuất
+              {t('Đăng xuất')}
             </button>
           </div>
         </header>

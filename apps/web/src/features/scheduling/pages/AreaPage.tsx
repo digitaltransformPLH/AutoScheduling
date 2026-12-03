@@ -1,10 +1,11 @@
-// Báo cáo khu vực (cho OM / AM): KPI tuần, giờ công theo tháng (kỳ lương) và xu hướng các store theo OM → AM → store.
+// Báo cáo khu vực (cho OM / AM), lọc theo tháng (kỳ lương 26 -> 25): giờ công của kỳ, KPI của tuần gần nhất có lịch trong kỳ
+// và xu hướng 8 tuần tới tuần đó, theo OM → AM → store.
 // Store lấy theo quyền của user; OM / AM lấy từ dim_store_detail (trống = "Chưa phân công").
 import { Alert, Empty, Select, Spin } from 'antd'
 import { useEffect, useMemo } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import type { AreaReport } from '../api/client'
-import { useAreaReport, useForecastWeeks, useSchedules } from '../api/hooks'
+import { useAreaReport, useSchedules } from '../api/hooks'
 import { WeeklyTrends } from '../components/overview/WeeklyTrends'
 import { WeekTable } from '../components/overview/WeekTable'
 import { WorkingTime, payrollMonthOf } from '../components/area/WorkingTime'
@@ -13,16 +14,27 @@ import { addDays, ddmm, fmt, fmtMillion, isoWeek } from '../lib/format'
 
 const ALL = '*'   // API: om=* = tất cả OM; không gửi om = OM đầu tiên
 
+/** Payroll period of a month (yyyy-MM): 26th of the previous month -> 25th. */
+function periodOf(month: string) {
+  const [y, m] = month.split('-').map(Number)
+  return { start: new Date(Date.UTC(y, m - 2, 26)).toISOString().slice(0, 10), end: `${month}-25` }
+}
+
+/** Monday of the week of a date (yyyy-MM-dd). */
+function mondayOf(iso: string) {
+  const d = new Date(`${iso}T00:00:00Z`)
+  return addDays(iso, -((d.getUTCDay() + 6) % 7))
+}
+
 const pct = (a?: number | null, b?: number | null) => (a == null || !b ? null : (100 * (a - b)) / b)
 const signed = (v: number | null, d = 1) => (v == null ? '—' : `${v > 0 ? '+' : ''}${fmt(v, d)}%`)
 const inBand = (v: number | null | undefined, a: Agg) => v != null && a.tcphMin != null && a.tcphMax != null && v >= a.tcphMin && v <= a.tcphMax
 
 export function AreaPage() {
   const [sp, setSp] = useSearchParams()
-  const week = sp.get('week')
   const om = sp.get('om')
   const am = sp.get('am')
-  const month = sp.get('month') ?? (week ? payrollMonthOf(addDays(week, 3)) : payrollMonthOf(new Date().toISOString().slice(0, 10)))
+  const monthParam = sp.get('month')
   const set = (next: Record<string, string | null>) =>
     setSp((prev) => {
       const p = new URLSearchParams(prev)
@@ -33,26 +45,21 @@ export function AreaPage() {
       return p
     }, { replace: true })
 
-  const fweeks = useForecastWeeks()
   const schedules = useSchedules(null)
+  const scheduled = useMemo(() => (schedules.data ?? []).filter((s) => s.status === 'Nháp').map((s) => s.weekStart).sort(), [schedules.data])
+  // default month: payroll month of the latest scheduled week (else today)
+  const month = monthParam ?? payrollMonthOf(scheduled.length ? addDays(scheduled[scheduled.length - 1], 3) : new Date().toISOString().slice(0, 10))
+  const period = periodOf(month)
+  // week of the KPI / trend: latest scheduled week overlapping the payroll period, else the week of the period end
+  const week = scheduled.filter((w) => w <= period.end && addDays(w, 6) >= period.start).pop() ?? mondayOf(period.end)
   const report = useAreaReport(week, om, am)
   const data = report.data && report.data.weekStart === week ? report.data : undefined
 
-  // default week: latest week with a schedule (else latest forecast week)
   useEffect(() => {
-    if (week || !schedules.data || !fweeks.data) return
-    const w = schedules.data.filter((s) => s.status === 'Nháp')[0]?.weekStart ?? fweeks.data[0]?.weekStart
-    if (w) set({ week: w })
+    if (monthParam || !schedules.data) return
+    set({ month })
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [week, schedules.data, fweeks.data])
-
-  const weekOptions = useMemo(() => {
-    const done = new Set((schedules.data ?? []).filter((s) => s.status === 'Nháp').map((s) => s.weekStart))
-    const all = new Set([...(fweeks.data ?? []).map((f) => f.weekStart), ...done])
-    return [...all].sort().reverse().map((w) => ({
-      value: w, label: `Tuần ${isoWeek(w)} · ${ddmm(w)} – ${ddmm(addDays(w, 6))}${done.has(w) ? '' : ' · chưa có lịch'}`,
-    }))
-  }, [schedules.data, fweeks.data])
+  }, [monthParam, schedules.data])
 
   // payroll months (kỳ lương 26 -> 25): 12 months back from next month
   const monthOptions = useMemo(() => {
@@ -83,15 +90,12 @@ export function AreaPage() {
           <h1 className="action-title">Báo cáo khu vực</h1>
           <div className="sub">
             {omShown && omShown !== ALL ? `OM ${omShown}` : 'Tất cả OM'}{am ? ` · AM ${am}` : ''}
-            {week && ` · Tuần ${isoWeek(week)} · ${ddmm(week)} – ${ddmm(addDays(week, 6))}/${addDays(week, 6).slice(0, 4)}`}
-            {` · Giờ công kỳ T${Number(month.slice(5, 7))}/${month.slice(0, 4)}`}
+            {` · Kỳ lương T${Number(month.slice(5, 7))}/${month.slice(0, 4)} (${ddmm(period.start)} – ${ddmm(period.end)})`}
           </div>
         </div>
         <div className="area-filters">
-          <Select style={{ width: 280 }} value={week ?? undefined} options={weekOptions} placeholder="Chọn tuần"
-            onChange={(v) => set({ week: v })} loading={fweeks.isLoading} />
-          <Select style={{ width: 220 }} value={month} options={monthOptions} onChange={(v) => set({ month: v })}
-            title="Tháng (kỳ lương) cho bảng Giờ công theo tháng" />
+          <Select style={{ width: 240 }} value={month} options={monthOptions} onChange={(v) => set({ month: v })}
+            title="Tháng (kỳ lương 26 → 25)" />
           <Select style={{ width: 230 }} value={omShown ?? (report.data ? ALL : undefined)} placeholder="OM"
             options={[{ value: ALL, label: 'Tất cả OM' }, ...omOptions]} onChange={(v) => set({ om: v, am: null })} />
           <Select style={{ width: 230 }} value={am ?? ALL}
@@ -116,6 +120,9 @@ function AreaBody({ data, week, month, fetching }: { data: AreaReport; week: str
   const sel = data.trend.find((t) => t.weekStart === week)
   return (
     <div style={{ opacity: fetching ? 0.6 : 1 }}>
+      <div className="area-week-note">
+        Chỉ số tuần {isoWeek(week)} ({ddmm(week)} – {ddmm(addDays(week, 6))}): tuần gần nhất có lịch trong kỳ lương · xu hướng 8 tuần tới tuần này
+      </div>
       <AreaKpis a={total} />
       <WorkingTime stores={data.stores} month={month} />
       <WeeklyTrends data={data.trend} loading={false} week={week} tcphMin={sel?.tcphMin} tcphMax={sel?.tcphMax} tcphTarget={sel?.tcphTarget} stacked />
@@ -136,7 +143,7 @@ function AreaKpis({ a }: { a: Agg }) {
     [inBand(a.tcph, a) ? '' : 'alert', 'TCPH khu vực', `${fmt(a.tcph, 2)} <small>/ ${fmt(a.tcphMin, 2)}–${fmt(a.tcphMax, 2)}</small>`,
       `${a.inBand}/${a.scheduled + a.stale} store trong khung${a.actualTcph != null ? ` · thực tế ${fmt(a.actualTcph, 2)}` : ''}`],
     [(a.staffCoveragePct ?? 100) < 95 ? 'alert' : '', 'Đủ người / có quản lý', `${fmt(a.staffCoveragePct)}% <small>/ ${fmt(a.managerCoveragePct)}%</small>`,
-      `Thiếu ${fmt(a.missingStaffHours)} giờ-người · ${fmt(a.hoursWithoutManager)} giờ không quản lý`],
+      `${fmt(a.staffGapSlots)} khung giờ thiếu người`],
     ['', 'Chi phí nhân sự ước tính', a.estLaborCost == null ? '—'
       : `${fmtMillion(a.estLaborCost)}${a.estLaborCostPct == null ? '' : ` <small>/ ${fmt(a.estLaborCostPct, 1)}%</small>`}`,
       a.estLaborCost == null ? 'Chưa có đơn giá' : '% doanh thu dự báo · đơn giá bình quân SAP'],

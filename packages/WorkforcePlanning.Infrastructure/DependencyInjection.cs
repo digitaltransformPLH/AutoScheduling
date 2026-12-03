@@ -63,17 +63,18 @@ public static class DependencyInjection
         var logger = scope.ServiceProvider.GetService<ILoggerFactory>()?.CreateLogger("StoreOrgSeed");
         await StoreOrgSeedService.EnsureSeedAsync(db, logger);
 
+        // Permission names + roles Admin / OM / AM / SM before the org users are seeded into OM / AM.
+        await EnsurePermissionCatalogAsync(db, cancellationToken: default);
+
         var auth = scope.ServiceProvider.GetRequiredService<IOptions<AuthOptions>>().Value;
         var authOptions = scope.ServiceProvider.GetRequiredService<IOptions<AuthOptions>>();
         await OrgUserSeedService.EnsureSeedAsync(db, authOptions, logger, cancellationToken: default);
-
-        // Ensure menu-level permissions exist even if the DB was created before we added them.
-        await EnsureMenuLevelPermissionsAsync(db, cancellationToken: default);
+        await OrgUserSeedService.MoveLegacyManagersAsync(db, logger, cancellationToken: default);
 
         var email = (auth.AdminEmail ?? "admin@phuclong.com").Trim().ToLowerInvariant();
         if (string.IsNullOrWhiteSpace(email)) return;
 
-        var adminRole = await db.Roles.FirstOrDefaultAsync(r => r.Name == "Administrator");
+        var adminRole = await db.Roles.FirstOrDefaultAsync(r => r.Name == RoleNames.Admin);
         if (adminRole is null) return;
 
         var storeManagePerm = await db.Permissions.FirstOrDefaultAsync(p => p.Code == PermissionCodes.StoreManage);
@@ -111,74 +112,52 @@ public static class DependencyInjection
         await db.SaveChangesAsync();
     }
 
-    private static async Task EnsureMenuLevelPermissionsAsync(WorkforcePlanningDbContext db, CancellationToken cancellationToken)
+    /// <summary>
+    /// Runtime data only (no EF migration): every catalog permission exists with its current Vietnamese name, roles
+    /// OM / AM / SM exist, Administrator has every permission. A role OM / AM / SM gets its default set only while it
+    /// has no permission at all, so later changes on the Roles page are kept.
+    /// </summary>
+    private static async Task EnsurePermissionCatalogAsync(WorkforcePlanningDbContext db, CancellationToken cancellationToken)
     {
-        // Seed only "new" menu-level permissions. Existing permissions are expected to exist already.
-        var requiredPermissions = new Dictionary<string, string>
+        var perms = await db.Permissions.ToListAsync(cancellationToken);
+        foreach (var (code, name) in PermissionCodes.Catalog)
         {
-            [PermissionCodes.PlanningInputView] = "Xem tab Nhập dữ liệu & Cấu hình",
-            [PermissionCodes.PlanningOverviewView] = "Xem tab Tổng quan",
-            [PermissionCodes.PlanningAnalysisView] = "Xem tab Phân tích & Weekly roster",
-            [PermissionCodes.DashboardView] = "Xem Dashboard",
-            [PermissionCodes.ZonePlanningView] = "Xem Zone Planning",
-            [PermissionCodes.AmOmManage] = "Quản lý Mapping AM → OM",
-            [PermissionCodes.EmployeeView] = "Xem danh sách nhân viên",
-            [PermissionCodes.EmployeeManage] = "Quản lý nhân viên",
-            [PermissionCodes.EmployeeAvailabilityView] = "Xem lịch bận nhân viên",
-            [PermissionCodes.EmployeeAvailabilityManage] = "Quản lý lịch bận nhân viên",
-            [PermissionCodes.StoreConfigView] = "Xem cấu hình OPS cửa hàng",
-            [PermissionCodes.StoreConfigManage] = "Quản lý cấu hình OPS cửa hàng",
-        };
-
-        foreach (var (code, name) in requiredPermissions)
-        {
-            if (await db.Permissions.AnyAsync(p => p.Code == code, cancellationToken))
-                continue;
-
-            db.Permissions.Add(new Permission { Code = code, Name = name });
+            var p = perms.FirstOrDefault(x => string.Equals(x.Code, code, StringComparison.OrdinalIgnoreCase));
+            if (p is null)
+                db.Permissions.Add(new Permission { Code = code, Name = name });
+            else if (p.Name != name)
+                p.Name = name;
         }
-
         await db.SaveChangesAsync(cancellationToken);
 
-        // Seed default permission sets for system roles.
-        // Note: this is only for baseline behavior; admin can change/assign permissions later.
-        var adminRole = await db.Roles.FirstOrDefaultAsync(r => r.Name == "Administrator", cancellationToken);
-        var managerRole = await db.Roles.FirstOrDefaultAsync(r => r.Name == "Manager", cancellationToken);
-        var staffRole = await db.Roles.FirstOrDefaultAsync(r => r.Name == "Staff", cancellationToken);
-        var viewerRole = await db.Roles.FirstOrDefaultAsync(r => r.Name == "Viewer", cancellationToken);
-        if (adminRole is null || managerRole is null || staffRole is null || viewerRole is null)
-            return;
+        var adminRole = await db.Roles.FirstOrDefaultAsync(r => r.Name == RoleNames.Admin, cancellationToken);
+        if (adminRole is not null)
+            await EnsureRolePermissionsAsync(db, adminRole.Id, PermissionCodes.All, cancellationToken);
 
-        var allPerms = PermissionCodes.All;
-        await EnsureRolePermissionsAsync(db, adminRole.Id, allPerms, cancellationToken);
-
-        var managerPerms = new[]
+        var defaults = new (string Role, string Description, string[] Perms)[]
         {
-            PermissionCodes.PublishedView,
-            PermissionCodes.PublishSchedule,
-            PermissionCodes.StoreView,
-            PermissionCodes.PlanningInputView,
-            PermissionCodes.PlanningOverviewView,
-            PermissionCodes.PlanningAnalysisView,
-            PermissionCodes.EmployeeAvailabilityView,
-            PermissionCodes.EmployeeAvailabilityManage,
-            PermissionCodes.StoreConfigView,
-            PermissionCodes.StoreConfigManage,
+            (RoleNames.Om, "Operation Manager: lịch và báo cáo các store trong vùng, cấu hình cửa hàng", PermissionCodes.AreaDefaults),
+            (RoleNames.Am, "Area Manager: lịch và báo cáo các store phụ trách, cấu hình cửa hàng", PermissionCodes.AreaDefaults),
+            (RoleNames.Sm, "Store Manager: nhập dữ liệu, tạo lịch và sửa ca của store", PermissionCodes.SmDefaults),
         };
-        await EnsureRolePermissionsAsync(db, managerRole.Id, managerPerms, cancellationToken);
-
-        var staffPerms = new[]
+        foreach (var (name, description, codes) in defaults)
         {
-            PermissionCodes.PublishedView,
-            PermissionCodes.StoreView,
-        };
-        await EnsureRolePermissionsAsync(db, staffRole.Id, staffPerms, cancellationToken);
+            var role = await db.Roles.FirstOrDefaultAsync(r => r.Name == name, cancellationToken);
+            if (role is null)
+            {
+                role = new Role { Name = name, Description = description, IsSystem = false };
+                db.Roles.Add(role);
+                await db.SaveChangesAsync(cancellationToken);
+            }
+            else if (string.IsNullOrWhiteSpace(role.Description))
+            {
+                role.Description = description;
+                await db.SaveChangesAsync(cancellationToken);
+            }
 
-        var viewerPerms = new[]
-        {
-            PermissionCodes.PublishedView,
-        };
-        await EnsureRolePermissionsAsync(db, viewerRole.Id, viewerPerms, cancellationToken);
+            if (!await db.RolePermissions.AnyAsync(rp => rp.RoleId == role.Id, cancellationToken))
+                await EnsureRolePermissionsAsync(db, role.Id, codes, cancellationToken);
+        }
     }
 
     private static async Task EnsureRolePermissionsAsync(

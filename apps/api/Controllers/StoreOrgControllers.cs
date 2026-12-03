@@ -27,10 +27,8 @@ public class StoresController : ControllerBase
         [FromQuery] string? search,
         CancellationToken cancellationToken)
     {
+        // No Store.View needed: the list follows the user's store scope (store pickers of the input pages).
         var canManage = await CanManageStoresAsync(cancellationToken);
-        var canView = await _currentUser.HasPermissionAsync(PermissionCodes.StoreView, cancellationToken);
-        if (!canManage && !canView)
-            throw new UnauthorizedAccessException("Missing Store.View or Store.Manage.");
 
         if (canManage && page.HasValue && pageSize.HasValue)
             return Ok(await _stores.ListPagedAsync(page.Value, pageSize.Value, search, cancellationToken));

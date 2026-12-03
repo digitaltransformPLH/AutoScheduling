@@ -28,6 +28,8 @@ export type Agg = {
   managerCoveragePct: number | null
   skillCoveragePct: number | null
   missingStaffHours: number
+  /** open hour slots with fewer staff than needed */
+  staffGapSlots: number
   hoursWithoutManager: number
   estLaborCost: number | null
   estLaborCostPct: number | null
@@ -82,6 +84,7 @@ export function aggregate(rows: AreaStoreRow[], bandPct: number): Agg {
     managerCoveragePct: slots > 0 ? (100 * (slots - noMgr)) / slots : null,
     skillCoveragePct: skillSlots > 0 ? sum(skill.map((r) => r.skillCoveragePct! * r.slots)) / skillSlots : null,
     missingStaffHours: missing,
+    staffGapSlots: sum(done.map((r) => r.staffGapSlots ?? 0)),
     hoursWithoutManager: noMgr,
     estLaborCost: cost.length ? sum(cost.map((r) => r.estLaborCost)) : null,
     estLaborCostPct: cost.length && rev > 0 ? (100 * sum(cost.map((r) => r.estLaborCost))) / rev : null,

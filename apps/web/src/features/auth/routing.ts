@@ -5,7 +5,7 @@ export function defaultAdminPath(me: MeResponse | { permissions: string[] }): st
   const perms = me.permissions ?? []
   const has = (code: string) => perms.some((p) => p.toLowerCase() === code.toLowerCase())
   if (has(PermissionCodes.PlanningOverviewView) || has(PermissionCodes.PlanningAnalysisView)) {
-    return '/scheduling'
+    return '/scheduling/roster'
   }
   if (has(PermissionCodes.UserManage)) return '/users'
   if (has(PermissionCodes.RoleManage)) return '/roles'

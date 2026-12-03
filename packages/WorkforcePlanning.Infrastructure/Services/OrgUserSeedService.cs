@@ -29,10 +29,11 @@ public static class OrgUserSeedService
         if (!await db.Persons.AnyAsync(cancellationToken))
             return;
 
-        var managerRole = await db.Roles.FirstOrDefaultAsync(r => r.Name == "Manager", cancellationToken);
-        if (managerRole is null)
+        var omRole = await db.Roles.FirstOrDefaultAsync(r => r.Name == RoleNames.Om, cancellationToken);
+        var amRole = await db.Roles.FirstOrDefaultAsync(r => r.Name == RoleNames.Am, cancellationToken);
+        if (omRole is null || amRole is null)
         {
-            logger?.LogWarning("Manager role not found; skipping org user seed.");
+            logger?.LogWarning("OM / AM role not found; skipping org user seed.");
             return;
         }
 
@@ -88,7 +89,7 @@ public static class OrgUserSeedService
             {
                 Email = email,
                 DisplayName = person.FullName,
-                RoleId = managerRole.Id,
+                RoleId = person.Role == PersonRoles.Rom ? omRole.Id : amRole.Id,
                 AllStores = false,
                 IsActive = true
             };
@@ -111,6 +112,47 @@ public static class OrgUserSeedService
 
         if (created > 0 || skipped > 0)
             logger?.LogInformation("Org user seed: {Created} created, {Skipped} skipped.", created, skipped);
+    }
+
+    /// <summary>Accounts seeded before the OM / AM roles existed are still on "Manager": move them to OM (ROM) or AM
+    /// by their person record. Accounts already moved or changed by hand are left alone.</summary>
+    public static async Task MoveLegacyManagersAsync(
+        WorkforcePlanningDbContext db,
+        ILogger? logger = null,
+        CancellationToken cancellationToken = default)
+    {
+        var legacy = await db.Roles.FirstOrDefaultAsync(r => r.Name == RoleNames.LegacyManager, cancellationToken);
+        var omRole = await db.Roles.FirstOrDefaultAsync(r => r.Name == RoleNames.Om, cancellationToken);
+        var amRole = await db.Roles.FirstOrDefaultAsync(r => r.Name == RoleNames.Am, cancellationToken);
+        if (legacy is null || omRole is null || amRole is null)
+            return;
+
+        var users = await db.Users.Where(u => u.RoleId == legacy.Id).ToListAsync(cancellationToken);
+        if (users.Count == 0)
+            return;
+
+        var personRole = (await db.Persons.AsNoTracking()
+                .Where(p => p.Email != null && p.Email != "" && (p.Role == PersonRoles.Am || p.Role == PersonRoles.Rom))
+                .Select(p => new { p.Email, p.Role, p.IsActive })
+                .ToListAsync(cancellationToken))
+            .GroupBy(p => p.Email!.Trim().ToLowerInvariant())
+            // ROM wins when the same mail is both (OM covers the AM stores anyway)
+            .ToDictionary(g => g.Key, g => g.Any(p => p.Role == PersonRoles.Rom) ? PersonRoles.Rom : PersonRoles.Am);
+
+        var moved = 0;
+        foreach (var user in users)
+        {
+            if (!personRole.TryGetValue(user.Email.Trim().ToLowerInvariant(), out var role))
+                continue;
+            user.RoleId = role == PersonRoles.Rom ? omRole.Id : amRole.Id;
+            moved++;
+        }
+
+        if (moved > 0)
+        {
+            await db.SaveChangesAsync(cancellationToken);
+            logger?.LogInformation("Moved {Count} org users from Manager to OM / AM.", moved);
+        }
     }
 
     private static bool ShouldSkipPerson(Person person, string email)
