@@ -148,10 +148,7 @@ public class SchedulingRunService : ISchedulingRunService
                 CreateNoWindow = true,
                 WorkingDirectory = repoRoot
             };
-            psi.Environment["SCHED_SQL_CONN"] = _connectionString;
-            psi.Environment["PYTHONPATH"] = Path.Combine(repoRoot, "auto_scheduling");
-            if (!string.IsNullOrWhiteSpace(_options.DefaultAvailabilityWeek))
-                psi.Environment["SCHED_DEFAULT_AVAILABILITY_WEEK"] = _options.DefaultAvailabilityWeek;
+            SetEngineEnvironment(psi, repoRoot);
 
             using var proc = Process.Start(psi);
             if (proc is null)
@@ -255,8 +252,7 @@ public class SchedulingRunService : ISchedulingRunService
                 CreateNoWindow = true,
                 WorkingDirectory = repoRoot
             };
-            psi.Environment["SCHED_SQL_CONN"] = _connectionString;
-            psi.Environment["PYTHONPATH"] = Path.Combine(repoRoot, "auto_scheduling");
+            SetEngineEnvironment(psi, repoRoot);
             psi.Environment["PYTHONIOENCODING"] = "utf-8";
             psi.StandardOutputEncoding = System.Text.Encoding.UTF8;
             using var proc = Process.Start(psi);
@@ -287,6 +283,17 @@ public class SchedulingRunService : ISchedulingRunService
             GlobalEngineLock.Release();
             try { File.Delete(reqPath); File.Delete(scriptPath); } catch { /* ignore */ }
         }
+    }
+
+    /// <summary>Settings of the Python engine come from appsettings (Scheduling:*), not from the repo .env: an environment
+    /// variable wins over .env in the engine, so the deployed API decides back-test (past weeks) and the reused busy week.</summary>
+    private void SetEngineEnvironment(ProcessStartInfo psi, string repoRoot)
+    {
+        psi.Environment["SCHED_SQL_CONN"] = _connectionString;
+        psi.Environment["PYTHONPATH"] = Path.Combine(repoRoot, "auto_scheduling");
+        psi.Environment["SCHED_ALLOW_PAST_WEEKS"] = _options.BackTest ? "true" : "false";
+        if (!string.IsNullOrWhiteSpace(_options.DefaultAvailabilityWeek))
+            psi.Environment["SCHED_DEFAULT_AVAILABILITY_WEEK"] = _options.DefaultAvailabilityWeek;
     }
 
     private async Task MarkFailedAsync(int runId, string message)

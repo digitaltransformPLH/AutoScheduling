@@ -75,7 +75,11 @@ User: Thanh (OPS, Phúc Long). Trả lời bằng tiếng Việt, giữ thuật 
   `auto_scheduling/auto_scheduling/service.py` (bản publish không có engine), `Scheduling:PythonExecutable` = python đã cài
   `auto_scheduling` deps; app pool phải đăng nhập được DB (engine dùng cùng connection string). Python không chạy được → run "failed" kèm lý do.
 - Web .NET: `cd apps/web; npm ci; npm run build` (ra `apps/api/wwwroot`, commit cùng code). Dev: `npm run dev`.
+- Chạy localhost (API :5224 + web dev :5173, dừng server cũ trên 2 cổng): `powershell -ExecutionPolicy Bypass -File scripts\run-local.ps1`
+  (`-Build` = tsc + npm build trước, `-ApiOnly`).
 - Test: `.venv\Scripts\python -m pytest -q` · DB thật: `-m integration`
 - `.env` cần `SCHED_SQL_CONN` (chuỗi ADO, cùng `ConnectionStrings:DefaultConnection` của .NET); back-test: `SCHED_ALLOW_PAST_WEEKS=true` + `SCHED_DEFAULT_AVAILABILITY_WEEK`
+  (chỉ cho CLI). Khi .NET gọi engine, `appsettings.json` quyết định: `Scheduling:BackTest` → `SCHED_ALLOW_PAST_WEEKS`,
+  `Scheduling:DefaultAvailabilityWeek` → `SCHED_DEFAULT_AVAILABILITY_WEEK` (biến môi trường thắng `.env`).
 - Mã ca chấm công ở bảng `dbo.dim_shift_code` (platform tạo, migration 0005; engine đọc `sched.vw_engine_shift_code`).
   Test dùng `auto_scheduling/tests/fixtures/shift_codes.csv`.
