@@ -3,7 +3,7 @@ import { PageLoading } from '../../shared/components/PageLoading'
 import { SearchSuggest } from '../../shared/components/SearchSuggest'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useAuth } from '../auth/AuthContext'
-import { PermissionCodes } from '../../shared/api/types'
+import { PermissionCodes, WEEKDAY_LABELS } from '../../shared/api/types'
 import * as storeConfigApi from './api'
 import { StoreConfigFormModal } from './StoreConfigFormModal'
 
@@ -160,10 +160,12 @@ export function StoreConfigPage() {
                     <th>Mã</th>
                     <th>Tên</th>
                     <th>TCPH target</th>
-                    <th>Ceiling mult</th>
-                    <th>Open</th>
-                    <th>Close</th>
-                    <th>Min/slot</th>
+                    <th>Số người mở cửa</th>
+                    <th>Số người đóng cửa</th>
+                    <th>Tối thiểu / giờ</th>
+                    <th>Trước giờ mở (phút)</th>
+                    <th>Sau giờ đóng (phút)</th>
+                    <th>Ngày đóng cửa</th>
                     <th>Trạng thái</th>
                     <th />
                   </tr>
@@ -171,7 +173,7 @@ export function StoreConfigPage() {
                 <tbody>
                   {items.length === 0 ? (
                     <tr>
-                      <td colSpan={9}>Không có dữ liệu</td>
+                      <td colSpan={11}>Không có dữ liệu</td>
                     </tr>
                   ) : (
                     items.map((row) => (
@@ -179,10 +181,12 @@ export function StoreConfigPage() {
                         <td>{row.storeCode}</td>
                         <td>{row.storeName}</td>
                         <td>{fmtNum(row.tcphTarget)}</td>
-                        <td>{fmtNum(row.tcphCeilingMult)}</td>
                         <td>{fmtNum(row.openStaff, 0)}</td>
                         <td>{fmtNum(row.closeStaff, 0)}</td>
                         <td>{fmtNum(row.minStaffPerSlot, 0)}</td>
+                        <td>{fmtNum(row.beforeOpenMin, 0)}</td>
+                        <td>{fmtNum(row.afterCloseMin, 0)}</td>
+                        <td>{row.closedWeekdays?.length ? row.closedWeekdays.map((d) => WEEKDAY_LABELS[d]).join(', ') : '—'}</td>
                         <td>
                           <span className={`pill ${row.isConfigured ? 'on' : 'off'}`}>
                             {row.isConfigured ? 'Đã cấu hình' : 'Chưa cấu hình'}

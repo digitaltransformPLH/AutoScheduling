@@ -257,7 +257,7 @@ export type WeekTrend = {
   /** bill thực tế; actualDays < 7 = tuần chưa đủ */
   actualTc?: number | null
   actualDays: number
-  /** giờ công Regular + Training (tính TCPH), NSO, nghỉ phép có lương */
+  /** giờ công Regular (tính TCPH), Training + NSO (ngoài TCPH), nghỉ phép có lương */
   laborHours?: number | null
   nsoHours?: number | null
   alHours?: number | null

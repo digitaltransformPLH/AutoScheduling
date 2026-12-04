@@ -63,6 +63,11 @@ export function EmployeesPage() {
     queryFn: () => storesApi.listStoresSimple(),
     enabled: me?.allStores ?? false,
   })
+  // receiving store of a secondment: any active store, not only the user's own
+  const allStoresQuery = useQuery({
+    queryKey: ['stores', 'all'],
+    queryFn: () => storesApi.listAllStores(),
+  })
 
   const lookupsQuery = useQuery({
     queryKey: ['employees', 'lookups'],
@@ -600,7 +605,7 @@ export function EmployeesPage() {
             open={secondmentModalOpen}
             employee={secondmentEmployee}
             secondment={editingSecondment}
-            stores={stores}
+            stores={allStoresQuery.data ?? stores}
             onClose={() => setSecondmentModalOpen(false)}
             onSaved={onSavedSecondment}
           />

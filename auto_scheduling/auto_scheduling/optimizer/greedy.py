@@ -82,6 +82,10 @@ class GreedyScheduler:
     def special_pt(self) -> list[Employee]:
         return self._emps(lambda e: e.is_special_pt)
 
+    def special_has_room(self, emp: Employee) -> bool:
+        """H06: NSO / Training PT take one more 4h shift only while under special_pt_weekly_max (20h)."""
+        return self.r.weekly_hours(emp.employee_id) + self.cfg.special_pt_hours <= self.cfg.special_pt_weekly_max + 1e-9
+
     def by_hours(self, emps: list[Employee]) -> list[Employee]:
         return sorted(emps, key=lambda e: (self.r.weekly_hours(e.employee_id), e.employee_id))
 
@@ -400,7 +404,8 @@ class GreedyScheduler:
     def _add_anchored_pt(self, d: date, side: str, dem: DayDemand) -> bool:
         r, cal = self.r, self.cal
         st = r.day_state(d)
-        for kind, emps in ((PT, self.by_hours(self.regular_pt())), (SPECIAL, self.by_hours(self.special_pt()))):
+        specials = [e for e in self.by_hours(self.special_pt()) if self.special_has_room(e)]     # H06
+        for kind, emps in ((PT, self.by_hours(self.regular_pt())), (SPECIAL, specials)):
             tpls = [t for t in self.templates.of_kind(kind)
                     if (side == "OPEN" and cal.is_opener(t.start_min)) or (side == "CLOSE" and cal.is_closer(t.start_min, t.end_min))]
             for emp in emps:
@@ -494,7 +499,7 @@ class GreedyScheduler:
             any_available = any(
                 any(set(self.covered(t)) & gaps for t in r.available_templates(e.employee_id, d, PT))
                 for e in self.regular_pt())
-            hours_tcph = st.hours_reg + st.hours_train
+            hours_tcph = st.hours_tcph
             if any_available and hours_tcph + cfg.pt_min_hours > dem.band_max_hours + 1e-6:
                 self.issues.warning(
                     "COVERAGE_SACRIFICED_FOR_TCPH_BAND",
@@ -565,12 +570,12 @@ class GreedyScheduler:
             dem = self.demand[d]
             st = r.day_state(d)
             tot_tc += dem.adtc
-            tot_h += st.hours_reg + st.hours_train
+            tot_h += st.hours_tcph
             if ds.tcph_out_of_band > 1e-9:
                 self.issues.warning(
                     "TCPH_OUT_OF_BAND",
                     f"{d} ({WEEKDAYS[d.weekday()]}): daily TCPH {ds.tcph if ds.tcph is not None else 0:.2f} outside "
-                    f"[{store.band_label}] (labor {st.hours_reg + st.hours_train:g}h, band "
+                    f"[{store.band_label}] (labor {st.hours_tcph:g}h, band "
                     f"{dem.band_min_hours:.1f}-{dem.band_max_hours:.1f}h, FT alone {self._fixed_hours(d):g}h)",
                     date=d)
         if tot_h > 0:
@@ -620,7 +625,8 @@ class GreedyScheduler:
                 if not under:
                     break
                 best = None
-                for emp in self.by_hours(self.regular_pt()) + self.by_hours(self.special_pt()):
+                specials = [e for e in self.by_hours(self.special_pt()) if self.special_has_room(e)]  # H06
+                for emp in self.by_hours(self.regular_pt()) + specials:
                     eid = emp.employee_id
                     for t in r.available_templates(eid, d):
                         cov = set(self.covered(t)) & under
@@ -639,7 +645,6 @@ class GreedyScheduler:
         r, cfg, obj = self.r, self.cfg, self.obj
         for emp in sorted(self.special_pt(), key=lambda e: e.employee_id):
             eid = emp.employee_id
-            is_nso = emp.labor_group == "NSO"
             days = r.days_worked(eid)
             cand_days = [d for d in r.open_dates if r.shift_of(eid, d) is None]
 
@@ -656,14 +661,13 @@ class GreedyScheduler:
                     delta = obj.delta(d, extra=[r.make_shift(eid, d, t.start_min, t.end_min)])
                     if best is None or delta < best[0]:
                         best = (delta, t)
-                if best is not None and (is_nso or best[0] < -1e-6):
+                if best is not None:                # NSO / Training are outside TCPH: always toward the target
                     r.add(eid, d, best[1].start_min, best[1].end_min)
                     days += 1
             if days < cfg.special_pt_days_target:
                 self.issues.info("SPECIAL_PT_UNDER_TARGET",
                                  f"{eid} {emp.name} ({emp.labor_group} PT): {days} day(s) / {r.weekly_hours(eid):g}h, "
-                                 f"target {cfg.special_pt_days_target} days / {cfg.special_pt_weekly_max}h"
-                                 + ("" if is_nso else "; extra Training hours would push TCPH below the band"),
+                                 f"target {cfg.special_pt_days_target} days / {cfg.special_pt_weekly_max}h (busy / no shift code)",
                                  employee_id=eid)
 
 

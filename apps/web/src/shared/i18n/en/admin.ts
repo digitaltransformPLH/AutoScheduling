@@ -16,6 +16,18 @@ export const ADMIN: Record<string, string> = {
   'Bỏ chọn tất cả': 'Clear all',
   'Khác': 'Other',
 
+  // change password (header)
+  'Đổi mật khẩu': 'Change password',
+  'Mật khẩu hiện tại': 'Current password',
+  'Mật khẩu mới': 'New password',
+  'Nhập lại mật khẩu mới': 'Repeat the new password',
+  'Ít nhất 8 ký tự, gồm cả chữ và số.': 'At least 8 characters, letters and digits.',
+  'Mật khẩu nhập lại không khớp.': 'The two passwords do not match.',
+  'Đã đổi mật khẩu.': 'Password changed.',
+  'Nhập mật khẩu hiện tại.': 'Enter the current password.',
+  'Lưu': 'Save',
+  'Đóng': 'Close',
+
   // permission names (dbo.Permissions.Name, set at API startup from PermissionCodes.Catalog)
   'Xem Lịch làm việc và báo cáo store': 'View work schedule and store reports',
   'Tạo lịch và sửa ca': 'Create schedules and edit shifts',

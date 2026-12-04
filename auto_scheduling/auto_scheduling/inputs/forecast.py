@@ -95,6 +95,13 @@ def load_store_week_forecast(
         issues.critical("FORECAST_MISSING_DAY", f"no forecast for open day(s) {[str(d) for d in missing_days]}", store_id=sid)
         return empty
 
+    closed = fc[~fc["forecast_date"].isin(open_dates)]
+    if not closed.empty and float(closed[q].sum()) > 0:
+        # weekly closing day ("Cấu hình cửa hàng"): forecast ignored, INFO for audit (the forecast model may need it)
+        by_day = closed.groupby("forecast_date")[q].sum()
+        issues.info("FORECAST_ON_CLOSED_DAY",
+                    "forecast on closed day(s) ignored: " + ", ".join(f"{d} ({WEEKDAYS[d.weekday()]}) TC {v:.0f}" for d, v in by_day.items()),
+                    store_id=sid)
     fc = fc[fc["forecast_date"].isin(open_dates)]
     ops = calendar.operating_hours
     outside = fc[~fc["hour"].isin(ops)]

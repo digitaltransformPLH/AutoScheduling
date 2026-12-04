@@ -126,6 +126,29 @@ def test_setup_clean_from_config_not_dim_store():
     assert (s.setup_minutes, s.clean_minutes) == (15, 45)
 
 
+def test_closed_weekdays_per_store():
+    """"Cấu hình cửa hàng" closing days (ISO 1 = Mon … 7 = Sun), e.g. 2171 closed on Sunday."""
+    ds, ops = _store_frames(closed_weekdays="7")
+    s = resolve_store("2001", ds, ops, Config(), IssueLog())
+    assert s.closed_weekdays == frozenset({6})
+    ds, ops = _store_frames(closed_weekdays="1,3")
+    assert resolve_store("2001", ds, ops, Config(), IssueLog()).closed_weekdays == frozenset({0, 2})
+    log = IssueLog()
+    ds, ops = _store_frames(closed_weekdays="1,2,3,4,5,6,7")
+    assert resolve_store("2001", ds, ops, Config(), log) is None and "STORE_CLOSED_ALL_WEEK" in log.codes("CRITICAL")
+
+
+def test_before_after_minutes_per_store():
+    """"Cấu hình cửa hàng" (sched.store_open_buffer via vw_engine_store) wins over the Config default; 24h stores: 0."""
+    ds, _ = _store_frames()
+    ops = pd.DataFrame([{"store_id": "2001", "tcph_target": "8", "before_open_min": "45", "after_close_min": "60"}])
+    s = resolve_store("2001", ds, ops, Config(), IssueLog())
+    assert (s.setup_minutes, s.clean_minutes) == (45, 60)
+    ds24, _ = _store_frames(opening_time="", closing_time="", is_24h="1")
+    s = resolve_store("2001", ds24, ops, Config(), IssueLog())
+    assert (s.setup_minutes, s.clean_minutes) == (0, 0)
+
+
 def test_24h_store_no_setup_clean():
     ds, ops = _store_frames(opening_time="", closing_time="", is_24h="1")
     s = resolve_store("2001", ds, ops, Config(), IssueLog())

@@ -300,6 +300,24 @@ public class AuthService : IAuthService
         _http = http;
     }
 
+    public async Task<string?> ChangePasswordAsync(int userId, ChangePasswordRequest request, CancellationToken cancellationToken = default)
+    {
+        var user = await _db.Users.FirstOrDefaultAsync(u => u.Id == userId && u.IsActive, cancellationToken);
+        if (user is null)
+            return "Không tìm thấy tài khoản.";
+        if (_hasher.VerifyHashedPassword(user, user.PasswordHash, request.CurrentPassword ?? "") == PasswordVerificationResult.Failed)
+            return "Mật khẩu hiện tại không đúng.";
+        var pw = request.NewPassword ?? "";
+        if (pw.Length < 8 || !pw.Any(char.IsLetter) || !pw.Any(char.IsDigit))
+            return "Mật khẩu mới phải có ít nhất 8 ký tự, gồm cả chữ và số.";
+        if (pw == request.CurrentPassword)
+            return "Mật khẩu mới phải khác mật khẩu hiện tại.";
+
+        user.PasswordHash = _hasher.HashPassword(user, pw);
+        await _db.SaveChangesAsync(cancellationToken);
+        return null;
+    }
+
     public async Task<MeResponse?> LoginAsync(LoginRequest request, CancellationToken cancellationToken = default)
     {
         var email = request.Email.Trim().ToLowerInvariant();

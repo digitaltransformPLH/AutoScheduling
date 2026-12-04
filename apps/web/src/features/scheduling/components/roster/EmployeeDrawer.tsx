@@ -2,7 +2,7 @@
 // Edits apply to the next "Tạo lại lịch"; the current roster is not changed.
 import { LinkOutlined } from '@ant-design/icons'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Alert, Button, Drawer, Empty, Form, Input, Select, Space, Spin, Tabs, message } from 'antd'
+import { Alert, App, Button, Drawer, Empty, Form, Input, Select, Space, Spin, Tabs } from 'antd'
 import { useEffect } from 'react'
 import { Link } from 'react-router-dom'
 import { getEmployeeAvailabilityWeek } from '../../../employee-availability/api'
@@ -28,6 +28,7 @@ type Props = {
 
 function ProfileTab({ dbId, canEdit }: { dbId: number; canEdit: boolean }) {
   const { t } = useI18n()
+  const { message } = App.useApp()
   const qc = useQueryClient()
   const [form] = Form.useForm<UpsertEmployeeRequest>()
   const emp = useQuery({ queryKey: ['employee', dbId], queryFn: () => getEmployee(dbId) })
@@ -69,6 +70,7 @@ function ProfileTab({ dbId, canEdit }: { dbId: number; canEdit: boolean }) {
 
 function SkillTab({ dbId, row, canEdit }: { dbId: number; row: BoardRow; canEdit: boolean }) {
   const { t } = useI18n()
+  const { message } = App.useApp()
   const qc = useQueryClient()
   const [form] = Form.useForm<UpdateProficiency>()
   const save = useMutation({

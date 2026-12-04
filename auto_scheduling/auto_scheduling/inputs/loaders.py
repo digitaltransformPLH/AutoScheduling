@@ -230,12 +230,21 @@ def resolve_store(store_id: str, dim_store: Source, ops_input: Source, cfg: Conf
             issues.critical("STORE_HOURS_INVALID", f"store {store_id}: closing {r.get('closing_time')} <= opening {r.get('opening_time')}",
                             store_id=store_id)
             return None
-        setup, clean = cfg.setup_minutes, cfg.clean_minutes          # fixed, not read from dim_store
+        setup, clean = cfg.setup_minutes, cfg.clean_minutes          # default; per store from ops (below)
         if opening % 60 or closing % 60:
-            issues.warning("STORE_HOURS_NOT_ON_HOUR", f"store {store_id}: opening/closing not on the hour; 60-min slots only cover whole hours",
-                           store_id=store_id)
+            # [DECISION 11-Nov-2026] the :30 offset of 60-min slots is accepted: INFO, not a warning on every roster
+            issues.info("STORE_HOURS_NOT_ON_HOUR", f"store {store_id}: opening/closing not on the hour; 60-min slots only cover whole hours",
+                        store_id=store_id)
 
-    closed = frozenset(d for d, col in ((5, "closed_sat"), (6, "closed_sun")) if _to_bool(r.get(col)))
+    closed = set(d for d, col in ((5, "closed_sat"), (6, "closed_sun")) if _to_bool(r.get(col)))
+    # weekly closing days from "Cấu hình cửa hàng" [DECISION 04-Dec-2026]: ISO weekdays "1,…,7" (1 = Mon, 7 = Sun)
+    for tok in str(r.get("closed_weekdays") or "").replace(";", ",").split(","):
+        if tok.strip().isdigit() and 1 <= int(tok) <= 7:
+            closed.add(int(tok) - 1)
+    if len(closed) == 7:
+        issues.critical("STORE_CLOSED_ALL_WEEK", f"store {store_id}: closed every weekday (Cấu hình cửa hàng)", store_id=store_id)
+        return None
+    closed = frozenset(closed)
 
     ops = read_table(ops_input)
     ops["store_id"] = ops["store_id"].map(norm_id)
@@ -250,6 +259,10 @@ def resolve_store(store_id: str, dim_store: Source, ops_input: Source, cfg: Conf
     def _opt(col, default, cast):
         v = _to_float(o.get(col))
         return cast(v) if v is not None else default
+
+    if not is_24h:      # minutes before opening / after closing per store ("Cấu hình cửa hàng", 04-Dec-2026); 24h: 0
+        setup = max(0, _opt("before_open_min", setup, int))
+        clean = max(0, _opt("after_close_min", clean, int))
 
     return StoreParams(
         store_id=store_id,

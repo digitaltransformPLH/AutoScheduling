@@ -23,6 +23,9 @@ public interface IAuthService
 {
     Task<MeResponse?> LoginAsync(LoginRequest request, CancellationToken cancellationToken = default);
     Task LogoutAsync();
+
+    /// <summary>-> null when changed, else the reason (Vietnamese) shown to the user.</summary>
+    Task<string?> ChangePasswordAsync(int userId, ChangePasswordRequest request, CancellationToken cancellationToken = default);
 }
 
 public interface IUserAdminService

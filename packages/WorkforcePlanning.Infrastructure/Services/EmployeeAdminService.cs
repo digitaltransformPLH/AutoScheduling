@@ -90,8 +90,12 @@ public class EmployeeAdminService : IEmployeeAdminService
         }
 
         var total = await q.CountAsync(cancellationToken);
+        // store, then group like the roster (Manager > FT > PT > NSO Training), then name
         var rows = await q
             .OrderBy(e => e.PlantCode)
+            .ThenBy(e => e.LaborGroup == "NSO" || e.LaborGroup == "Training" ? 3
+                : e.Position.Contains("Manager") || e.Position.Contains("Supervisor") ? 0
+                : e.EmploymentType == "FT" ? 1 : 2)
             .ThenBy(e => e.FullName)
             .Skip((page - 1) * pageSize)
             .Take(pageSize)

@@ -13,6 +13,11 @@ export function listStoresSimple() {
   return apiFetch<StoreDto[]>('/stores')
 }
 
+/** Every active store (code + name), whatever the user's own stores: receiving store of a secondment. */
+export function listAllStores() {
+  return apiFetch<StoreDto[]>('/stores?scope=all')
+}
+
 export function listStoresPaged(page: number, pageSize: number, search?: string) {
   const q = new URLSearchParams({
     page: String(page),

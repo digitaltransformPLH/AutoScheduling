@@ -112,7 +112,7 @@ def test_band_first_weekly_tcph_in_band(cfg):
     in_band = 0
     for d in r.open_dates:
         st = r.day_state(d)
-        tcph = daily.loc[d, "adtc"] / (st.hours_reg + st.hours_train)
+        tcph = daily.loc[d, "adtc"] / st.hours_tcph
         in_band += swi.store.tcph_floor - 1e-9 <= tcph <= swi.store.tcph_ceiling + 1e-9
     assert in_band >= 5
     # any remaining gap is explained
@@ -127,7 +127,7 @@ def test_band_first_weekly_tcph_in_band(cfg):
 def test_coverage_sacrificed_when_fixed_labor_fills_band(cfg):
     # 5 fixed x 8h = 40h/day; demand needs ~4/slot (60h) but band max = 450/8 = 56h -> PT added only up to the band
     swi, r, issues = run(cfg, team_a(), tc=30.0)
-    hours = {d: r.day_state(d).hours_reg + r.day_state(d).hours_train for d in r.open_dates}
+    hours = {d: r.day_state(d).hours_tcph for d in r.open_dates}
     assert all(h <= swi.daily.set_index("date").loc[d, "band_max_hours"] + 1e-6 for d, h in hours.items())
 
 
@@ -205,3 +205,41 @@ def test_validation_catches_injected_violations(cfg):
     codes = set(log.codes("CRITICAL"))
     assert {"INSUFFICIENT_CLOSERS", "MANAGER_CLOSE_GAP"} <= codes
     assert len(issues) == before
+
+
+def test_no_busy_registration_means_free_all_week(cfg):
+    """Nobody registered busy times for the week [DECISION 04-Dec-2026]: everyone is free every open day, all day."""
+    from auto_scheduling.optimizer.roster import Roster
+    swi, issues = make_swi(cfg, team_a(), busy_rows=())
+    templates = build_templates(swi.calendar, swi.shift_codes, cfg, issues)
+    r = Roster(swi.employees, swi.busy, swi.calendar, swi.week_start, templates, cfg)
+    for e in swi.employees:
+        for d in r.open_dates:
+            assert not r.busy_blocks_all_shifts(e.employee_id, d)
+            assert all(r.available(e.employee_id, d, t.start_min, t.end_min) for t in templates.of_kind(r.template_kind(e)))
+
+
+def test_store_closed_sunday(cfg):
+    """Weekly closing day ("Cấu hình cửa hàng", e.g. 2171 closed on Sunday): no shift that day, OFF reason CLOSED,
+    FT / managers still work the 6 other days (the closed day is their weekly OFF)."""
+    from conftest import make_store
+    store = make_store(closed_weekdays=frozenset({6}))
+    swi, r, issues = run(cfg, team_a(), store=store)
+    sunday = r.dates[6]
+    assert sunday not in r.open_dates and not r.shifts_on(sunday)
+    for e in team_a():
+        assert r.off_reason(e.employee_id, sunday) == "CLOSED"
+        if e.is_fixed:
+            assert r.days_worked(e.employee_id) == 6
+
+
+def test_special_pt_never_above_weekly_max_in_small_team(cfg):
+    """H06: a short-staffed store makes the open/close and floor steps reach for NSO / Training PT; they still stay
+    <= special_pt_weekly_max (20h). Regression: the template team of 6 gave them 24h."""
+    emps = [make_emp("SM", "Store Manager"), make_emp("SS", "Shift Supervisor"), make_emp("BT", "Barista Trainer"),
+            make_emp("PT1", "Crew member", "PT"), make_emp("TR1", "Crew member", "PT", "Training"),
+            make_emp("NSO1", "Crew member", "PT", "NSO")]
+    swi, r, issues = run(cfg, emps, tc=40.0)
+    for e in ("TR1", "NSO1"):
+        assert r.weekly_hours(e) <= cfg.special_pt_weekly_max
+    assert not [i for i in issues if i.code == "INVALID_SPECIAL_LABOR_PT_SHIFT_LENGTH"]

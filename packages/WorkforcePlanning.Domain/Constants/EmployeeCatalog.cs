@@ -12,7 +12,8 @@ public static class EmployeeCatalog
 
     public static readonly string[] EmploymentTypes = ["FT", "PT"];
 
-    public static readonly string[] LaborGroups = ["Regular"];
+    // NSO / Training = UI group "NSO Training": scheduled 4h shifts, outside TCPH [DECISION 04-Dec-2026]
+    public static readonly string[] LaborGroups = ["Regular", "Training", "NSO"];
 
     public static readonly string[] Statuses = ["Active", "Inactive"];
 }

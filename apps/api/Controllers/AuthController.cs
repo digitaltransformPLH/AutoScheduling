@@ -12,11 +12,13 @@ public class AuthController : ControllerBase
 {
     private readonly IAuthService _auth;
     private readonly IValidator<LoginRequest> _validator;
+    private readonly ICurrentUserService _currentUser;
 
-    public AuthController(IAuthService auth, IValidator<LoginRequest> validator)
+    public AuthController(IAuthService auth, IValidator<LoginRequest> validator, ICurrentUserService currentUser)
     {
         _auth = auth;
         _validator = validator;
+        _currentUser = currentUser;
     }
 
     [AllowAnonymous]
@@ -32,6 +34,18 @@ public class AuthController : ControllerBase
             return Unauthorized(new { success = false, message = "Email hoặc mật khẩu không đúng." });
 
         return Ok(me);
+    }
+
+    [Authorize]
+    [HttpPost("change-password")]
+    public async Task<IActionResult> ChangePassword([FromBody] ChangePasswordRequest request, CancellationToken cancellationToken)
+    {
+        if (_currentUser.UserId is not { } id)
+            return Unauthorized(new { success = false, message = "Chưa đăng nhập." });
+        var error = await _auth.ChangePasswordAsync(id, request ?? new ChangePasswordRequest(), cancellationToken);
+        return error is null
+            ? Ok(new { success = true, message = "Đã đổi mật khẩu." })
+            : BadRequest(new { success = false, message = error });
     }
 
     [Authorize]

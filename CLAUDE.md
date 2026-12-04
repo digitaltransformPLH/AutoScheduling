@@ -29,7 +29,17 @@ User: Thanh (OPS, Phúc Long). Trả lời bằng tiếng Việt, giữ thuật 
 - Mỗi store-week chỉ có 1 lịch: chạy lại thì thay lịch cũ (DELETE ScheduleWeeks → cascade). Giá trị hiển thị cho user bằng tiếng Việt.
 - "Bận từ / Bận đến" là giờ bận; bận cả ngày = không xếp ca. Forecast ngoài giờ mở cửa bị bỏ qua (INFO).
 - Band TCPH tuần = target × [0.95, 1.05] (`Config.tcph_band_pct`, toàn chuỗi; .NET `Scheduling:TcphBandPct` phải cùng giá trị).
-  `ops_store_config.tcph_ceiling_mult` không còn dùng. Số người cần mỗi giờ vẫn tính theo target.
+  `ops_store_config.tcph_ceiling_mult` không còn dùng (bỏ khỏi trang Cấu hình cửa hàng 04/12). Số người cần mỗi giờ vẫn tính theo target.
+- Giờ TCPH = chỉ giờ Regular (04/12): nhóm "NSO Training" (labor_group NSO + Training) ngoài TCPH, ghi vào NsoHours; NSO / Training
+  được xếp ca 4h hướng tới 5 ngày / 20h. .NET cho chọn labor group Regular / Training / NSO (`EmployeeCatalog.LaborGroups`).
+- Trước giờ mở / sau giờ đóng cửa theo store (mặc định 30 phút, trang Cấu hình cửa hàng): bảng `sched.store_open_buffer`
+  (migration 0017, vì `ops_store_config` thuộc EF) → `vw_engine_store.before_open_min / after_close_min`; store 24h = 0.
+  Chỉ bội số 30 phút (mã ca :00 / :30). Ngày đóng cửa hằng tuần cùng bảng, cột `ClosedWeekdays` "1,…,7" (1 = T2, 7 = CN,
+  migration 0018) → `closed_weekdays`; ngày đóng = không xếp ca, OFF "Store đóng cửa" (vd 2171 đóng CN).
+- Store 0001 ("Sample Store 0001", seed EF) bị ẩn khỏi mọi trang: EF `HasQueryFilter` trên Store + `vw_engine_store WHERE Code <> '0001'`.
+- Lịch bận: engine chỉ đọc đăng ký của đúng tuần xếp lịch; không đăng ký = rảnh cả ngày / cả tuần (không lấy tuần khác).
+- Web: antd 5 + React 19 → dùng `App.useApp()` (`message`, `modal`), không dùng `message.*` / `Modal.confirm` tĩnh (không hiện).
+  `SchedulingShell` bọc `<App>`. Template Excel 3 trang import (Nhân viên / Kỹ năng / Lịch bận): `docs/templates/`.
 - Lý do OFF (`ScheduleRoster.OffReason`): OFF bận (đăng ký bận cả ngày / còn rảnh < 4h với PT, < 8h với FT), OFF tuần (FT/quản lý 1 ngày/tuần),
   OFF do đã đủ người (rảnh nhưng không được xếp), Store đóng cửa.
 - Secondment (30/11): store gốc ghi "Đi hỗ trợ" (ngày làm, không OFF, Hours = 0, `SupportStore` = store nhận); **giờ công tính cho store nhận**;
@@ -72,7 +82,7 @@ User: Thanh (OPS, Phúc Long). Trả lời bằng tiếng Việt, giữ thuật 
 
 ## Commands (từ gốc repo, PowerShell)
 - Python: `.venv\Scripts\python` (3.13). Cài: `.venv\Scripts\python -m pip install -e auto_scheduling -e services/api`
-- DB: `.env` trỏ **10.235.64.126** (`AutoScheduling`, từ 30/11; .125 cũ không dùng nữa). Migrate: `.venv\Scripts\python -m alembic -c db/alembic.ini upgrade head` (đang ở 0016)
+- DB: `.env` trỏ **10.235.64.126** (`AutoScheduling`, từ 30/11; .125 cũ không dùng nữa). Migrate: `.venv\Scripts\python -m alembic -c db/alembic.ini upgrade head` (đang ở 0018)
 - Back-test (A lịch SM / A2 chấm công / B engine + forecast / C engine + TC thực tế, xem `auto_scheduling/BACKTEST.md`):
   `load-actuals --tc … --file2 … --attendance …` → `sched.actual_tc_hourly` / `sched.actual_roster`; `backtest --stores … --weeks 2026-10-26:2026-11-23`
   → `reports/backtest_*.xlsx` (engine chạy trong bộ nhớ, không ghi Schedule*); `backtest-template` = file mẫu điền TC thực tế.
@@ -85,7 +95,7 @@ User: Thanh (OPS, Phúc Long). Trả lời bằng tiếng Việt, giữ thuật 
 - Nạp input: `cd auto_scheduling; ..\.venv\Scripts\python -m auto_scheduling load-inputs --stores 2189,2030 --week 2026-11-16 --tcph 2189=5.75,2184=6.08,2030=5.64`
 - Chạy engine → DB: `..\.venv\Scripts\python -m auto_scheduling run --stores 2189,2184,2030 --week 2026-11-09`
 - .NET SDK 10: `$env:USERPROFILE\.dotnet\dotnet.exe` (cài user-local, không có trong PATH). Build: `& "$env:USERPROFILE\.dotnet\dotnet.exe" build apps/api/WorkforcePlanning.Api.csproj`
-- Deploy .NET (IIS): DB đích phải ở Alembic head (0016) trước; `Scheduling:EngineRoot` = thư mục chứa
+- Deploy .NET (IIS): DB đích phải ở Alembic head (0018) trước; `Scheduling:EngineRoot` = thư mục chứa
   `auto_scheduling/auto_scheduling/service.py` (bản publish không có engine), `Scheduling:PythonExecutable` = python đã cài
   `auto_scheduling` deps; app pool phải đăng nhập được DB (engine dùng cùng connection string). Python không chạy được → run "failed" kèm lý do.
 - Web .NET: `cd apps/web; npm ci; npm run build` (ra `apps/api/wwwroot`, commit cùng code). Dev: `npm run dev`.

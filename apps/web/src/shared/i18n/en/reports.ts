@@ -38,7 +38,7 @@ export const REPORTS: Record<string, string> = {
 
   // BudgetReport
   'Ngân sách giờ (TC dự báo ÷ TCPH target)': 'Budget hours (forecast TC ÷ target TCPH)',
-  'Giờ theo lịch (Regular + Training)': 'Scheduled hours (Regular + Training)',
+  'Giờ theo lịch (Regular)': 'Scheduled hours (Regular)',
   'Ngân sách − lịch': 'Budget − schedule',
   'Giờ thiếu người (non-coverage)': 'Non-coverage hours',
   'Nghỉ phép có lương': 'Paid leave',
@@ -79,7 +79,7 @@ export const REPORTS: Record<string, string> = {
   'Xu hướng TCPH cuối tuần (Thứ 7 – Chủ nhật)': 'Weekend TCPH trend (Sat – Sun)',
   'TCPH cuối tuần': 'Weekend TCPH',
   'Giờ làm theo ngày so với cùng ngày tuần trước': 'Daily hours vs same day last week',
-  'Regular + Training · ngân sách = TC dự báo ÷ TCPH target': 'Regular + Training · budget = forecast TC ÷ target TCPH',
+  'Regular · ngân sách = TC dự báo ÷ TCPH target': 'Regular · budget = forecast TC ÷ target TCPH',
   'Tuần trước': 'Last week',
   'Ngân sách': 'Budget',
   'Xu hướng giờ lao động theo tuần': 'Weekly labour hours trend',

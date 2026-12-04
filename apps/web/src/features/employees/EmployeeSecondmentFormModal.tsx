@@ -6,6 +6,7 @@ import type {
   StoreDto,
 } from '../../shared/api/types'
 import * as employeesApi from './api'
+import { StoreSelect } from '../../shared/components/SearchSuggest'
 
 type EmployeePick = Pick<EmployeeListItemDto, 'id' | 'fullName' | 'employeeNumber' | 'plantCode' | 'plantName'>
 
@@ -125,18 +126,15 @@ export function EmployeeSecondmentFormModal({
           </div>
           <div className="field">
             <label>Store nhận</label>
-            <select
-              required
+            {/* type the code or name: suggestions from every active store except the employee's own */}
+            <StoreSelect
+              inline
               value={receivingStoreCode}
-              onChange={(e) => setReceivingStoreCode(e.target.value)}
-            >
-              <option value="">— Chọn store —</option>
-              {activeStores.map((s) => (
-                <option key={s.id} value={s.code}>
-                  {s.code} — {s.name}
-                </option>
-              ))}
-            </select>
+              onChange={setReceivingStoreCode}
+              stores={activeStores.filter((s) => s.code !== contextEmployee?.plantCode)}
+              placeholder="Gõ mã / tên store nhận"
+              style={{ width: '100%' }}
+            />
           </div>
           {err && <p className="form-err">{err}</p>}
           <div className="modal-actions">

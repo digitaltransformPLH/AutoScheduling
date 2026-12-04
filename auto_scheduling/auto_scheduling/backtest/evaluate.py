@@ -103,7 +103,7 @@ def score_roster(scenario: str, swi, r: Roster, dem: pd.DataFrame, basis: str, c
     for d in r.open_dates:
         st = r.day_state(d)
         tc_d = sum(tcs.get((d, h), 0.0) for h in ops)
-        lab = st.hours_reg + st.hours_train
+        lab = st.hours_tcph
         rq = cov = gap = pgap = over = nomod = 0
         for h in ops:
             need, have = req.get((d, h), 0), st.staff.get(h, 0)
@@ -122,11 +122,11 @@ def score_roster(scenario: str, swi, r: Roster, dem: pd.DataFrame, basis: str, c
         short = (not store.is_24h) and (st.openers < store.open_staff or st.closers < store.close_staff)
         tcph = tc_d / lab if lab else None
         in_band = tcph is not None and store.tcph_floor - 1e-9 <= tcph <= store.tcph_ceiling + 1e-9
-        sc.days.append({"Ngày": d, "Thứ": WEEKDAYS[d.weekday()], "TC": round(tc_d, 1), "Giờ công": lab, "Giờ NSO": st.hours_nso,
+        sc.days.append({"Ngày": d, "Thứ": WEEKDAYS[d.weekday()], "TC": round(tc_d, 1), "Giờ công": lab, "Giờ NSO": st.hours_nso + st.hours_train,
                         "TCPH": None if tcph is None else round(tcph, 2), "Trong khoảng": "Có" if in_band else "Không",
                         "Cần (giờ-người)": rq, "Thiếu": gap, "Thiếu cao điểm": pgap, "Dư": over, "Giờ không quản lý": nomod,
                         "Mở cửa": st.openers, "Đóng cửa": st.closers})
-        for k, v in (("tc", tc_d), ("labor_hours", lab), ("nso_hours", st.hours_nso), ("req", rq), ("cov", cov), ("gap_hours", gap),
+        for k, v in (("tc", tc_d), ("labor_hours", lab), ("nso_hours", st.hours_nso + st.hours_train), ("req", rq), ("cov", cov), ("gap_hours", gap),
                      ("peak_gap_hours", pgap), ("over_hours", over), ("no_mod_hours", nomod),
                      ("open_close_short_days", int(short)), ("days_in_band", int(in_band))):
             tot[k] += v

@@ -340,11 +340,11 @@ public class SchedulingReadService : ISchedulingReadService
             .ToDictionary(r => Key(r.WeekStart));
         var band = (await conn.QueryAsync(new CommandDefinition(
             "SELECT WeekStart, SUM(TargetHoursMin) AS HMin, SUM(TargetHoursMax) AS HMax, SUM(RegularHours) AS Reg, SUM(TrainingHours) AS Train, "
-            // weekday (Mon-Fri) / weekend (Sat-Sun) TC and Regular + Training hours -> TCPH split (1900-01-01 was a Monday)
+            // weekday (Mon-Fri) / weekend (Sat-Sun) TC and Regular hours -> TCPH split (NSO / Training outside TCPH; 1900-01-01 was a Monday)
             + "SUM(CASE WHEN DATEDIFF(day, '19000101', WorkDate) % 7 < 5 THEN ForecastTc END) AS WdTc, "
-            + "SUM(CASE WHEN DATEDIFF(day, '19000101', WorkDate) % 7 < 5 THEN ISNULL(RegularHours, 0) + ISNULL(TrainingHours, 0) END) AS WdH, "
+            + "SUM(CASE WHEN DATEDIFF(day, '19000101', WorkDate) % 7 < 5 THEN ISNULL(RegularHours, 0) END) AS WdH, "
             + "SUM(CASE WHEN DATEDIFF(day, '19000101', WorkDate) % 7 >= 5 THEN ForecastTc END) AS WeTc, "
-            + "SUM(CASE WHEN DATEDIFF(day, '19000101', WorkDate) % 7 >= 5 THEN ISNULL(RegularHours, 0) + ISNULL(TrainingHours, 0) END) AS WeH "
+            + "SUM(CASE WHEN DATEDIFF(day, '19000101', WorkDate) % 7 >= 5 THEN ISNULL(RegularHours, 0) END) AS WeH "
             + "FROM sched.vw_schedule_daily "
             + "WHERE StoreCode = @s AND WeekStart BETWEEN @a AND @b GROUP BY WeekStart", p, cancellationToken: cancellationToken)))
             .ToDictionary(r => Key(r.WeekStart));
@@ -392,6 +392,10 @@ public class SchedulingReadService : ISchedulingReadService
                 SELECT week_start, hour, tc_p50, created_at, MAX(created_at) OVER (PARTITION BY week_start) AS latest
                 FROM sched.vw_engine_forecast
                 WHERE store_id = @s AND week_start BETWEEN @a AND @b
+                  -- weekly closing days ("Cấu hình cửa hàng") are not forecast days, as in the engine
+                  AND NOT EXISTS (SELECT 1 FROM sched.vw_engine_store cs WHERE cs.store_id = vw_engine_forecast.store_id
+                      AND N',' + ISNULL(cs.closed_weekdays, N'') + N',' LIKE
+                          N'%,' + CAST(DATEDIFF(day, '19000101', vw_engine_forecast.forecast_date) % 7 + 1 AS NVARCHAR(1)) + N',%')
             )
             SELECT week_start AS WeekStart, SUM(tc_p50) AS Tc FROM f
             WHERE created_at = latest AND (@oh IS NULL OR hour >= @oh) AND (@ch IS NULL OR hour < @ch)
@@ -580,6 +584,10 @@ public class SchedulingReadService : ISchedulingReadService
                        MAX(created_at) OVER (PARTITION BY store_id, week_start) AS latest
                 FROM sched.vw_engine_forecast
                 WHERE store_id IN @c AND week_start BETWEEN @a AND @w
+                  -- weekly closing days ("Cấu hình cửa hàng") are not forecast days, as in the engine
+                  AND NOT EXISTS (SELECT 1 FROM sched.vw_engine_store cs WHERE cs.store_id = vw_engine_forecast.store_id
+                      AND N',' + ISNULL(cs.closed_weekdays, N'') + N',' LIKE
+                          N'%,' + CAST(DATEDIFF(day, '19000101', vw_engine_forecast.forecast_date) % 7 + 1 AS NVARCHAR(1)) + N',%')
             )
             SELECT store_id AS StoreCode, week_start AS WeekStart, hour AS Hour, SUM(tc_p50) AS Tc
             FROM f WHERE created_at = latest

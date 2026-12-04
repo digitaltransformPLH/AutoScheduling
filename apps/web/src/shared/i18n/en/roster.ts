@@ -46,13 +46,20 @@ export const ROSTER: Record<string, string> = {
   // store / week picker
   'Cửa hàng': 'Stores',
   'chưa có lịch': 'no schedule yet',
-  'Đã xếp lịch store {store} ({a})': 'Schedule created for store {store} ({a})',
+  'Hoàn thành': 'Done',
+  'TCPH target (Cấu hình cửa hàng)': 'TCPH target (Store settings)',
+  'giờ mở cửa': 'opening hours',
+  'nhân viên đang làm': 'active employees',
+  'Store chưa đủ dữ liệu để tạo lịch, thiếu: {m}': 'The store is missing inputs to build a schedule: {m}',
   'Xếp lịch thất bại: {m}': 'Scheduling failed: {m}',
   'Tạo lại lịch sẽ thay toàn bộ lịch tuần này': 'Re-running replaces the whole schedule of this week',
   'Tuần này có {n} ngày đã sửa ca bằng tay; các chỉnh sửa này sẽ mất sau khi engine tạo lại lịch.':
     'This week has {n} days with manual shift edits; these edits will be lost when the engine re-runs the schedule.',
   'Vẫn tạo lại': 'Re-run anyway',
   'Đang xếp lịch store {store}…': 'Scheduling store {store}…',
+  'Đang tạo lịch store {store} · tuần {w} …': 'Building the schedule of store {store} · week {w} …',
+  'Engine đang xếp ca, thường mất 10–30 giây ({s} giây). Lịch tự cập nhật khi xong, bạn có thể ở lại trang này.':
+    'The engine is placing shifts, usually 10–30 seconds ({s} s). The schedule refreshes by itself when done; you can stay on this page.',
   'Không tạo lịch cho tuần đã qua hoặc tuần hiện tại. Chỉ tạo lịch từ tuần {d} trở đi.':
     'Schedules cannot be created for past weeks or the current week. Create schedules from the week of {d} onward.',
   'Chạy engine cho store-tuần này (lịch cũ sẽ bị thay)': 'Run the engine for this store-week (the old schedule will be replaced)',

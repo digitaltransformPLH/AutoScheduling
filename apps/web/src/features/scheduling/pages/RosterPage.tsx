@@ -1,7 +1,7 @@
 // Roster tuần, laid out like Palexy "Lịch làm việc": week navigation, sticky per-day KPI header (TC dự báo / thực tế, TCPH,
 // giờ công, thời tiết, sự kiện), employees grouped Manager / FT / PT / NSO Training / Hỗ trợ, then hour x day TCPH.
 import { BarChartOutlined, CheckOutlined, DeleteOutlined, DownOutlined, EditOutlined, LeftOutlined, RightOutlined, WarningOutlined } from '@ant-design/icons'
-import { Alert, Button, Dropdown, Empty, Popconfirm, Tooltip, message } from 'antd'
+import { Alert, App, Button, Dropdown, Empty, Popconfirm, Tooltip } from 'antd'
 import { useEffect, useMemo, useState } from 'react'
 import type { BoardDay, DaySummary, RosterDay, ShiftEditBatchResult, ShiftEditRequest } from '../api/client'
 import { useEditShifts, useOverview, useRosterBoard } from '../api/hooks'
@@ -48,6 +48,7 @@ function sameAsSaved(d: RosterDay | undefined, x: ShiftEditRequest) {
 
 export function RosterPage() {
   const { t } = useI18n()
+  const { message } = App.useApp()
   const [{ store, week }, setFilters] = useUrlFilters()
   const ov = useOverview(store, week)
   const boardQ = useRosterBoard(store, week)

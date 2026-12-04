@@ -373,7 +373,7 @@ public class WeekTrendDto
     /// <summary>Actual bills (sched.actual_tc_hourly); ActualDays &lt; 7 = partial week.</summary>
     public double? ActualTc { get; set; }
     public int ActualDays { get; set; }
-    /// <summary>Scheduled Regular + Training hours (TCPH base), NSO hours, paid leave (AL) hours.</summary>
+    /// <summary>Scheduled Regular hours (TCPH base), NSO + Training hours (outside TCPH), paid leave (AL) hours.</summary>
     public double? LaborHours { get; set; }
     public double? NsoHours { get; set; }
     public double? AlHours { get; set; }
@@ -385,7 +385,7 @@ public class WeekTrendDto
     public double? TcphTarget { get; set; }
     public double? TcphMin { get; set; }
     public double? TcphMax { get; set; }
-    /// <summary>Scheduled TCPH of Mon-Fri / Sat-Sun (forecast TC / Regular + Training hours of those days; store trend only).</summary>
+    /// <summary>Scheduled TCPH of Mon-Fri / Sat-Sun (forecast TC / Regular hours of those days; store trend only).</summary>
     public double? WeekdayTcph { get; set; }
     public double? WeekendTcph { get; set; }
     /// <summary>Regular / Training split of LaborHours (daily summary of the schedule).</summary>

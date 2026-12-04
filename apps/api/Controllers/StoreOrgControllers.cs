@@ -25,8 +25,17 @@ public class StoresController : ControllerBase
         [FromQuery] int? page,
         [FromQuery] int? pageSize,
         [FromQuery] string? search,
+        [FromQuery] string? scope,
         CancellationToken cancellationToken)
     {
+        // scope=all: every active store (code + name only) for any signed-in user, e.g. the receiving store of a
+        // secondment, which is usually outside the SM's own store.
+        if (string.Equals(scope, "all", StringComparison.OrdinalIgnoreCase))
+        {
+            if (await _currentUser.GetMeAsync(cancellationToken) is null) return Unauthorized();
+            return Ok(await _stores.ListActiveAsync(cancellationToken));
+        }
+
         // No Store.View needed: the list follows the user's store scope (store pickers of the input pages).
         var canManage = await CanManageStoresAsync(cancellationToken);
 

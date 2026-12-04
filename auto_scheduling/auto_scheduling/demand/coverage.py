@@ -71,11 +71,12 @@ def daily_labor(shifts: Iterable[Shift]) -> pd.DataFrame:
 
 
 def daily_tcph(daily: pd.DataFrame, shifts: Iterable[Shift]) -> pd.DataFrame:
-    """daily (from demand.slots.daily_demand) + labor -> tcph (NSO excluded) and tcph_nso (all hours)."""
+    """daily (from demand.slots.daily_demand) + labor -> tcph (Regular hours only: NSO and Training excluded,
+    04-Dec-2026) and tcph_nso (all hours)."""
     lab = daily_labor(shifts)
     out = daily.merge(lab, on="date", how="left").fillna({"labor_reg": 0.0, "labor_train": 0.0, "labor_nso": 0.0})
-    tcph_hours = out["labor_reg"] + out["labor_train"]
-    all_hours = tcph_hours + out["labor_nso"]
+    tcph_hours = out["labor_reg"]
+    all_hours = tcph_hours + out["labor_train"] + out["labor_nso"]
     out["tcph"] = (out["adtc"] / tcph_hours).where(tcph_hours > 0)
     out["tcph_nso"] = (out["adtc"] / all_hours).where(all_hours > 0)
     return out

@@ -52,7 +52,7 @@ class DayScore:
 
 def day_score(dem: DayDemand, st: DayState, store, w: dict[str, float], evening_from: int,
               skill: SkillScorer | None = None) -> DayScore:
-    hours_tcph = st.hours_reg + st.hours_train
+    hours_tcph = st.hours_tcph
     target, ceiling = store.tcph_floor, store.tcph_ceiling
     if hours_tcph > 0:
         tcph = dem.adtc / hours_tcph

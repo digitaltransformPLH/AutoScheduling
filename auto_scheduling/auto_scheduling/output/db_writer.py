@@ -133,8 +133,8 @@ def build_payload(res, cfg, created_by: str | None = None, now: datetime | None 
     if daily is not None and len(daily):
         open_days = daily[daily["status"] == "OPEN"]
         forecast_tc = open_days["adtc"].sum()
-        labor = open_days["labor_reg"].sum() + open_days["labor_train"].sum()
-        nso = open_days["labor_nso"].sum()
+        labor = open_days["labor_reg"].sum()                                   # TCPH hours (Regular)
+        nso = open_days["labor_train"].sum() + open_days["labor_nso"].sum()    # NSO Training: outside TCPH
 
     week_row = dict(zip(WEEK_COLS, (
         sid, week, week + timedelta(days=6), store.short_name if store else None,

@@ -76,6 +76,15 @@ def test_closed_sunday_not_required():
     assert not log.has_critical() and out["date"].nunique() == 6
 
 
+def test_forecast_on_closed_day_ignored_with_info():
+    """Store closed on Sunday but the model still forecasts it (2171): Sunday dropped, INFO with the TC for audit."""
+    store = make_store(closed_weekdays=frozenset({6}))
+    out, log = _load(make_forecast(), store)
+    assert not log.has_critical() and out["date"].nunique() == 6
+    assert all(pd.Timestamp(d).weekday() != 6 for d in out["date"])
+    assert "FORECAST_ON_CLOSED_DAY" in log.codes("INFO")
+
+
 @requires_forecast
 def test_real_forecast_store_2001():
     """SPEC 9: store 2001, 2026-10-26, tcph 8: hour 13 -> 3.89 -> 4; hour 7 -> 2."""
@@ -159,12 +168,13 @@ def test_status_uses_rounded_need_not_fractional_labor(cal_07_22):
     assert five["status"] == "OVERSTAFF"
 
 
-def test_daily_tcph_excludes_nso_and_al():
+def test_daily_tcph_excludes_nso_training_and_al():
+    """TCPH hours = Regular only: NSO and Training outside (04-Dec-2026), AL never counts."""
     daily = pd.DataFrame({"date": [WEEK], "adtc": [160.0]})
     shifts = [_shift("A", start=420, end=900), _shift("B", group="Training", start=420, end=900),
               _shift("C", group="NSO", start=420, end=660), _shift("D", start=420, end=900, al=True)]
     r = daily_tcph(daily, shifts).iloc[0]
-    assert r["tcph"] == pytest.approx(160 / 16) and r["tcph_nso"] == pytest.approx(160 / 20)
+    assert r["tcph"] == pytest.approx(160 / 8) and r["tcph_nso"] == pytest.approx(160 / 20)
 
 
 def test_tcph_infeasible_warning():

@@ -2,7 +2,7 @@
 // The engine uses it to check that every hour has level-3 staff on the mandatory stations (check + warnings only).
 import { DownloadOutlined, EditOutlined, UploadOutlined } from '@ant-design/icons'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Alert, Button, DatePicker, Empty, Form, Modal, Select, Space, Table, message } from 'antd'
+import { Alert, App, Button, DatePicker, Empty, Form, Modal, Select, Space, Table } from 'antd'
 import type { ColumnsType } from 'antd/es/table'
 import dayjs from 'dayjs'
 import { useRef, useState } from 'react'
@@ -18,6 +18,7 @@ const Level = ({ v }: { v?: number | null }) =>
   v ? <span className={`lv lv-${v}`}>{v}</span> : <span className="lv lv-none">–</span>
 
 export function ProficiencyPage() {
+  const { message } = App.useApp()
   const [{ store }] = useUrlFilters()
   const qc = useQueryClient()
   const { hasPermission } = useAuth()

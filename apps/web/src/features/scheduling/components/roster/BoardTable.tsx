@@ -141,7 +141,7 @@ function DayHead({ date, wd, s, b, week, isToday }: {
   const fc = s?.forecastTc ?? null
   const act = b?.actualTc ?? null
   const diff = fc && act !== null ? (act - fc) / fc : null
-  const hours = (s?.regularHours ?? 0) + (s?.trainingHours ?? 0)
+  const hours = s?.regularHours ?? 0                    // TCPH hours: Regular only (NSO / Training outside)
   const inBand = s?.tcphInTarget
   return (
     <div className={`rb-dayhd ${isToday ? 'today' : ''}`}>

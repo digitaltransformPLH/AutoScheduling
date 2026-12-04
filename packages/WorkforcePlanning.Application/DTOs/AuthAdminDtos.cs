@@ -6,6 +6,13 @@ public class LoginRequest
     public string Password { get; set; } = string.Empty;
 }
 
+/// <summary>Signed-in user changes their own password (the current one is required).</summary>
+public class ChangePasswordRequest
+{
+    public string CurrentPassword { get; set; } = string.Empty;
+    public string NewPassword { get; set; } = string.Empty;
+}
+
 public class MeResponse
 {
     public int Id { get; set; }

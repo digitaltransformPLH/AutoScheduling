@@ -79,10 +79,11 @@ public class StoreConfigService : IStoreConfigService
             : await _db.OpsStoreConfigs.AsNoTracking()
                 .Where(c => storeIds.Contains(c.StoreId))
                 .ToDictionaryAsync(c => c.StoreId, cancellationToken);
+        var buffers = await LoadBuffersAsync(cancellationToken);
 
         return new PagedResult<StoreConfigListItemDto>
         {
-            Items = stores.Select(s => MapToListItem(s, configs.GetValueOrDefault(s.Id))).ToList(),
+            Items = stores.Select(s => MapToListItem(s, configs.GetValueOrDefault(s.Id), buffers.GetValueOrDefault(s.Code))).ToList(),
             Total = total,
             Page = page,
             PageSize = pageSize
@@ -101,7 +102,7 @@ public class StoreConfigService : IStoreConfigService
         var config = await _db.OpsStoreConfigs.AsNoTracking()
             .FirstOrDefaultAsync(c => c.StoreId == storeId, cancellationToken);
 
-        return MapToDetail(store, config);
+        return MapToDetail(store, config, await LoadBufferAsync(store.Code, cancellationToken));
     }
 
     public async Task<StoreConfigDetailDto?> GetByStoreCodeAsync(
@@ -120,7 +121,7 @@ public class StoreConfigService : IStoreConfigService
         var config = await _db.OpsStoreConfigs.AsNoTracking()
             .FirstOrDefaultAsync(c => c.StoreId == store.Id, cancellationToken);
 
-        return MapToDetail(store, config);
+        return MapToDetail(store, config, await LoadBufferAsync(store.Code, cancellationToken));
     }
 
     public async Task<StoreConfigDetailDto?> UpsertAsync(
@@ -160,8 +161,51 @@ public class StoreConfigService : IStoreConfigService
         config.UpdatedBy = string.IsNullOrWhiteSpace(updatedBy) ? "system" : updatedBy.Trim();
 
         await _db.SaveChangesAsync(cancellationToken);
-        return MapToDetail(store, config);
+
+        // minutes before opening / after closing: sched.store_open_buffer (Alembic 0017; ops_store_config is EF-owned)
+        // + weekly closing days (migration 0018), "1,…,7" (1 = Thứ 2, 7 = Chủ nhật)
+        var vnNow = DateTime.UtcNow.AddHours(7);
+        var closed = string.Join(",", (request.ClosedWeekdays ?? []).Distinct().Order());
+        await _db.Database.ExecuteSqlInterpolatedAsync($"""
+            MERGE sched.store_open_buffer AS t
+            USING (SELECT {store.Code} AS StoreCode) AS s ON t.StoreCode = s.StoreCode
+            WHEN MATCHED THEN UPDATE SET BeforeOpenMin = {request.BeforeOpenMin}, AfterCloseMin = {request.AfterCloseMin},
+                ClosedWeekdays = {closed}, UpdatedAt = {vnNow}, UpdatedBy = {config.UpdatedBy}
+            WHEN NOT MATCHED THEN INSERT (StoreCode, BeforeOpenMin, AfterCloseMin, ClosedWeekdays, UpdatedAt, UpdatedBy)
+                VALUES ({store.Code}, {request.BeforeOpenMin}, {request.AfterCloseMin}, {closed}, {vnNow}, {config.UpdatedBy});
+            """, cancellationToken);
+
+        return MapToDetail(store, config, new OpenBuffer
+        {
+            StoreCode = store.Code, BeforeOpenMin = request.BeforeOpenMin, AfterCloseMin = request.AfterCloseMin,
+            ClosedWeekdays = closed
+        });
     }
+
+    /// <summary>Row of sched.store_open_buffer (no row = 30 / 30).</summary>
+    private sealed class OpenBuffer
+    {
+        public string StoreCode { get; set; } = string.Empty;
+        public int BeforeOpenMin { get; set; }
+        public int AfterCloseMin { get; set; }
+        public string? ClosedWeekdays { get; set; }
+
+        public int[] ClosedDays() =>
+            (ClosedWeekdays ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                .Select(x => int.TryParse(x, out var d) ? d : 0).Where(d => d is >= 1 and <= 7).ToArray();
+    }
+
+    private async Task<Dictionary<string, OpenBuffer>> LoadBuffersAsync(CancellationToken cancellationToken) =>
+        (await _db.Database
+            .SqlQuery<OpenBuffer>($"SELECT StoreCode, BeforeOpenMin, AfterCloseMin, ClosedWeekdays FROM sched.store_open_buffer")
+            .ToListAsync(cancellationToken))
+        .ToDictionary(b => b.StoreCode, StringComparer.OrdinalIgnoreCase);
+
+    private async Task<OpenBuffer?> LoadBufferAsync(string storeCode, CancellationToken cancellationToken) =>
+        (await _db.Database
+            .SqlQuery<OpenBuffer>($"SELECT StoreCode, BeforeOpenMin, AfterCloseMin, ClosedWeekdays FROM sched.store_open_buffer WHERE StoreCode = {storeCode}")
+            .ToListAsync(cancellationToken))
+        .FirstOrDefault();
 
     private async Task<Store?> FindAccessibleStoreByIdAsync(
         int storeId,
@@ -194,7 +238,7 @@ public class StoreConfigService : IStoreConfigService
         return accessibleStoreCodes.Contains(storeCode, StringComparer.OrdinalIgnoreCase);
     }
 
-    private static StoreConfigListItemDto MapToListItem(Store store, OpsStoreConfig? config)
+    private static StoreConfigListItemDto MapToListItem(Store store, OpsStoreConfig? config, OpenBuffer? buffer)
     {
         var configured = config is not null;
         return new StoreConfigListItemDto
@@ -205,15 +249,19 @@ public class StoreConfigService : IStoreConfigService
             IsConfigured = configured,
             TcphTarget = configured ? config!.TcphTarget : null,
             TcphCeilingMult = configured ? config!.TcphCeilingMult : null,
-            OpenStaff = configured ? config!.OpenStaff : null,
-            CloseStaff = configured ? config!.CloseStaff : null,
-            MinStaffPerSlot = configured ? config!.MinStaffPerSlot : null,
+            // not configured yet: show the defaults (2 / 2 / 2) the engine uses
+            OpenStaff = configured ? config!.OpenStaff : OpsStoreConfigDefaultsDto.OpenStaff,
+            CloseStaff = configured ? config!.CloseStaff : OpsStoreConfigDefaultsDto.CloseStaff,
+            MinStaffPerSlot = configured ? config!.MinStaffPerSlot : OpsStoreConfigDefaultsDto.MinStaffPerSlot,
+            BeforeOpenMin = buffer?.BeforeOpenMin ?? OpsStoreConfigDefaultsDto.BeforeOpenMin,
+            AfterCloseMin = buffer?.AfterCloseMin ?? OpsStoreConfigDefaultsDto.AfterCloseMin,
+            ClosedWeekdays = buffer?.ClosedDays() ?? [],
             UpdatedAt = configured ? config!.UpdatedAt.ToString("O") : null,
             UpdatedBy = configured ? config!.UpdatedBy : null
         };
     }
 
-    private static StoreConfigDetailDto MapToDetail(Store store, OpsStoreConfig? config)
+    private static StoreConfigDetailDto MapToDetail(Store store, OpsStoreConfig? config, OpenBuffer? buffer)
     {
         var configured = config is not null;
         return new StoreConfigDetailDto
@@ -227,6 +275,9 @@ public class StoreConfigService : IStoreConfigService
             OpenStaff = configured ? config!.OpenStaff : OpsStoreConfigDefaultsDto.OpenStaff,
             CloseStaff = configured ? config!.CloseStaff : OpsStoreConfigDefaultsDto.CloseStaff,
             MinStaffPerSlot = configured ? config!.MinStaffPerSlot : OpsStoreConfigDefaultsDto.MinStaffPerSlot,
+            BeforeOpenMin = buffer?.BeforeOpenMin ?? OpsStoreConfigDefaultsDto.BeforeOpenMin,
+            AfterCloseMin = buffer?.AfterCloseMin ?? OpsStoreConfigDefaultsDto.AfterCloseMin,
+            ClosedWeekdays = buffer?.ClosedDays() ?? [],
             UpdatedAt = configured ? config!.UpdatedAt.ToString("O") : null,
             UpdatedBy = configured ? config!.UpdatedBy : null
         };

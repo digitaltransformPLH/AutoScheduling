@@ -76,8 +76,11 @@ def load_sql_inputs(engine: Engine, store_id: str, week_start: date, availabilit
             dim_store["closed_sun"] = st["closed_sun"].map(lambda b: "1" if b else "0")
             for c in ("opening_time", "closing_time"):
                 dim_store[c] = st[c].map(lambda v: "" if v is None else str(v))
-        ops = st[["store_id", "tcph_target", "tcph_ceiling_mult", "open_staff", "close_staff", "min_staff_per_slot"]].copy() \
-            if len(st) else pd.DataFrame(columns=["store_id", "tcph_target"])
+            if "closed_weekdays" in st.columns:                     # migration 0018: "1,…,7" (1 = Mon, 7 = Sun)
+                dim_store["closed_weekdays"] = st["closed_weekdays"].map(lambda v: "" if v is None else str(v))
+        ops_cols = ["store_id", "tcph_target", "tcph_ceiling_mult", "open_staff", "close_staff", "min_staff_per_slot"]
+        ops_cols += [c for c in ("before_open_min", "after_close_min") if c in st.columns]     # migration 0017
+        ops = st[ops_cols].copy() if len(st) else pd.DataFrame(columns=["store_id", "tcph_target"])
         ops = ops.map(lambda v: "" if v is None or (isinstance(v, float) and v != v) else str(v))
 
         employees = _df(conn, "SELECT employee_id, store_id, name, position, employment_type, labor_group, status "

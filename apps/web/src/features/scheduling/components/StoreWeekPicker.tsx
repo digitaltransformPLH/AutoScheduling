@@ -1,7 +1,7 @@
 // Store + week selectors shared by the pages (state on the URL), plus "Tạo lịch" (engine run) and File 2 export.
 import { DownloadOutlined, ThunderboltOutlined } from '@ant-design/icons'
-import { Button, Modal, Select, Space, Tooltip, message } from 'antd'
-import { type ReactNode, useEffect, useMemo, useRef } from 'react'
+import { Alert, App, Button, Progress, Select, Space, Spin, Tooltip } from 'antd'
+import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react'
 import { fileUrl } from '../api/client'
 import { useAuth } from '../../auth/AuthContext'
 import { PermissionCodes } from '../../../shared/api/types'
@@ -24,9 +24,11 @@ function firstPlanningWeek(now = new Date()) {
   return new Date(monday).toISOString().slice(0, 10)
 }
 
-export function StoreWeekPicker({ showActions = true, showWeek = true, readyOnly = true, extra }: Props) {
+// every store of the user's scope (04-Dec-2026: was ready stores only); a store missing inputs cannot run the engine
+export function StoreWeekPicker({ showActions = true, showWeek = true, readyOnly = false, extra }: Props) {
   const [{ store, week }, setFilters] = useUrlFilters()
   const { t, lang } = useI18n()
+  const { message, modal } = App.useApp()
   const { hasPermission } = useAuth()
   const canRun = hasPermission(PermissionCodes.PublishSchedule)
   const stores = useStores(readyOnly)
@@ -67,21 +69,43 @@ export function StoreWeekPicker({ showActions = true, showWeek = true, readyOnly
     // tell the user when the run started from this page finishes
     const r = runs.data?.find((x) => x.runId === lastRunId.current)
     if (r && (r.status === 'done' || r.status === 'failed')) {
-      if (r.status === 'done') message.success(t('Đã xếp lịch store {store} ({a})', { store: r.storeCode, a: r.assessment ?? '' }))
+      if (r.status === 'done') message.success(t('Hoàn thành'))
       else message.error(t('Xếp lịch thất bại: {m}', { m: r.message ?? '' }))
       lastRunId.current = null
     }
-  }, [runs.data, t])
+  }, [runs.data, t, message])
+
+  // "Đang tạo lịch" banner: seconds since the run was seen queued / running (or since the click)
+  const working = !!active || start.isPending
+  const [since, setSince] = useState<number | null>(null)
+  const [now, setNow] = useState(() => Date.now())
+  useEffect(() => {
+    if (!working) { setSince(null); return }
+    setSince((s) => s ?? Date.now())
+    const id = window.setInterval(() => setNow(Date.now()), 1000)
+    return () => window.clearInterval(id)
+  }, [working])
+  const elapsed = since ? Math.max(0, Math.round((now - since) / 1000)) : 0
 
   const current = schedules.data?.find((s) => s.weekStart === week)
   const first = firstPlanningWeek()
   const pastWeek = !!week && !backTest && week < first
   const hasSchedule = !!current
+  // inputs the engine needs (same rule as sched.vw_store_list.ReadyToSchedule, plus the forecast)
+  const storeItem = stores.data?.find((s) => s.storeCode === store)
+  const missing = storeItem
+    ? [
+        !storeItem.tcphTarget && t('TCPH target (Cấu hình cửa hàng)'),
+        !storeItem.openingTime && t('giờ mở cửa'),
+        !storeItem.employeeCount && t('nhân viên đang làm'),
+        !storeItem.hasForecast && t('forecast'),
+      ].filter(Boolean)
+    : []
   const run = () => {
     if (!store || !week) return
     const manual = current?.manualEdits ?? 0
     if (manual > 0) {
-      Modal.confirm({
+      modal.confirm({
         title: t('Tạo lại lịch sẽ thay toàn bộ lịch tuần này'),
         content: t('Tuần này có {n} ngày đã sửa ca bằng tay; các chỉnh sửa này sẽ mất sau khi engine tạo lại lịch.', { n: manual }),
         okText: t('Vẫn tạo lại'),
@@ -102,6 +126,7 @@ export function StoreWeekPicker({ showActions = true, showWeek = true, readyOnly
   }
 
   return (
+    <>
     <div className="filters">
       <div className="field">
         <label>{lang === 'en' ? 'Store' : 'Cửa hàng'}</label>
@@ -121,11 +146,13 @@ export function StoreWeekPicker({ showActions = true, showWeek = true, readyOnly
           <label aria-hidden>&nbsp;</label>
           <Space align="center">
             {canRun && (
-              <Tooltip title={pastWeek
+              <Tooltip title={missing.length
+                ? t('Store chưa đủ dữ liệu để tạo lịch, thiếu: {m}', { m: missing.join(', ') })
+                : pastWeek
                 ? t('Không tạo lịch cho tuần đã qua hoặc tuần hiện tại. Chỉ tạo lịch từ tuần {d} trở đi.', { d: `${ddmm(first)}/${first.slice(0, 4)}` })
                 : t('Chạy engine cho store-tuần này (lịch cũ sẽ bị thay)')}>
                 <Button type="primary" icon={<ThunderboltOutlined />} loading={!!active || start.isPending} onClick={run}
-                  disabled={!store || !week || pastWeek}>
+                  disabled={!store || !week || pastWeek || missing.length > 0}>
                   {active ? t('Đang xếp lịch…') : hasSchedule ? t('Tạo lại lịch') : t('Tạo lịch')}
                 </Button>
               </Tooltip>
@@ -140,5 +167,21 @@ export function StoreWeekPicker({ showActions = true, showWeek = true, readyOnly
         </div>
       )}
     </div>
+    {showActions && working && (
+      <Alert
+        className="run-banner"
+        type="info"
+        showIcon
+        icon={<Spin size="small" />}
+        message={t('Đang tạo lịch store {store} · tuần {w} …', { store: store ?? '', w: week ? `${ddmm(week)} – ${ddmm(addDays(week, 6))}` : '' })}
+        description={
+          <>
+            <div>{t('Engine đang xếp ca, thường mất 10–30 giây ({s} giây). Lịch tự cập nhật khi xong, bạn có thể ở lại trang này.', { s: elapsed })}</div>
+            <Progress percent={Math.min(95, Math.round((elapsed / 30) * 100))} status="active" showInfo={false} size="small" />
+          </>
+        }
+      />
+    )}
+    </>
   )
 }

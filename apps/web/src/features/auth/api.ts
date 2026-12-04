@@ -12,6 +12,13 @@ export function login(body: LoginRequest) {
   })
 }
 
+export function changePassword(body: { currentPassword: string; newPassword: string }) {
+  return apiFetch<{ success: boolean; message: string }>('/auth/change-password', {
+    method: 'POST',
+    body: JSON.stringify(body),
+  })
+}
+
 export function logout() {
   return apiFetch<void>('/auth/logout', { method: 'POST' })
 }

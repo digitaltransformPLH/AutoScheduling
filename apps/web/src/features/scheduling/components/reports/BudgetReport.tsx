@@ -10,7 +10,8 @@ import { useI18n } from '../../../../shared/i18n/I18nContext'
 
 type Props = { store: string; ov: Overview }
 
-const work = (d?: { regularHours?: number | null; trainingHours?: number | null }) => (d?.regularHours ?? 0) + (d?.trainingHours ?? 0)
+// TCPH hours = Regular only (NSO / Training outside TCPH, 04-Dec-2026)
+const work = (d?: { regularHours?: number | null }) => d?.regularHours ?? 0
 
 function Diff({ budget, schedule }: { budget: number; schedule: number }) {
   const diff = budget - schedule
@@ -44,7 +45,7 @@ export function BudgetReport({ store, ov }: Props) {
   const leaveBy = (date: string) => ov.roster.filter((r) => r.workDate === date && r.dayType === 'Nghỉ phép').reduce((a, r) => a + r.hours, 0)
   const leave = days.map((d) => leaveBy(d.workDate))
   const nonCov = days.map((d) => d.missingStaffHours ?? 0)
-  const nso = days.map((d) => d.nsoHours ?? 0)
+  const nso = days.map((d) => (d.nsoHours ?? 0) + (d.trainingHours ?? 0))    // NSO Training: outside TCPH
   const sumOf = (xs: number[]) => xs.reduce((a, v) => a + v, 0)
   const tBudget = sumOf(budget)
   const tSchedule = sumOf(schedule)
@@ -63,7 +64,7 @@ export function BudgetReport({ store, ov }: Props) {
   const num = (v: number, d = 1) => fmt(v, v % 1 ? d : 0)
   const rows: Row[] = [
     { key: 'b', label: t('Ngân sách giờ (TC dự báo ÷ TCPH target)'), cells: budget.map((v) => num(v)), total: num(tBudget), strong: true },
-    { key: 's', label: t('Giờ theo lịch (Regular + Training)'), cells: schedule.map((v) => num(v)), total: num(tSchedule), strong: true },
+    { key: 's', label: t('Giờ theo lịch (Regular)'), cells: schedule.map((v) => num(v)), total: num(tSchedule), strong: true },
     { key: 'd', label: t('Ngân sách − lịch'), cells: budget.map((b, i) => <Diff key={i} budget={b} schedule={schedule[i]} />),
       total: <Diff budget={tBudget} schedule={tSchedule} /> },
     { key: 'n', label: t('Giờ thiếu người (non-coverage)'), cells: nonCov.map((v) => <span className={v ? 'rp-bad' : ''}>{num(v)}</span>),
@@ -90,7 +91,7 @@ export function BudgetReport({ store, ov }: Props) {
   return (
     <div className="rp-body">
       <div className="rp-kpis">
-        <div><label>{t('Giờ làm việc')}</label><b>{num(tSchedule + tNso)}h</b><small>Regular + Training {num(tSchedule)}h · NSO {num(tNso)}h</small></div>
+        <div><label>{t('Giờ làm việc')}</label><b>{num(tSchedule + tNso)}h</b><small>Regular {num(tSchedule)}h · NSO Training {num(tNso)}h</small></div>
         <div><label>{t('Giờ trả lương')}</label><b>{num(tSchedule + tNso + tLeave)}h</b><small>{t('giờ làm + nghỉ phép')}</small></div>
         <div><label>{t('Nghỉ phép và khác')}</label><b>{num(tLeave)}h</b></div>
         <div><label>TCPH</label><b className={tcphOk ? '' : 'rp-bad'}>{fmt(tcph, 2)}</b><small>{t('khung {min}–{max} · target {target}', { min: fmt(w.tcphMin, 2), max: fmt(w.tcphMax, 2), target: fmt(target, 2) })}</small></div>

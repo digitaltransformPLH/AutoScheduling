@@ -258,7 +258,7 @@ def check_roster(swi, r: Roster, cfg: Config) -> tuple[list[dict], dict]:
                         "key": ("staff_gap", d), "metric": gap})
         tcph = _num(x.get("tcph"))
         if tcph is not None and not x.get("tcph_in_band"):
-            hrs = (_num(x.get("labor_reg")) or 0) + (_num(x.get("labor_train")) or 0)
+            hrs = _num(x.get("labor_reg")) or 0                      # TCPH hours: Regular only
             lo, hi = _num(x.get("band_min_hours")), _num(x.get("band_max_hours"))
             side = "thấp" if tcph < store.tcph_floor else "cao"
             band = f", khung {lo:.1f}–{hi:.1f}h" if lo is not None and hi is not None else ""
@@ -267,7 +267,7 @@ def check_roster(swi, r: Roster, cfg: Config) -> tuple[list[dict], dict]:
                                    f"(giờ công {hrs:g}h{band})",
                         "key": ("tcph_day", d, side), "metric": abs(tcph - store.tcph_target)})
     tc = float(daily["adtc"].fillna(0).sum()) if "adtc" in daily else 0.0
-    hours = float(daily["labor_reg"].fillna(0).sum() + daily["labor_train"].fillna(0).sum()) if len(daily) else 0.0
+    hours = float(daily["labor_reg"].fillna(0).sum()) if len(daily) else 0.0
     wk = tc / hours if hours > 0 else None
     if wk is not None and not store.tcph_floor - 1e-9 <= wk <= store.tcph_ceiling + 1e-9:
         side = "thấp" if wk < store.tcph_floor else "cao"

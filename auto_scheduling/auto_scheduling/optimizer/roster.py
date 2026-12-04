@@ -41,6 +41,12 @@ class DayState:
     n_shifts: int = 0
     people: dict[int, list[str]] = field(default_factory=dict)    # hour -> employees on the floor (skill term)
 
+    @property
+    def hours_tcph(self) -> float:
+        """Hours that count for TCPH: Regular only; NSO and Training (UI group "NSO Training") are outside
+        [DECISION 04-Dec-2026, was Regular + Training]."""
+        return self.hours_reg
+
     def scheduled_manager(self, h: int) -> int:
         m = self.mod.get(h, 0)
         return m if m > 0 else min(1, self.acting.get(h, 0))

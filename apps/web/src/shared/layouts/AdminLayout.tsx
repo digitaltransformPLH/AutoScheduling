@@ -1,7 +1,8 @@
 import { CalendarOutlined } from '@ant-design/icons'
-import type { ReactNode } from 'react'
+import { type ReactNode, useState } from 'react'
 import { NavLink, Outlet } from 'react-router-dom'
 import { useAuth } from '../../features/auth/AuthContext'
+import { ChangePasswordModal } from '../../features/auth/ChangePasswordModal'
 import { LanguageSwitch, useI18n } from '../i18n/I18nContext'
 import { PermissionCodes } from '../api/types'
 import logoUrl from '../../assets/phuclong-logo.png'
@@ -30,6 +31,7 @@ function AdminNavSection({
 
 export function AdminLayout() {
   const { me, logout, hasPermission } = useAuth()
+  const [pwOpen, setPwOpen] = useState(false)
   const { t } = useI18n()
 
   const showUsers = hasPermission(PermissionCodes.UserManage)
@@ -139,9 +141,13 @@ export function AdminLayout() {
               <b>{me?.displayName || me?.email || '—'}</b>
               <span>{me?.role || '—'}</span>
             </div>
+            <button type="button" className="btn" onClick={() => setPwOpen(true)}>
+              {t('Đổi mật khẩu')}
+            </button>
             <button type="button" className="btn" onClick={() => void logout()}>
               {t('Đăng xuất')}
             </button>
+            <ChangePasswordModal open={pwOpen} onClose={() => setPwOpen(false)} />
           </div>
         </header>
         <main className="admin-content">

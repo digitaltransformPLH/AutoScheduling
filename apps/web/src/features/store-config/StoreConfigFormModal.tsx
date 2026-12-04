@@ -2,6 +2,7 @@ import { useEffect, useState, type FormEvent } from 'react'
 import { PageLoading } from '../../shared/components/PageLoading'
 import {
   StoreConfigDefaults,
+  WEEKDAY_LABELS,
   type StoreConfigDetailDto,
   type UpsertStoreConfigRequest,
 } from '../../shared/api/types'
@@ -22,6 +23,9 @@ const emptyForm: UpsertStoreConfigRequest = {
   openStaff: StoreConfigDefaults.openStaff,
   closeStaff: StoreConfigDefaults.closeStaff,
   minStaffPerSlot: StoreConfigDefaults.minStaffPerSlot,
+  beforeOpenMin: StoreConfigDefaults.beforeOpenMin,
+  afterCloseMin: StoreConfigDefaults.afterCloseMin,
+  closedWeekdays: [],
 }
 
 export function StoreConfigFormModal({ open, storeId, onClose, onSaved }: Props) {
@@ -49,6 +53,9 @@ export function StoreConfigFormModal({ open, storeId, onClose, onSaved }: Props)
           openStaff: d.openStaff,
           closeStaff: d.closeStaff,
           minStaffPerSlot: d.minStaffPerSlot,
+          beforeOpenMin: d.beforeOpenMin,
+          afterCloseMin: d.afterCloseMin,
+          closedWeekdays: d.closedWeekdays ?? [],
         })
       } catch (e) {
         if (!cancelled) setErr(e instanceof Error ? e.message : 'Lỗi')
@@ -107,23 +114,7 @@ export function StoreConfigFormModal({ open, storeId, onClose, onSaved }: Props)
                 />
               </div>
               <div className="field">
-                <label htmlFor="sc-ceiling">Hệ số trần TCPH</label>
-                <input
-                  id="sc-ceiling"
-                  type="number"
-                  step="0.01"
-                  min="1.01"
-                  max="2"
-                  required
-                  disabled={!canManage}
-                  value={form.tcphCeilingMult}
-                  onChange={(ev) =>
-                    setForm((f) => ({ ...f, tcphCeilingMult: Number(ev.target.value) }))
-                  }
-                />
-              </div>
-              <div className="field">
-                <label htmlFor="sc-open">Open staff</label>
+                <label htmlFor="sc-open">Số người mở cửa</label>
                 <input
                   id="sc-open"
                   type="number"
@@ -138,7 +129,7 @@ export function StoreConfigFormModal({ open, storeId, onClose, onSaved }: Props)
                 />
               </div>
               <div className="field">
-                <label htmlFor="sc-close">Close staff</label>
+                <label htmlFor="sc-close">Số người đóng cửa</label>
                 <input
                   id="sc-close"
                   type="number"
@@ -153,7 +144,7 @@ export function StoreConfigFormModal({ open, storeId, onClose, onSaved }: Props)
                 />
               </div>
               <div className="field">
-                <label htmlFor="sc-min">Min staff / slot</label>
+                <label htmlFor="sc-min">Số người tối thiểu mỗi giờ</label>
                 <input
                   id="sc-min"
                   type="number"
@@ -166,6 +157,62 @@ export function StoreConfigFormModal({ open, storeId, onClose, onSaved }: Props)
                     setForm((f) => ({ ...f, minStaffPerSlot: Number(ev.target.value) }))
                   }
                 />
+              </div>
+              <div className="field">
+                <label htmlFor="sc-before">Trước giờ mở cửa (phút)</label>
+                <input
+                  id="sc-before"
+                  type="number"
+                  min="0"
+                  max="180"
+                  step="30"
+                  required
+                  disabled={!canManage}
+                  value={form.beforeOpenMin}
+                  onChange={(ev) =>
+                    setForm((f) => ({ ...f, beforeOpenMin: Number(ev.target.value) }))
+                  }
+                />
+              </div>
+              <div className="field">
+                <label htmlFor="sc-after">Sau giờ đóng cửa (phút)</label>
+                <input
+                  id="sc-after"
+                  type="number"
+                  min="0"
+                  max="180"
+                  step="30"
+                  required
+                  disabled={!canManage}
+                  value={form.afterCloseMin}
+                  onChange={(ev) =>
+                    setForm((f) => ({ ...f, afterCloseMin: Number(ev.target.value) }))
+                  }
+                />
+              </div>
+              <div className="field" style={{ gridColumn: '1 / -1' }}>
+                <label>Ngày đóng cửa hằng tuần</label>
+                <div style={{ display: 'flex', gap: 14, flexWrap: 'wrap', paddingTop: 4 }}>
+                  {[1, 2, 3, 4, 5, 6, 7].map((d) => (
+                    <label key={d} style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontWeight: 400 }}>
+                      <input
+                        type="checkbox"
+                        disabled={!canManage}
+                        checked={form.closedWeekdays.includes(d)}
+                        onChange={(ev) =>
+                          setForm((f) => ({
+                            ...f,
+                            closedWeekdays: ev.target.checked
+                              ? [...f.closedWeekdays, d].sort()
+                              : f.closedWeekdays.filter((x) => x !== d),
+                          }))
+                        }
+                      />
+                      {WEEKDAY_LABELS[d]}
+                    </label>
+                  ))}
+                </div>
+                <small style={{ color: 'var(--muted)' }}>Ngày đóng cửa: không xếp ca, nhân viên ghi "Store đóng cửa".</small>
               </div>
             </div>
             {err && <div className="err">{err}</div>}

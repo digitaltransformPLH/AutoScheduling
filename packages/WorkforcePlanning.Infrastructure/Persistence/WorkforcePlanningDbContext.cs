@@ -32,6 +32,9 @@ public class WorkforcePlanningDbContext : DbContext
         {
             e.ToTable("dim_store");
             e.HasKey(x => x.Id);
+            // EF seed store 0001 ("Sample Store 0001") is hidden from every page [DECISION 04-Dec-2026]
+            // (a runtime filter, not part of the model snapshot: no migration)
+            e.HasQueryFilter(x => x.Code != "0001");
             e.Property(x => x.Code).HasMaxLength(10).IsRequired();
             e.Property(x => x.Name).HasMaxLength(200).IsRequired();
             e.Property(x => x.City).HasMaxLength(100);

@@ -41,8 +41,8 @@ export function TrendReport({ ov, trend, prev }: Props) {
     all.map((x) => ((x.salesDays ?? 0) >= 7 && x.actualSales != null ? x.actualSales / 1e6 : null)),
   ])
   const band = { min: w.tcphMin, max: w.tcphMax, label: t('khung TCPH') }
-  // Regular + Training hours by day vs the same weekday of last week; budget = forecast TC / TCPH target
-  const work = (d?: { regularHours?: number | null; trainingHours?: number | null }) => (d ? (d.regularHours ?? 0) + (d.trainingHours ?? 0) : null)
+  // Regular hours (TCPH hours; NSO / Training outside) by day vs the same weekday of last week; budget = forecast TC / TCPH target
+  const work = (d?: { regularHours?: number | null }) => (d ? d.regularHours ?? 0 : null)
   const dow = (iso: string) => new Date(`${iso}T00:00:00Z`).getUTCDay()
   const prevByDow = new Map((prev?.days ?? []).map((d) => [dow(d.workDate), work(d)]))
   const open = (d: (typeof days)[number]) => d.dayStatus === 'Mở cửa'
@@ -53,7 +53,7 @@ export function TrendReport({ ov, trend, prev }: Props) {
       <div className="rp-kpis">
         <div><label>Transaction (TC)</label><b>{fmt(actualFull ? cur!.actualTc : w.forecastTc)}</b>
           <small>{actualFull ? t('thực tế · dự báo {n}', { n: fmt(w.forecastTc) }) : t('dự báo trong giờ mở cửa')}</small></div>
-        <div><label>{t('Giờ làm việc')}</label><b>{fmt(working)}h</b><small>Regular + Training {fmt(w.laborHours)}h · NSO {fmt(w.nsoHours)}h</small></div>
+        <div><label>{t('Giờ làm việc')}</label><b>{fmt(working)}h</b><small>Regular {fmt(w.laborHours)}h · NSO Training {fmt(w.nsoHours)}h</small></div>
         <div><label>{t('Giờ trả lương')}</label><b>{fmt(working + leave)}h</b><small>{t('giờ làm + nghỉ phép {n}h', { n: fmt(leave) })}</small></div>
         <div><label>{t('TCPH (transaction / giờ công)')}</label><b className={w.tcphInTarget === false ? 'rp-bad' : ''}>{fmt(w.weeklyTcph, 2)}</b>
           <small>{t('khung {min}–{max}', { min: fmt(w.tcphMin, 2), max: fmt(w.tcphMax, 2) })}{actualFull && cur?.actualTcph != null ? ` · ${t('thực tế {n}', { n: fmt(cur.actualTcph, 2) })}` : ''}</small></div>
@@ -72,7 +72,7 @@ export function TrendReport({ ov, trend, prev }: Props) {
           series={[{ name: t('TCPH ngày thường'), data: tr.map((t) => t.weekdayTcph ?? null), color: plh.green }]} />
         <ChartCard title={t('Xu hướng TCPH cuối tuần (Thứ 7 – Chủ nhật)')} categories={trLabels} sel={trSel} digits={2} fromZero={false} band={band}
           series={[{ name: t('TCPH cuối tuần'), data: tr.map((t) => t.weekendTcph ?? null), color: plh.rust }]} />
-        <ChartCard title={t('Giờ làm theo ngày so với cùng ngày tuần trước')} sub={t('Regular + Training · ngân sách = TC dự báo ÷ TCPH target')}
+        <ChartCard title={t('Giờ làm theo ngày so với cùng ngày tuần trước')} sub={t('Regular · ngân sách = TC dự báo ÷ TCPH target')}
           categories={labels} series={[
             { name: t('Tuần {n}', { n: isoWeek(w.weekStart) }), data: days.map((d) => work(d)), color: plh.green, type: 'bar' },
             { name: t('Tuần trước'), data: days.map((d) => prevByDow.get(dow(d.workDate)) ?? null), color: plh.bar, type: 'bar' },

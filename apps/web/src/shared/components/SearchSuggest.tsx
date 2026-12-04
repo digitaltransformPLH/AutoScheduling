@@ -70,17 +70,21 @@ type StoreProps = {
   /** first option "Tất cả" with value '' */
   allowAll?: boolean
   style?: React.CSSProperties
+  /** render the dropdown inside the parent (a custom modal above the antd popup layer) */
+  inline?: boolean
+  placeholder?: string
 }
 
-export function StoreSelect({ value, onChange, stores, allowAll = false, style }: StoreProps) {
+export function StoreSelect({ value, onChange, stores, allowAll = false, style, inline = false, placeholder }: StoreProps) {
   const options = [
     ...(allowAll ? [{ value: '', label: 'Tất cả' }] : []),
     ...stores.map((s) => ({ value: s.code, label: s.name ? `${s.code} — ${s.name}` : s.code })),
   ]
   return (
     <ConfigProvider theme={filterTheme}>
-      <Select showSearch optionFilterProp="label" value={value} onChange={(v) => onChange(v ?? '')} options={options}
-        style={{ minWidth: 220, ...style }} placeholder="Gõ mã / tên cửa hàng" />
+      <Select showSearch optionFilterProp="label" value={allowAll ? value : value || undefined} onChange={(v) => onChange(v ?? '')}
+        options={options} style={{ minWidth: 220, ...style }} placeholder={placeholder ?? 'Gõ mã / tên cửa hàng'}
+        allowClear={!allowAll} getPopupContainer={inline ? (el) => el.parentElement ?? document.body : undefined} />
     </ConfigProvider>
   )
 }

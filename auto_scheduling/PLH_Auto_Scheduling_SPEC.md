@@ -55,6 +55,9 @@ dim_employee + busy (availability) ──┘            │
 | 12-Nov-2026 | `forecast_tc_hourly` is a DB table (system source), removed from the manual input list; `ops_input` renamed to **`ops_store_config`** | Sections 2, 2.1 |
 | 13-Nov-2026 | Slot status **OVERSTAFF only when scheduled > required_staff** (whole people); fractional overstaff stays an efficiency metric | Section 5.3 |
 | 13-Nov-2026 | **Use forecast only inside opening hours**; TC outside them is ignored (INFO for audit, no warning) | Section 5.1 |
+| 04-Dec-2026 | **TCPH hours = Regular only**: NSO and Training (UI group "NSO Training") are outside TCPH, both placed toward 5 days / 20h (4h shifts) | Sections 5.2, 6 |
+| 04-Dec-2026 | Minutes before opening / after closing **per store** (default 30, "Cấu hình cửa hàng", `sched.store_open_buffer`); 24h stores 0 | Section 4.3 |
+| 04-Dec-2026 | No busy registration for the week = free all day, every day (busy data of another week is never reused outside back-test) | Section 2 |
 | 03-Dec-2026 | **Skill (Proficiency Chart) is used while scheduling**, right after the manager open / close / MOD shifts: managers that fill a station without a level-3 person first, then a skill-fill step, levels 3 > 2 > 1. **Band first**: skill only decides who works within the required headcount, never more people or a worse TCPH band. Store without a chart: skill check only (as on 30-Nov) | Sections 6.3, 6.4 |
 
 ---
