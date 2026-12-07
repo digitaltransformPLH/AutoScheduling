@@ -162,10 +162,17 @@ def check_fixed_labor_vs_band(daily: pd.DataFrame, employees: list[Employee], bu
 
 
 def prepare_store_week(store_id: str, week_start: date, cfg: Config, paths: InputPaths | SqlSource = SqlSource(),
-                       issues: IssueLog | None = None, now=None) -> tuple[StoreWeekInput | None, IssueLog]:
+                       issues: IssueLog | None = None, now=None,
+                       stored_schedule: bool = False) -> tuple[StoreWeekInput | None, IssueLog]:
+    """stored_schedule = the inputs are read to edit / update a schedule already stored (sửa ca tay, "Cập nhật lịch"):
+    the current week is allowed (those paths refuse past days themselves); a new run needs a week after the current one."""
     issues = issues if issues is not None else IssueLog(store_id=store_id, week_start=week_start)
 
-    if not check_planning_window(week_start, cfg, issues, now=now):
+    if stored_schedule:
+        if week_start.weekday() != 0:
+            issues.critical("WEEK_START_NOT_MONDAY", f"week_start {week_start} is not a Monday")
+            return None, issues
+    elif not check_planning_window(week_start, cfg, issues, now=now):
         return None, issues
 
     availability_week = None

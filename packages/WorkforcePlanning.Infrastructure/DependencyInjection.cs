@@ -47,6 +47,7 @@ public static class DependencyInjection
         services.AddScoped<ISchedulingRunService, SchedulingRunService>();
         services.AddScoped<ISchedulingFile2ExportService, SchedulingFile2ExportService>();
         services.AddScoped<IProficiencyService, ProficiencyService>();
+        services.AddScoped<IScheduleApprovalService, ScheduleApprovalService>();
 
         return services;
     }

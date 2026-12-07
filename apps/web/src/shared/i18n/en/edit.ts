@@ -129,4 +129,35 @@ export const EDIT: Record<string, string> = {
   'Lịch bận': 'Busy times',
   'Sửa hồ sơ / kỹ năng / lịch bận áp dụng cho lần "Tạo lại lịch" tiếp theo; lịch hiện tại không đổi.':
     'Profile / skill / busy time edits apply to the next "Regenerate schedule"; the current schedule does not change.',
+  // "Cập nhật lịch"
+  'Cập nhật lịch': 'Update schedule',
+  'Lịch cũ, cần cập nhật: lịch bận / đi hỗ trợ của tuần đã đổi sau khi tạo lịch.':
+    'Outdated schedule, update needed: busy times / support assignments of this week changed after the schedule was created.',
+  'Lịch bận / đi hỗ trợ / nhân viên đổi sau khi tạo lịch: giữ các ca đã sửa tay và những ngày không bị ảnh hưởng, chỉ xếp lại ngày có thay đổi (từ hôm nay)':
+    'Busy times / support / employees changed after the schedule was created: keeps manual shifts and unaffected days, re-plans only the changed days (from today)',
+  'Lưu hoặc xóa {n} ca sửa tạm trước khi cập nhật lịch.': 'Save or discard the {n} draft shift edits before updating the schedule.',
+  'Giữ các ca đã sửa tay, OFF tuần của FT và những ngày không bị ảnh hưởng; chỉ xếp lại ngày có thay đổi lịch bận / đi hỗ trợ / nhân viên, từ hôm nay trở đi.':
+    'Keeps manual shifts, FT weekly days off and unaffected days; re-plans only days with busy time / support / employee changes, from today on.',
+  'Đang tính các ca cần thay đổi…': 'Working out the shifts to change…',
+  'Không cập nhật được lịch': 'Could not update the schedule',
+  'Không có ca nào cần thay đổi': 'No shift needs to change',
+  'Cập nhật tạo ra {e} lỗi và {w} cảnh báo mới': 'The update creates {e} new errors and {w} new warnings',
+  'Cập nhật tạo ra {e} lỗi mới': 'The update creates {e} new errors',
+  'Cập nhật xử lý được {n} vi phạm của lịch cũ.': 'The update resolves {n} violations of the old schedule.',
+  'Ngày được xếp lại': 'Re-planned days',
+  'Các ca thay đổi ({n})': 'Changed shifts ({n})',
+  'Ca cũ → Ca mới': 'Old shift → New shift',
+  'Lý do': 'Reason',
+  'Vi phạm mới do cập nhật ({n})': 'New violations from the update ({n})',
+  'Vi phạm đã có từ trước, không do cập nhật ({n})': 'Existing violations, not from the update ({n})',
+  'Hủy': 'Cancel',
+  'Lưu cập nhật': 'Save update',
+  // approvals (07/12)
+  'Phê duyệt': 'Approvals',
+  'Gửi AM duyệt': 'Send to AM for approval',
+  'TCPH tuần sau khi sửa {a} nằm ngoài band {lo} – {hi}: cần AM duyệt': 'Week TCPH after the edits {a} is outside the band {lo} – {hi}: needs AM approval',
+  'Bấm "Gửi AM duyệt": lịch chỉ đổi khi AM / OM duyệt ở trang Phê duyệt.': 'Click "Send to AM for approval": the schedule changes only once an AM / OM approves it on the Approvals page.',
+  '{n} ca sửa tay đang chờ AM duyệt (TCPH tuần sau khi sửa {a}, ngoài band {lo} – {hi})': '{n} manual shift edits wait for AM approval (week TCPH after the edits {a}, outside the band {lo} – {hi})',
+  'Gửi bởi {by} lúc {at}. Lịch bên dưới chưa có các ca này.': 'Sent by {by} at {at}. The schedule below does not include these shifts yet.',
+  'Xem ở trang Phê duyệt': 'Open the Approvals page',
 }

@@ -1,10 +1,13 @@
 // Roster tuần, laid out like Palexy "Lịch làm việc": week navigation, sticky per-day KPI header (TC dự báo / thực tế, TCPH,
 // giờ công, thời tiết, sự kiện), employees grouped Manager / FT / PT / NSO Training / Hỗ trợ, then hour x day TCPH.
-import { BarChartOutlined, CheckOutlined, DeleteOutlined, DownOutlined, EditOutlined, LeftOutlined, RightOutlined, WarningOutlined } from '@ant-design/icons'
+import { BarChartOutlined, CheckOutlined, DeleteOutlined, DownOutlined, EditOutlined, LeftOutlined, RightOutlined, SyncOutlined, WarningOutlined } from '@ant-design/icons'
 import { Alert, App, Button, Dropdown, Empty, Popconfirm, Tooltip } from 'antd'
 import { useEffect, useMemo, useState } from 'react'
 import type { BoardDay, DaySummary, RosterDay, ShiftEditBatchResult, ShiftEditRequest } from '../api/client'
-import { useEditShifts, useOverview, useRosterBoard } from '../api/hooks'
+import { useEditShifts, useOverview, useRosterBoard, useUpdateSchedule } from '../api/hooks'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { Link } from 'react-router-dom'
+import { listScheduleEdits } from '../../approvals/api'
 import { BoardSummary } from '../components/roster/BoardSummary'
 import { type BoardRow, BoardTable } from '../components/roster/BoardTable'
 import { ConfirmEditsModal, type DraftChange } from '../components/roster/ConfirmEditsModal'
@@ -12,6 +15,7 @@ import { DayTimelineCard } from '../components/roster/DayTimelineCard'
 import { EmployeeDrawer } from '../components/roster/EmployeeDrawer'
 import { ForecastModal } from '../components/roster/ForecastModal'
 import { HourlyTcphTable } from '../components/roster/HourlyTcphTable'
+import { UpdateScheduleModal } from '../components/roster/UpdateScheduleModal'
 import { ShiftEditModal } from '../components/roster/ShiftEditModal'
 import { type ReportKey, ReportsModal } from '../components/reports/ReportsModal'
 import { StoreWeekPicker } from '../components/StoreWeekPicker'
@@ -63,6 +67,8 @@ export function RosterPage() {
   const [drafts, setDrafts] = useState<Map<string, ShiftEditRequest>>(new Map())
   const [confirm, setConfirm] = useState<{ result: ShiftEditBatchResult | null; error: string | null } | null>(null)
   const edits = useEditShifts(store, week)
+  const updater = useUpdateSchedule(store, week)
+  const [updateOpen, setUpdateOpen] = useState(false)
   useEffect(() => { setTlDay(null); setDrafts(new Map()); setConfirm(null) }, [store, week])
   useEffect(() => {
     if (!drafts.size) return
@@ -71,7 +77,16 @@ export function RosterPage() {
     return () => window.removeEventListener('beforeunload', warn)
   }, [drafts.size])
   const { hasPermission } = useAuth()
+  const qc = useQueryClient()
   const canEditShift = hasPermission(PermissionCodes.PublishSchedule)
+  // AM / OM (Báo cáo khu vực) save directly; a SM's edits outside the TCPH band wait for them
+  const isEditApprover = hasPermission(PermissionCodes.PlanningAnalysisView)
+  const pendingQ = useQuery({
+    queryKey: ['approvals', 'edits', 'week', store, week],
+    queryFn: () => listScheduleEdits({ status: 'Pending', store: store!, week: week! }),
+    enabled: !!store && !!week && canEditShift,
+  })
+  const pending = pendingQ.data?.[0]
   const canEditEmployee = hasPermission(PermissionCodes.EmployeeManage)
   const today = localIso()
   const thisMonday = addDays(today, -((new Date(`${today}T00:00:00Z`).getUTCDay() + 6) % 7))
@@ -118,6 +133,17 @@ export function RosterPage() {
     setFilters({ week: addDays(week, n) }, false)
   }
   const w = ov.data?.week
+  // "Cập nhật lịch": a schedule of this week or later, user who may edit shifts
+  const canUpdate = canEditShift && !!w && !!view && addDays(w.weekStart, 6) >= today
+  const openUpdate = () => {
+    if (drafts.size) {
+      message.warning(t('Lưu hoặc xóa {n} ca sửa tạm trước khi cập nhật lịch.', { n: drafts.size }))
+      return
+    }
+    setUpdateOpen(true)
+    updater.reset()
+    updater.mutate(true)
+  }
 
   const putDraft = (x: ShiftEditRequest) => setDrafts((prev) => {
     const next = new Map(prev)
@@ -185,7 +211,10 @@ export function RosterPage() {
   const save = () => {
     edits.mutate({ edits: [...drafts.values()], dryRun: false }, {
       onSuccess: (r) => {
-        message.success(r.message)
+        if (r.pendingApproval) {
+          message.warning({ content: r.message, duration: 8 })
+          void qc.invalidateQueries({ queryKey: ['approvals'] })
+        } else message.success(r.message)
         setDrafts(new Map())
         setConfirm(null)
       },
@@ -209,6 +238,12 @@ export function RosterPage() {
           </div>
         </div>
         <StoreWeekPicker extra={
+          <>
+          {canUpdate && (
+            <Tooltip title={t('Lịch bận / đi hỗ trợ / nhân viên đổi sau khi tạo lịch: giữ các ca đã sửa tay và những ngày không bị ảnh hưởng, chỉ xếp lại ngày có thay đổi (từ hôm nay)')}>
+              <Button icon={<SyncOutlined />} onClick={openUpdate}>{t('Cập nhật lịch')}</Button>
+            </Tooltip>
+          )}
           <Dropdown disabled={!view || !w || w.status !== 'Nháp'} trigger={['click']} menu={{
             onClick: ({ key }) => setReport(key as ReportKey),
             items: [
@@ -219,6 +254,7 @@ export function RosterPage() {
           }}>
             <Button icon={<BarChartOutlined />}>{t('Báo cáo')} <DownOutlined /></Button>
           </Dropdown>
+          </>
         } />
       </div>
 
@@ -228,9 +264,19 @@ export function RosterPage() {
         <>
           <BoardSummary week={w} days={ov.data.days} board={board.data?.days ?? []} hourly={ov.data.hourly} />
 
+          {pending && (
+            <Alert type="warning" showIcon style={{ marginBottom: 10 }}
+              message={t('{n} ca sửa tay đang chờ AM duyệt (TCPH tuần sau khi sửa {a}, ngoài band {lo} – {hi})', {
+                n: pending.editCount, a: pending.tcphAfter?.toFixed(2) ?? '—', lo: pending.tcphMin?.toFixed(2) ?? '—', hi: pending.tcphMax?.toFixed(2) ?? '—' })}
+              description={<>{t('Gửi bởi {by} lúc {at}. Lịch bên dưới chưa có các ca này.', { by: pending.requestedBy, at: pending.requestedAt })}{' '}
+                <Link to="/approvals">{t('Xem ở trang Phê duyệt')}</Link></>} />
+          )}
           <div className={`rb-banner ${w.isStale ? 'warn' : 'plain'}`}>
             {w.isStale && <WarningOutlined />}
-            {w.isStale && <span>{t('Lịch cũ, cần chạy lại: lịch đi hỗ trợ của tuần đã đổi sau khi tạo lịch.')}</span>}
+            {w.isStale && <span>{t('Lịch cũ, cần cập nhật: lịch bận / đi hỗ trợ của tuần đã đổi sau khi tạo lịch.')}</span>}
+            {w.isStale && canUpdate && (
+              <Button size="small" type="primary" icon={<SyncOutlined />} onClick={openUpdate}>{t('Cập nhật lịch')}</Button>
+            )}
             <span className="rb-legend">
               <span className="rb-chip sh-am mini">{t('Ca sáng (trước 10h)')}</span>
               <span className="rb-chip sh-mid mini">{t('Ca giữa (10–14h)')}</span>
@@ -303,11 +349,30 @@ export function RosterPage() {
             <ReportsModal open tab={report} onTab={setReport} onClose={() => setReport(null)} store={store!} ov={ov.data} />
           )}
 
+          <UpdateScheduleModal open={updateOpen} onClose={() => setUpdateOpen(false)} weekdays={view.weekdays}
+            checking={updater.isPending && !updater.data} saving={updater.isPending && !!updater.data}
+            result={updater.data ?? null} error={updater.error ? (updater.error as Error).message : null}
+            onSave={() => updater.mutate(false, {
+              onSuccess: (r) => { if (r.saved) { message.success(r.message); setUpdateOpen(false) } },
+            })} />
+
           <ConfirmEditsModal open={!!confirm} onClose={() => setConfirm(null)} checking={!!confirm && !confirm.result && !confirm.error}
             saving={edits.isPending && !!confirm?.result} result={confirm?.result ?? null} error={confirm?.error} changes={changes}
-            onSave={save} onRemove={removeChange} onClear={clearDrafts} />
+            onSave={save} onRemove={removeChange} onClear={clearDrafts}
+            needsApproval={!isEditApprover && needsApproval(confirm?.result ?? null)} />
         </>
       )}
     </main>
   )
+}
+
+/** Same rule as the API (ScheduleApprovalService.NeedsApproval): week TCPH after the edits outside the band and not
+ * closer to the target than before -> the save becomes a request for an AM / OM. */
+function needsApproval(r: ShiftEditBatchResult | null) {
+  const a = r?.after
+  if (a?.tcph == null || a.tcphMin == null || a.tcphMax == null) return false
+  if (a.tcph >= a.tcphMin && a.tcph <= a.tcphMax) return false
+  const b = r?.before?.tcph
+  if (b != null && a.tcphTarget != null) return Math.abs(a.tcph - a.tcphTarget) > Math.abs(b - a.tcphTarget) + 1e-6
+  return true
 }

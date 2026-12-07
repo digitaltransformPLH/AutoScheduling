@@ -119,6 +119,15 @@ export function useEditShifts(store: string | null, week: string | null) {
   })
 }
 
+/** "Cập nhật lịch": keep the stored roster, re-plan only the days changed busy / secondment data break (dryRun = preview). */
+export function useUpdateSchedule(store: string | null, week: string | null) {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (dryRun: boolean) => sendJson<ShiftEditBatchResult>(`/schedules/${store}/${week}/update`, { dryRun }),
+    onSuccess: (r) => { if (r.saved) void qc.invalidateQueries({ queryKey: ['sched'] }) },
+  })
+}
+
 /** Báo cáo khu vực: tuần chọn + 7 tuần trước, lọc OM / AM (null = tất cả store của user). */
 /** Giờ công theo tháng của các store; employeesOf = 1 store -> từng nhân viên. */
 export function useWorkingTime(month: string | null, stores: string[], employeesOf: string | null = null) {

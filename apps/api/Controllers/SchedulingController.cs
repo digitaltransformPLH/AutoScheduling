@@ -15,17 +15,20 @@ public class SchedulingController : ControllerBase
     private readonly ISchedulingRunService _runs;
     private readonly ISchedulingFile2ExportService _file2;
     private readonly ICurrentUserService _currentUser;
+    private readonly IScheduleApprovalService _approvals;
 
     public SchedulingController(
         ISchedulingReadService read,
         ISchedulingRunService runs,
         ISchedulingFile2ExportService file2,
-        ICurrentUserService currentUser)
+        ICurrentUserService currentUser,
+        IScheduleApprovalService approvals)
     {
         _read = read;
         _runs = runs;
         _file2 = file2;
         _currentUser = currentUser;
+        _approvals = approvals;
     }
 
     [HttpGet("meta")]
@@ -118,7 +121,43 @@ public class SchedulingController : ControllerBase
         if (!await _currentUser.HasPermissionAsync(PermissionCodes.PublishSchedule, cancellationToken))
             throw new UnauthorizedAccessException("Missing Action.Publish.Schedule.");
         await EnsureStoreAsync(store, cancellationToken);
-        var result = await _runs.EditShiftsAsync(store, ParseWeek(week), request, _currentUser.Email, cancellationToken);
+        var wk = ParseWeek(week);
+        // SM: edits that leave the week TCPH outside the band (and further from the target) wait for an AM / OM
+        // (Báo cáo khu vực permission); inside the band they are saved as before. Approvers save directly.
+        if (!request.DryRun && !await _currentUser.HasPermissionAsync(PermissionCodes.PlanningAnalysisView, cancellationToken))
+        {
+            var check = await _runs.EditShiftsAsync(store, wk,
+                new ShiftEditBatchRequest { Edits = request.Edits, DryRun = true }, _currentUser.Email, cancellationToken);
+            if (!check.Ok) return Conflict(new { detail = check.Message });
+            if (_approvals.NeedsApproval(check.Before, check.After))
+            {
+                var id = await _approvals.CreateAsync(store, wk, request.Edits, check.Before, check.After, request.Note,
+                    _currentUser.Email, cancellationToken);
+                check.PendingApproval = true;
+                check.ApprovalRequestId = id;
+                check.Saved = false;
+                check.Message = $"TCPH tuần sau khi sửa {check.After!.Tcph:0.00} ngoài band {check.After.TcphMin:0.00}–{check.After.TcphMax:0.00}: "
+                                + $"đã gửi AM duyệt {request.Edits.Count} ca. Lịch chỉ đổi khi AM duyệt.";
+                return Ok(check);
+            }
+        }
+        var result = await _runs.EditShiftsAsync(store, wk, request, _currentUser.Email, cancellationToken);
+        return result.Ok ? Ok(result) : Conflict(new { detail = result.Message });
+    }
+
+    /// <summary>"Cập nhật lịch" after busy / leave / secondment / employee changes: keeps the stored roster (manual edits and
+    /// days not affected), re-plans only the affected days from today on. dryRun = list the changes + rule check.</summary>
+    [HttpPost("schedules/{store}/{week}/update")]
+    public async Task<ActionResult<ShiftEditBatchResultDto>> UpdateSchedule(
+        string store,
+        string week,
+        [FromBody] ScheduleUpdateRequest request,
+        CancellationToken cancellationToken)
+    {
+        if (!await _currentUser.HasPermissionAsync(PermissionCodes.PublishSchedule, cancellationToken))
+            throw new UnauthorizedAccessException("Missing Action.Publish.Schedule.");
+        await EnsureStoreAsync(store, cancellationToken);
+        var result = await _runs.UpdateScheduleAsync(store, ParseWeek(week), request.DryRun, _currentUser.Email, cancellationToken);
         return result.Ok ? Ok(result) : Conflict(new { detail = result.Message });
     }
 

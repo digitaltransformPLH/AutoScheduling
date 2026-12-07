@@ -86,16 +86,26 @@ public interface IEmployeeSecondmentService
         IReadOnlyCollection<string>? accessiblePlantCodes,
         CancellationToken cancellationToken = default);
     Task<EmployeeSecondmentListItemDto?> GetAsync(int id, CancellationToken cancellationToken = default);
+    /// <summary>autoApprove = the creator also manages the receiving store (Active at once); else Pending until the
+    /// receiving store approves.</summary>
     Task<EmployeeSecondmentListItemDto> CreateAsync(
         int employeeId,
         CreateEmployeeSecondmentRequest request,
         string updatedBy,
+        bool autoApprove,
         CancellationToken cancellationToken = default);
     Task<EmployeeSecondmentListItemDto?> UpdateAsync(
         int id,
         UpdateEmployeeSecondmentRequest request,
         string updatedBy,
+        bool autoApprove,
         CancellationToken cancellationToken = default);
+    /// <summary>Pending secondments whose receiving store is one of these (null = all).</summary>
+    Task<IReadOnlyList<EmployeeSecondmentListItemDto>> ListPendingForReceivingAsync(
+        IReadOnlyCollection<string>? receivingStores,
+        CancellationToken cancellationToken = default);
+    Task<EmployeeSecondmentListItemDto?> ApproveAsync(int id, string decidedBy, string? note, CancellationToken cancellationToken = default);
+    Task<EmployeeSecondmentListItemDto?> RejectAsync(int id, string decidedBy, string? note, CancellationToken cancellationToken = default);
     Task<EmployeeSecondmentListItemDto?> CancelAsync(
         int id,
         string updatedBy,
@@ -117,9 +127,11 @@ public interface IEmployeeAdminService
     Task<bool> DeleteAsync(int id, CancellationToken cancellationToken = default);
     EmployeeLookupsDto GetLookups();
     Task<byte[]> ExportExcelAsync(string? plantCode, IReadOnlyCollection<string>? accessiblePlantCodes, CancellationToken cancellationToken = default);
+    /// <summary>One "Nhân viên" file: employees + skill levels (6 stations, Ngày được đánh giá); updatedBy = email.</summary>
     Task<EmployeeImportResultDto> ImportExcelAsync(
         Stream content,
         IReadOnlyCollection<string>? accessiblePlantCodes,
+        string updatedBy,
         CancellationToken cancellationToken = default);
 }
 
@@ -304,6 +316,15 @@ public interface ISchedulingRunService
         ShiftEditBatchRequest request,
         string editedByEmail,
         CancellationToken cancellationToken = default);
+
+    /// <summary>"Cập nhật lịch": keep the stored roster (manual edits, unaffected days), re-plan only the days that changed
+    /// busy / leave / secondment / employee data break; dry run = list the changes and the rule check.</summary>
+    Task<ShiftEditBatchResultDto> UpdateScheduleAsync(
+        string storeCode,
+        DateOnly weekStart,
+        bool dryRun,
+        string editedByEmail,
+        CancellationToken cancellationToken = default);
 }
 
 public interface ISchedulingFile2ExportService
@@ -322,12 +343,29 @@ public interface IProficiencyService
         UpdateProficiencyRequest request,
         string updatedBy,
         CancellationToken cancellationToken = default);
+}
 
-    Task<byte[]> ExportTemplateAsync(string storeCode, CancellationToken cancellationToken = default);
-
-    Task<ProficiencyImportResultDto> ImportExcelAsync(
+/// <summary>Shift edit requests waiting for an AM / OM (TCPH outside the band after a SM's manual edits).</summary>
+public interface IScheduleApprovalService
+{
+    bool NeedsApproval(ShiftCheckSummaryDto? before, ShiftCheckSummaryDto? after);
+    Task<int> CreateAsync(
         string storeCode,
-        Stream content,
-        string updatedBy,
+        DateOnly weekStart,
+        IReadOnlyList<ShiftEditRequest> edits,
+        ShiftCheckSummaryDto? before,
+        ShiftCheckSummaryDto? after,
+        string? note,
+        string requestedBy,
         CancellationToken cancellationToken = default);
+    Task<IReadOnlyList<ScheduleEditRequestDto>> ListAsync(
+        IReadOnlyCollection<string>? stores,
+        string? status,
+        string? storeCode,
+        DateOnly? weekStart,
+        CancellationToken cancellationToken = default);
+    Task<ScheduleEditRequestDto?> GetAsync(int id, CancellationToken cancellationToken = default);
+    Task<IReadOnlyList<ShiftEditRequest>> GetEditsAsync(int id, CancellationToken cancellationToken = default);
+    Task<bool> DecideAsync(int id, string status, string decidedBy, string? note, CancellationToken cancellationToken = default);
+    Task<int> CountPendingAsync(IReadOnlyCollection<string>? stores, string? requestedBy, CancellationToken cancellationToken = default);
 }

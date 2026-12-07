@@ -181,12 +181,28 @@ export type ShiftCheckSummary = {
 export type ShiftEditBatchResult = {
   ok: boolean
   saved: boolean
+  /** not written: TCPH after the edits is outside the band, sent to an AM / OM */
+  pendingApproval?: boolean
+  approvalRequestId?: number | null
   message: string
   edits: number
   violations: ShiftViolation[]
   resolved: number
   before?: ShiftCheckSummary | null
   after?: ShiftCheckSummary | null
+  /** "Cập nhật lịch": shifts that change from today on */
+  changes?: ScheduleChange[]
+  /** "Cập nhật lịch": days re-planned (yyyy-MM-dd) */
+  affectedDays?: string[]
+}
+
+export type ScheduleChange = {
+  employeeId: string
+  employeeName: string
+  workDate: string
+  oldValue: string
+  newValue: string
+  reason: string
 }
 
 export type Issue = {

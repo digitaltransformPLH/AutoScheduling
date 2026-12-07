@@ -1,10 +1,12 @@
 import { CalendarOutlined } from '@ant-design/icons'
+import { Badge } from 'antd'
 import { type ReactNode, useState } from 'react'
 import { NavLink, Outlet } from 'react-router-dom'
 import { useAuth } from '../../features/auth/AuthContext'
 import { ChangePasswordModal } from '../../features/auth/ChangePasswordModal'
 import { LanguageSwitch, useI18n } from '../i18n/I18nContext'
 import { PermissionCodes } from '../api/types'
+import { useApprovalSummary } from '../../features/approvals/api'
 import logoUrl from '../../assets/phuclong-logo.png'
 
 function navClass({ isActive }: { isActive: boolean }) {
@@ -54,6 +56,12 @@ export function AdminLayout() {
   const showOrganization = showStores || showAmOm
   // "Lịch sử xếp lịch" = admin page (users / roles managers); SM / OM / AM see the active run on the schedule page
   const showSystem = showUsers || showRoles
+  // "Phê duyệt": receiving store (đi hỗ trợ), AM / OM (sửa ca ngoài band TCPH), SM (yêu cầu của mình)
+  const showApprovals = hasPermission(PermissionCodes.EmployeeManage) || showAreaReport ||
+    hasPermission(PermissionCodes.PublishSchedule)
+  const approvals = useApprovalSummary(showApprovals)
+  const a = approvals.data
+  const approvalCount = a ? (a.canApproveSecondments ? a.secondments : 0) + (a.canApproveScheduleEdits ? a.scheduleEdits : 0) : 0
 
   return (
     <div className="admin-shell">
@@ -66,17 +74,20 @@ export function AdminLayout() {
           <NavLink to="/scheduling/roster" className={navClass}>
             {t('Lịch làm việc')}
           </NavLink>
+          {showApprovals && (
+            <NavLink to="/approvals" className={navClass}>
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+                {t('Phê duyệt')}
+                <Badge count={approvalCount} size="small" />
+              </span>
+            </NavLink>
+          )}
         </AdminNavSection>
 
         <AdminNavSection title={t('Dữ liệu đầu vào')} show={showDataInputs}>
           {showEmployees && (
             <NavLink to="/employees" className={navClass}>
               {t('Nhân viên')}
-            </NavLink>
-          )}
-          {showEmployees && showSchedView && (
-            <NavLink to="/proficiency" className={navClass}>
-              {t('Kỹ năng nhân viên')}
             </NavLink>
           )}
           {showEmployeeAvailability && (

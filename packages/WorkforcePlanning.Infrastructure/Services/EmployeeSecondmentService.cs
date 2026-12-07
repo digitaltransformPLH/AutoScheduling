@@ -1,5 +1,7 @@
+using Dapper;
 using FluentValidation;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
 using WorkforcePlanning.Application.DTOs;
 using WorkforcePlanning.Application.Interfaces;
 using WorkforcePlanning.Domain.Entities;
@@ -54,7 +56,8 @@ public class EmployeeSecondmentService : IEmployeeSecondmentService
                 };
             }
 
-            q = q.Where(s => accessiblePlantCodes.Contains(s.HomePlantCode));
+            // home store (lends) or receiving store (approves / receives)
+            q = q.Where(s => accessiblePlantCodes.Contains(s.HomePlantCode) || accessiblePlantCodes.Contains(s.ReceivingStoreCode));
         }
 
         if (!string.IsNullOrWhiteSpace(plantCode))
@@ -89,9 +92,11 @@ public class EmployeeSecondmentService : IEmployeeSecondmentService
             .Take(pageSize)
             .ToListAsync(cancellationToken);
 
+        var items = rows.Select(MapToListItem).ToList();
+        await AddDecisionsAsync(items, cancellationToken);
         return new PagedResult<EmployeeSecondmentListItemDto>
         {
-            Items = rows.Select(MapToListItem).ToList(),
+            Items = items,
             Total = total,
             Page = page,
             PageSize = pageSize
@@ -105,6 +110,7 @@ public class EmployeeSecondmentService : IEmployeeSecondmentService
         int employeeId,
         CreateEmployeeSecondmentRequest request,
         string updatedBy,
+        bool autoApprove,
         CancellationToken cancellationToken = default)
     {
         await _createValidator.ValidateAndThrowAsync(request, cancellationToken);
@@ -132,14 +138,14 @@ public class EmployeeSecondmentService : IEmployeeSecondmentService
             ReceivingStoreCode = storeCode,
             StartDate = start,
             EndDate = end,
-            Status = SecondmentStatuses.Active,
+            Status = autoApprove ? SecondmentStatuses.Active : SecondmentStatuses.Pending,
             CreatedAt = now,
             UpdatedAt = now,
             UpdatedBy = updatedBy
         };
 
         _db.EmployeeSecondments.Add(entity);
-        await _db.SaveChangesAsync(cancellationToken);
+        await SaveWithDecisionAsync(entity, autoApprove ? "auto" : "request", null, updatedBy, cancellationToken);
 
         return await LoadListItemAsync(entity.Id, cancellationToken)
             ?? throw new InvalidOperationException("Không tải được bản ghi sau khi tạo.");
@@ -149,6 +155,7 @@ public class EmployeeSecondmentService : IEmployeeSecondmentService
         int id,
         UpdateEmployeeSecondmentRequest request,
         string updatedBy,
+        bool autoApprove,
         CancellationToken cancellationToken = default)
     {
         await _updateValidator.ValidateAndThrowAsync(request, cancellationToken);
@@ -158,8 +165,8 @@ public class EmployeeSecondmentService : IEmployeeSecondmentService
             .FirstOrDefaultAsync(s => s.Id == id, cancellationToken);
         if (entity is null) return null;
 
-        if (entity.Status != SecondmentStatuses.Active)
-            throw new InvalidOperationException("Chỉ có thể sửa điều động đang Active.");
+        if (entity.Status is not (SecondmentStatuses.Active or SecondmentStatuses.Pending))
+            throw new InvalidOperationException("Chỉ sửa được điều động đang Active hoặc chờ duyệt.");
 
         var start = DateOnly.Parse(request.StartDate);
         var end = DateOnly.Parse(request.EndDate);
@@ -173,13 +180,21 @@ public class EmployeeSecondmentService : IEmployeeSecondmentService
 
         await EnsureNoOverlappingActiveAsync(entity.EmployeeId, start, end, excludeId: id, cancellationToken);
 
+        var changed = entity.ReceivingStoreCode != storeCode || entity.StartDate != start || entity.EndDate != end;
         entity.ReceivingStoreCode = storeCode;
         entity.StartDate = start;
         entity.EndDate = end;
         entity.UpdatedAt = DateTimeOffset.UtcNow;
         entity.UpdatedBy = updatedBy;
+        // a change the receiving store has not seen goes back to it; the creator who manages it approves at once
+        string? action = null;
+        if (autoApprove && entity.Status == SecondmentStatuses.Pending)
+            (entity.Status, action) = (SecondmentStatuses.Active, "auto");
+        else if (!autoApprove && changed)
+            (entity.Status, action) = (SecondmentStatuses.Pending, "request");
 
-        await _db.SaveChangesAsync(cancellationToken);
+        if (action is null) await _db.SaveChangesAsync(cancellationToken);
+        else await SaveWithDecisionAsync(entity, action, null, updatedBy, cancellationToken);
         return await LoadListItemAsync(id, cancellationToken);
     }
 
@@ -202,6 +217,87 @@ public class EmployeeSecondmentService : IEmployeeSecondmentService
         return await LoadListItemAsync(id, cancellationToken);
     }
 
+    public async Task<IReadOnlyList<EmployeeSecondmentListItemDto>> ListPendingForReceivingAsync(
+        IReadOnlyCollection<string>? receivingStores,
+        CancellationToken cancellationToken = default)
+    {
+        if (receivingStores is { Count: 0 }) return [];
+        var q = _db.EmployeeSecondments.AsNoTracking()
+            .Include(s => s.Employee).ThenInclude(e => e!.Plant)
+            .Include(s => s.ReceivingStore)
+            .Where(s => s.Status == SecondmentStatuses.Pending);
+        if (receivingStores is not null)
+            q = q.Where(s => receivingStores.Contains(s.ReceivingStoreCode));
+        var rows = await q.OrderBy(s => s.StartDate).ThenBy(s => s.Id).ToListAsync(cancellationToken);
+        var items = rows.Select(MapToListItem).ToList();
+        await AddDecisionsAsync(items, cancellationToken);
+        return items;
+    }
+
+    public async Task<EmployeeSecondmentListItemDto?> ApproveAsync(int id, string decidedBy, string? note, CancellationToken cancellationToken = default)
+    {
+        var entity = await _db.EmployeeSecondments.FirstOrDefaultAsync(s => s.Id == id, cancellationToken);
+        if (entity is null) return null;
+        if (entity.Status != SecondmentStatuses.Pending)
+            throw new InvalidOperationException("Điều động này không còn chờ duyệt.");
+        await EnsureNoOverlappingActiveAsync(entity.EmployeeId, entity.StartDate, entity.EndDate, excludeId: id, cancellationToken);
+        entity.Status = SecondmentStatuses.Active;
+        entity.UpdatedAt = DateTimeOffset.UtcNow;          // schedules of both stores become "cũ" -> Cập nhật lịch
+        entity.UpdatedBy = decidedBy;
+        await SaveWithDecisionAsync(entity, "approve", note, decidedBy, cancellationToken);
+        return await LoadListItemAsync(id, cancellationToken);
+    }
+
+    public async Task<EmployeeSecondmentListItemDto?> RejectAsync(int id, string decidedBy, string? note, CancellationToken cancellationToken = default)
+    {
+        var entity = await _db.EmployeeSecondments.FirstOrDefaultAsync(s => s.Id == id, cancellationToken);
+        if (entity is null) return null;
+        if (entity.Status != SecondmentStatuses.Pending)
+            throw new InvalidOperationException("Điều động này không còn chờ duyệt.");
+        entity.Status = SecondmentStatuses.Rejected;
+        entity.UpdatedAt = DateTimeOffset.UtcNow;
+        entity.UpdatedBy = decidedBy;
+        await SaveWithDecisionAsync(entity, "reject", note, decidedBy, cancellationToken);
+        return await LoadListItemAsync(id, cancellationToken);
+    }
+
+    /// <summary>Entity change + one row of sched.secondment_decision (migration 0020) in one transaction.</summary>
+    private async Task SaveWithDecisionAsync(EmployeeSecondment entity, string action, string? note, string by, CancellationToken ct)
+    {
+        await using var tx = await _db.Database.BeginTransactionAsync(ct);
+        await _db.SaveChangesAsync(ct);
+        await _db.Database.GetDbConnection().ExecuteAsync(new CommandDefinition(
+            """
+            INSERT INTO sched.secondment_decision (SecondmentId, Action, Note, DecidedBy, DecidedAt)
+            VALUES (@id, @a, @n, @by, CAST(SWITCHOFFSET(SYSDATETIMEOFFSET(), '+07:00') AS DATETIME2(0)))
+            """,
+            new { id = entity.Id, a = action, n = string.IsNullOrWhiteSpace(note) ? null : note.Trim(), by },
+            tx.GetDbTransaction(), cancellationToken: ct));
+        await tx.CommitAsync(ct);
+    }
+
+    /// <summary>Last approval step of each secondment (who asked / approved / rejected, reject reason).</summary>
+    private async Task AddDecisionsAsync(List<EmployeeSecondmentListItemDto> items, CancellationToken ct)
+    {
+        if (items.Count == 0) return;
+        var rows = await _db.Database.GetDbConnection().QueryAsync<(int SecondmentId, string Action, string? Note, string DecidedBy, DateTime DecidedAt)>(
+            new CommandDefinition(
+                """
+                SELECT d.SecondmentId, d.Action, d.Note, d.DecidedBy, d.DecidedAt FROM sched.secondment_decision d
+                WHERE d.Id IN (SELECT MAX(Id) FROM sched.secondment_decision WHERE SecondmentId IN @ids GROUP BY SecondmentId)
+                """,
+                new { ids = items.Select(i => i.Id).ToList() }, cancellationToken: ct));
+        var last = rows.ToDictionary(r => r.SecondmentId);
+        foreach (var i in items)
+        {
+            if (!last.TryGetValue(i.Id, out var d)) continue;
+            i.DecisionAction = d.Action;
+            i.DecisionBy = d.DecidedBy;
+            i.DecisionAt = d.DecidedAt.ToString("yyyy-MM-dd HH:mm");
+            i.DecisionNote = d.Note;
+        }
+    }
+
     private async Task EnsureReceivingStoreAsync(string storeCode, CancellationToken cancellationToken)
     {
         var store = await _db.Stores.AsNoTracking()
@@ -222,7 +318,7 @@ public class EmployeeSecondmentService : IEmployeeSecondmentService
         var q = _db.EmployeeSecondments.AsNoTracking()
             .Where(s =>
                 s.EmployeeId == employeeId
-                && s.Status == SecondmentStatuses.Active
+                && (s.Status == SecondmentStatuses.Active || s.Status == SecondmentStatuses.Pending)
                 && s.StartDate <= end
                 && s.EndDate >= start);
 
@@ -230,7 +326,7 @@ public class EmployeeSecondmentService : IEmployeeSecondmentService
             q = q.Where(s => s.Id != excludeId.Value);
 
         if (await q.AnyAsync(cancellationToken))
-            throw new InvalidOperationException("Nhân viên đã có điều động Active trùng khoảng ngày.");
+            throw new InvalidOperationException("Nhân viên đã có điều động Active / chờ duyệt trùng khoảng ngày.");
     }
 
     private async Task<EmployeeSecondmentListItemDto?> LoadListItemAsync(int id, CancellationToken cancellationToken)
@@ -240,7 +336,10 @@ public class EmployeeSecondmentService : IEmployeeSecondmentService
             .ThenInclude(e => e!.Plant)
             .Include(s => s.ReceivingStore)
             .FirstOrDefaultAsync(s => s.Id == id, cancellationToken);
-        return entity is null ? null : MapToListItem(entity);
+        if (entity is null) return null;
+        var item = MapToListItem(entity);
+        await AddDecisionsAsync([item], cancellationToken);
+        return item;
     }
 
     private static EmployeeSecondmentListItemDto MapToListItem(EmployeeSecondment s) =>

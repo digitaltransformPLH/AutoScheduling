@@ -177,6 +177,8 @@ public class ShiftEditBatchRequest
 {
     public List<ShiftEditRequest> Edits { get; set; } = new();
     public bool DryRun { get; set; }
+    /// <summary>Why the SM edits the week (shown to the AM when the edits need approval).</summary>
+    public string? Note { get; set; }
 }
 
 public class ShiftEditBatchResultDto
@@ -184,6 +186,9 @@ public class ShiftEditBatchResultDto
     public bool Ok { get; set; }
     /// <summary>True when the edits were written to the schedule (not a dry run).</summary>
     public bool Saved { get; set; }
+    /// <summary>Not written: TCPH after the edits is outside the band, the edits wait for an AM / OM.</summary>
+    public bool PendingApproval { get; set; }
+    public int? ApprovalRequestId { get; set; }
     public string Message { get; set; } = string.Empty;
     public int Edits { get; set; }
     /// <summary>Rule breaches after the edits (Vietnamese), new ones first.</summary>
@@ -192,6 +197,26 @@ public class ShiftEditBatchResultDto
     public int Resolved { get; set; }
     public ShiftCheckSummaryDto? Before { get; set; }
     public ShiftCheckSummaryDto? After { get; set; }
+    /// <summary>"Cập nhật lịch" only: shifts that change (from today on).</summary>
+    public List<ScheduleChangeDto> Changes { get; set; } = new();
+    /// <summary>"Cập nhật lịch" only: days re-planned (yyyy-MM-dd).</summary>
+    public List<string> AffectedDays { get; set; } = new();
+}
+
+/// <summary>One shift changed by "Cập nhật lịch" (Vietnamese values).</summary>
+public class ScheduleChangeDto
+{
+    public string EmployeeId { get; set; } = string.Empty;
+    public string EmployeeName { get; set; } = string.Empty;
+    public string WorkDate { get; set; } = string.Empty;
+    public string OldValue { get; set; } = string.Empty;
+    public string NewValue { get; set; } = string.Empty;
+    public string Reason { get; set; } = string.Empty;
+}
+
+public class ScheduleUpdateRequest
+{
+    public bool DryRun { get; set; }
 }
 
 public class ShiftViolationDto

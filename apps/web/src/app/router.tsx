@@ -4,6 +4,7 @@ import { PermissionCodes } from '../shared/api/types'
 import { AdminLayout } from '../shared/layouts/AdminLayout'
 import { LoginPage } from '../features/auth/LoginPage'
 import { ProtectedRoute } from '../features/auth/ProtectedRoute'
+import { ApprovalsPage } from '../features/approvals/ApprovalsPage'
 import { RequireAnyPermission, RequirePermission } from '../features/auth/RequirePermission'
 import { HomePage } from '../features/home/HomePage'
 import { UsersPage } from '../features/users/UsersPage'
@@ -17,10 +18,15 @@ import { SchedulingShell } from '../features/scheduling/SchedulingShell'
 import { AreaPage } from '../features/scheduling/pages/AreaPage'
 import { RosterPage } from '../features/scheduling/pages/RosterPage'
 import { RunsPage } from '../features/scheduling/pages/RunsPage'
-import { ProficiencyPage } from '../features/scheduling/pages/ProficiencyPage'
 
 const schedViewPerms = [PermissionCodes.PlanningOverviewView, PermissionCodes.PlanningAnalysisView]
 const basename = getPathBase() || undefined
+
+/** Old "Kỹ năng nhân viên" URL: merged into Nhân viên (one Excel for employee + skill), keep ?store. */
+function ToEmployees() {
+  const { search } = useLocation()
+  return <Navigate to={`/employees${search}`} replace />
+}
 
 /** Old "Tổng quan" URL (/scheduling?store=&week=): merged into Lịch làm việc (button Báo cáo), keep store / week. */
 function ToRoster() {
@@ -59,6 +65,14 @@ export function AppRouter() {
                 <RequirePermission permission={PermissionCodes.StoreManage}>
                   <StoresPage />
                 </RequirePermission>
+              }
+            />
+            <Route
+              path="/approvals"
+              element={
+                <SchedulingShell>
+                  <ApprovalsPage />
+                </SchedulingShell>
               }
             />
             <Route
@@ -136,19 +150,7 @@ export function AppRouter() {
                 </RequireAnyPermission>
               }
             />
-            <Route
-              path="/proficiency"
-              element={
-                <RequireAnyPermission permissions={[PermissionCodes.EmployeeView, PermissionCodes.EmployeeManage]}>
-                  {/* store picker reads /sched/stores */}
-                  <RequireAnyPermission permissions={schedViewPerms}>
-                    <SchedulingShell>
-                      <ProficiencyPage />
-                    </SchedulingShell>
-                  </RequireAnyPermission>
-                </RequireAnyPermission>
-              }
-            />
+            <Route path="/proficiency" element={<ToEmployees />} />
             <Route
               path="/scheduling/runs"
               element={

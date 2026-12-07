@@ -1,6 +1,6 @@
-// Nhân viên + tab "Đi hỗ trợ" (secondment). Same layout as Kỹ năng nhân viên: header + store picker, buttons,
+// Nhân viên (thông tin + kỹ năng 6 quầy, một file Excel) + tab "Đi hỗ trợ" (secondment): header + store picker, buttons,
 // import result, table card. Employees are never deleted by the engine side: "Xóa" is the platform's own action.
-import { DeleteOutlined, DownloadOutlined, EditOutlined, PlusOutlined, SwapOutlined, UploadOutlined } from '@ant-design/icons'
+import { DeleteOutlined, DownloadOutlined, EditOutlined, PlusOutlined, StarOutlined, SwapOutlined, UploadOutlined } from '@ant-design/icons'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { App, Button, Popconfirm, Select, Space, Table, Tabs, Tag, Tooltip } from 'antd'
 import type { ColumnsType } from 'antd/es/table'
@@ -11,10 +11,13 @@ import { StoreField, useStoreFilter } from '../../shared/components/StoreField'
 import { useAuth } from '../auth/AuthContext'
 import type { EmployeeListItemDto, EmployeeSecondmentListItemDto } from '../../shared/api/types'
 import { PermissionCodes } from '../../shared/api/types'
+import { STATIONS } from '../scheduling/api/proficiency'
 import * as storesApi from '../stores/api'
 import * as employeesApi from './api'
 import { EmployeeFormModal } from './EmployeeFormModal'
 import { EmployeeSecondmentFormModal } from './EmployeeSecondmentFormModal'
+import { SkillEditModal } from './SkillEditModal'
+import { SECONDMENT_STATUS } from '../approvals/api'
 
 type MainTab = 'employees' | 'secondments'
 
@@ -36,6 +39,11 @@ function fmtDate(iso: string) {
 
 const statusTag = (s: string) => <Tag color={s === 'Active' ? 'green' : 'default'}>{s}</Tag>
 
+const Level = ({ v }: { v?: number | null }) =>
+  v ? <span className={`lv lv-${v}`}>{v}</span> : <span className="lv lv-none">–</span>
+
+const SHORT: Record<string, string> = { teaCoffee: 'Tea/Coffee', bread: 'Bread' }
+
 export function EmployeesPage() {
   const { message } = App.useApp()
   const { hasPermission } = useAuth()
@@ -52,7 +60,7 @@ export function EmployeesPage() {
   const [editingId, setEditingId] = useState<number | null>(null)
   const [importing, setImporting] = useState(false)
   const [exporting, setExporting] = useState(false)
-  const [result, setResult] = useState<ImportResult | null>(null)
+  const [result, setResult] = useState<(ImportResult & { skillsUpdated?: number }) | null>(null)
   const importFileRef = useRef<HTMLInputElement>(null)
 
   const [secPage, setSecPage] = useState(1)
@@ -64,6 +72,7 @@ export function EmployeesPage() {
   const [secondmentModalOpen, setSecondmentModalOpen] = useState(false)
   const [secondmentEmployee, setSecondmentEmployee] = useState<EmployeeListItemDto | null>(null)
   const [editingSecondment, setEditingSecondment] = useState<EmployeeSecondmentListItemDto | null>(null)
+  const [skillEmployee, setSkillEmployee] = useState<EmployeeListItemDto | null>(null)
 
   // receiving store of a secondment: any active store, not only the user's own
   const allStoresQuery = useQuery({ queryKey: ['stores', 'all'], queryFn: () => storesApi.listAllStores() })
@@ -121,7 +130,7 @@ export function EmployeesPage() {
     try {
       const r = await employeesApi.importEmployeesExcel(file)
       setResult(r)
-      if (!r.failed) message.success(`Đã import ${r.created + r.updated} nhân viên`)
+      if (!r.failed) message.success(`Đã import ${r.created + r.updated} nhân viên · kỹ năng đổi ${r.skillsUpdated ?? 0} người`)
       await qc.invalidateQueries({ queryKey: ['employees'] })
     } catch (e) {
       message.error(e instanceof Error ? e.message : 'Import thất bại')
@@ -159,18 +168,35 @@ export function EmployeesPage() {
   const employeeColumns: ColumnsType<EmployeeListItemDto> = [
     {
       title: 'Nhân viên', dataIndex: 'fullName', width: 260,
+      fixed: 'left' as const,
       render: (v: string, e) => <><b>{v}</b><div className="roster-emp-meta">{e.employeeNumber}</div></>,
     },
-    { title: 'Cửa hàng', dataIndex: 'plantCode', width: 220, render: (v: string, e) => `${v}${e.plantName ? ` · ${e.plantName}` : ''}` },
-    { title: 'Vị trí', dataIndex: 'position', width: 170 },
-    { title: 'Loại hợp đồng', dataIndex: 'employmentType', width: 130 },
-    { title: 'Labor group', dataIndex: 'laborGroup', width: 120 },
-    { title: 'Trạng thái', dataIndex: 'status', width: 110, render: statusTag },
+    { title: 'Cửa hàng', dataIndex: 'plantCode', width: 200, render: (v: string, e) => `${v}${e.plantName ? ` · ${e.plantName}` : ''}` },
+    { title: 'Vị trí', dataIndex: 'position', width: 150 },
+    { title: 'Hợp đồng', dataIndex: 'employmentType', width: 90 },
+    { title: 'Labor group', dataIndex: 'laborGroup', width: 110 },
+    { title: 'Trạng thái', dataIndex: 'status', width: 100, render: statusTag },
+    {
+      title: <Tooltip title="Mức 1–3 (3 = đạt ISB mức 3) · – = chưa đánh giá · dùng khi xếp ca: mỗi giờ ưu tiên mức 3 ở quầy bắt buộc">Kỹ năng theo quầy</Tooltip>,
+      key: 'skills',
+      children: [
+        ...STATIONS.map((s) => ({
+          title: SHORT[s.key] ?? s.label, dataIndex: s.key, key: s.key, align: 'center' as const, width: s.key === 'teaCoffee' ? 104 : 86,
+          onHeaderCell: () => ({ style: { whiteSpace: 'nowrap' as const } }),
+          render: (v: number | null | undefined) => <Level v={v} />,
+        })),
+        {
+          title: 'Đánh giá', dataIndex: 'skillAssessedOn', key: 'skillAssessedOn', width: 100,
+          render: (v: string | null | undefined) => (v ? fmtDate(v) : '—'),
+        },
+      ],
+    },
     ...(canManage ? [{
-      title: '', key: 'actions', width: 130, align: 'right' as const,
+      title: '', key: 'actions', width: 160, align: 'right' as const, fixed: 'right' as const,
       render: (_: unknown, e: EmployeeListItemDto) => (
         <Space size={4}>
           <Tooltip title="Sửa"><Button size="small" icon={<EditOutlined />} onClick={() => { setEditingId(e.id); setModalOpen(true) }} /></Tooltip>
+          <Tooltip title="Kỹ năng"><Button size="small" icon={<StarOutlined />} onClick={() => setSkillEmployee(e)} /></Tooltip>
           <Tooltip title="Đi hỗ trợ">
             <Button size="small" icon={<SwapOutlined />}
               onClick={() => { setSecondmentEmployee(e); setEditingSecondment(null); setSecondmentModalOpen(true) }} />
@@ -196,11 +222,17 @@ export function EmployeesPage() {
     },
     { title: 'Từ ngày', dataIndex: 'startDate', width: 105, render: fmtDate },
     { title: 'Đến ngày', dataIndex: 'endDate', width: 105, render: fmtDate },
-    { title: 'Trạng thái', dataIndex: 'status', width: 110, render: statusTag },
+    {
+      title: 'Trạng thái', dataIndex: 'status', width: 170, render: (v: string, r) => {
+        const st = SECONDMENT_STATUS[v] ?? { label: v, color: 'default' }
+        return <span><Tag color={st.color}>{st.label}</Tag>
+          {r.decisionNote && <div className="roster-emp-meta" title={r.decisionBy ?? ''}>“{r.decisionNote}”</div>}</span>
+      },
+    },
     { title: 'Cập nhật', dataIndex: 'updatedAt', width: 150, render: (v: string, r) => <span title={r.updatedBy}>{fmtDt(v)}</span> },
     ...(canManage ? [{
       title: '', key: 'actions', width: 90, align: 'right' as const,
-      render: (_: unknown, r: EmployeeSecondmentListItemDto) => r.status === 'Active' && (
+      render: (_: unknown, r: EmployeeSecondmentListItemDto) => (r.status === 'Active' || r.status === 'Pending') && (
         <Space size={4}>
           <Tooltip title="Sửa">
             <Button size="small" icon={<EditOutlined />}
@@ -228,8 +260,8 @@ export function EmployeesPage() {
           </h1>
           <div className="sub">
             {mainTab === 'employees'
-              ? 'Nhân viên nghỉ việc chuyển trạng thái Inactive (engine chỉ xếp nhân viên Active) · Labor group NSO / Training: xếp ca 4h, ngoài TCPH'
-              : 'Store gốc ghi "Đi hỗ trợ" (giờ công tính cho store nhận) · store nhận chỉ xếp ca những ngày được mượn · đổi sau khi tạo lịch thì lịch cần chạy lại'}
+              ? 'Một file Excel cho cả thông tin nhân viên và kỹ năng 6 quầy (Xuất Excel → sửa → Nhập Excel) · nghỉ việc chuyển Inactive · NSO / Training: ca 4h, ngoài TCPH · kỹ năng cập nhật trước ngày 15 hàng tháng'
+              : 'Store gốc cho mượn → store nhận chấp nhận (trang Phê duyệt) thì điều động mới có hiệu lực · giờ công tính cho store nhận · đổi sau khi tạo lịch thì bấm Cập nhật lịch'}
           </div>
         </div>
         <StoreField value={plantFilter} stores={stores} onChange={onStore} allowAll />
@@ -245,7 +277,9 @@ export function EmployeesPage() {
               onSearch={(text) => { setSearch(text.trim()); setPage(1) }}
               fetchOptions={employeeSuggest} queryKey={['employees', plantFilter]} placeholder="Tìm tên, Employee ID..." style={{ maxWidth: 380 }} />
             <Space wrap>
-              <Button icon={<DownloadOutlined />} loading={exporting} onClick={() => void onExportExcel()}>Xuất Excel</Button>
+              <Tooltip title="File gồm thông tin nhân viên + kỹ năng 6 quầy (cũng là file mẫu để nhập)">
+                <Button icon={<DownloadOutlined />} loading={exporting} onClick={() => void onExportExcel()}>Xuất Excel</Button>
+              </Tooltip>
               {canManage && (
                 <>
                   <Button icon={<UploadOutlined />} loading={importing} onClick={() => importFileRef.current?.click()}>Nhập Excel</Button>
@@ -256,10 +290,11 @@ export function EmployeesPage() {
               )}
             </Space>
           </div>
-          {result && <ImportResultAlert result={result} onClose={() => setResult(null)} />}
+          {result && <ImportResultAlert result={result} onClose={() => setResult(null)}
+            extra={result.skillsUpdated === undefined ? undefined : `kỹ năng đổi ${result.skillsUpdated} người`} />}
           <div className="card">
             <Table<EmployeeListItemDto> size="small" rowKey="id" columns={employeeColumns} dataSource={items}
-              loading={employeesQuery.isFetching} scroll={{ x: 1100 }} locale={{ emptyText: 'Không có nhân viên' }}
+              loading={employeesQuery.isFetching} scroll={{ x: 1700 }} locale={{ emptyText: 'Không có nhân viên' }} bordered
               pagination={{
                 current: page, pageSize, total: total ?? 0, showSizeChanger: true, pageSizeOptions: [10, 20, 50, 100],
                 showTotal: (n) => `${n} nhân viên`, onChange: (p, s) => { setPage(s !== pageSize ? 1 : p); setPageSize(s) },
@@ -275,7 +310,8 @@ export function EmployeesPage() {
                 fetchOptions={secondmentSuggest} queryKey={['secondments', plantFilter, secStatusFilter]}
                 placeholder="Tìm tên, Employee ID, store..." style={{ width: 340 }} />
               <Select style={{ width: 170 }} value={secStatusFilter} onChange={(v) => { setSecStatusFilter(v); setSecPage(1) }}
-                options={[{ value: '', label: 'Mọi trạng thái' }, { value: 'Active', label: 'Active' }, { value: 'Cancelled', label: 'Cancelled' }]} />
+                options={[{ value: '', label: 'Mọi trạng thái' },
+                  ...['Pending', 'Active', 'Rejected', 'Cancelled'].map((k) => ({ value: k, label: SECONDMENT_STATUS[k].label }))]} />
             </Space>
             <span className="input-hint">Thêm lịch đi hỗ trợ: nút <SwapOutlined /> ở tab Danh sách nhân viên</span>
           </div>
@@ -309,6 +345,8 @@ export function EmployeesPage() {
             onClose={() => setSecondmentModalOpen(false)}
             onSaved={onSavedSecondment}
           />
+          <SkillEditModal employee={skillEmployee} onClose={() => setSkillEmployee(null)}
+            onSaved={() => void qc.invalidateQueries({ queryKey: ['employees'] })} />
         </>
       )}
     </main>

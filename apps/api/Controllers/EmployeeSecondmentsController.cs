@@ -58,7 +58,9 @@ public class EmployeeSecondmentsController : ControllerBase
             throw new UnauthorizedAccessException("No access to this employee's plant.");
 
         var updatedBy = string.IsNullOrWhiteSpace(_currentUser.Email) ? "unknown" : _currentUser.Email.Trim();
-        var created = await _secondments.CreateAsync(employeeId, request, updatedBy, cancellationToken);
+        // the receiving store approves; a user who manages it too (AM / OM / admin) approves at once
+        var autoApprove = await _currentUser.CanAccessStoreAsync(request.ReceivingStoreCode.Trim(), cancellationToken);
+        var created = await _secondments.CreateAsync(employeeId, request, updatedBy, autoApprove, cancellationToken);
         return CreatedAtAction(nameof(List), new { id = created.Id }, created);
     }
 
@@ -76,7 +78,8 @@ public class EmployeeSecondmentsController : ControllerBase
             throw new UnauthorizedAccessException("No access to this employee's plant.");
 
         var updatedBy = string.IsNullOrWhiteSpace(_currentUser.Email) ? "unknown" : _currentUser.Email.Trim();
-        var result = await _secondments.UpdateAsync(id, request, updatedBy, cancellationToken);
+        var autoApprove = await _currentUser.CanAccessStoreAsync(request.ReceivingStoreCode.Trim(), cancellationToken);
+        var result = await _secondments.UpdateAsync(id, request, updatedBy, autoApprove, cancellationToken);
         return result is null ? NotFound() : Ok(result);
     }
 

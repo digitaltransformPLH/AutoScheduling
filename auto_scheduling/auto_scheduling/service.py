@@ -77,14 +77,21 @@ def edit_shift_from_file(path: str, engine: Engine | None = None) -> str:
     """Entry point for the .NET app: JSON request file -> apply_edits -> one result line `RESULT_MARK + json` (never raises).
 
     Request: {"store", "week", "user", "dryRun": bool, "edits": [{"employeeId", "workDate", "action": "set"|"off",
-    "startTime", "endTime", "note"}]}. dryRun = only check the rules (nothing is written)."""
+    "startTime", "endTime", "note"}]}. dryRun = only check the rules (nothing is written).
+    "mode": "update" = "Cập nhật lịch" (update.update_schedule: keep the stored roster, re-plan only what changed inputs
+    break); no edits then."""
     import json
     from pathlib import Path
 
     from .edit import EditError, ShiftEdit, apply_edits
+    from .update import update_schedule
 
     try:
         q = json.loads(Path(path).read_text(encoding="utf-8"))
+        if q.get("mode") == "update":
+            out = update_schedule(q["store"], date.fromisoformat(q["week"]), q.get("user") or "system",
+                                  dry_run=bool(q.get("dryRun")), engine=engine)
+            return RESULT_MARK + json.dumps(out, ensure_ascii=False, default=str)
         edits = [ShiftEdit(str(x["employeeId"]), date.fromisoformat(x["workDate"]), x["action"], x.get("startTime"),
                            x.get("endTime"), x.get("note")) for x in q.get("edits") or []]
         out = apply_edits(q["store"], date.fromisoformat(q["week"]), edits, q.get("user") or "system",

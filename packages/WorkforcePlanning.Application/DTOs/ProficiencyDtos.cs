@@ -45,16 +45,3 @@ public class UpdateProficiencyRequest
     public int? Presenter { get; set; }
     public string? AssessedOn { get; set; }
 }
-
-public class ProficiencyImportResultDto
-{
-    public string StoreCode { get; set; } = string.Empty;
-    public int RowsRead { get; set; }
-    public int EmployeesUpdated { get; set; }
-    /// <summary>Rows matched by name because the row had no "Mã NV".</summary>
-    public int MatchedByName { get; set; }
-    public List<string> Unmatched { get; set; } = new();
-    public List<string> Errors { get; set; } = new();
-    /// <summary>Active employees of the store not in the file (kept as they were).</summary>
-    public List<string> NotInFile { get; set; } = new();
-}

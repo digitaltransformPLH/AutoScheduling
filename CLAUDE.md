@@ -23,8 +23,8 @@ User: Thanh (OPS, Phúc Long). Trả lời bằng tiếng Việt, giữ thuật 
   (API ghi tên lúc khởi động, không migration), mặc định `SmDefaults` / `AreaDefaults` (OM = AM = SM + Báo cáo khu vực + quản lý
   cấu hình cửa hàng) chỉ gán khi role chưa có quyền nào. Báo cáo khu vực cần `Planning.Analysis.View`. Tài khoản AM / ROM tự tạo từ
   `dbo.Persons` vào role AM / OM, store gán theo phân cấp; tài khoản cũ ở role "Manager" được chuyển sang OM / AM lúc khởi động.
-- Sửa input trên .NET (màn Employees / Availability / Secondment / StoreConfig / Proficiency). Không xóa nhân viên (chuyển Inactive).
-  Ghi input từ platform (`load-inputs`, Proficiency) tăng `sched.meta_build` (BuiltBy = email).
+- Sửa input trên .NET (màn Nhân viên + kỹ năng / Availability / Secondment / StoreConfig). Không xóa nhân viên (chuyển Inactive).
+  Ghi input từ platform (`load-inputs`, kỹ năng, import Nhân viên) tăng `sched.meta_build` (BuiltBy = email).
 - Engine chỉ đọc input qua view `sched.vw_engine_*`; .NET đọc qua `sched.vw_*`. Sửa view/bảng = migration mới.
 - Mỗi store-week chỉ có 1 lịch: chạy lại thì thay lịch cũ (DELETE ScheduleWeeks → cascade). Giá trị hiển thị cho user bằng tiếng Việt.
 - "Bận từ / Bận đến" là giờ bận; bận cả ngày = không xếp ca. Forecast ngoài giờ mở cửa bị bỏ qua (INFO).
@@ -39,12 +39,15 @@ User: Thanh (OPS, Phúc Long). Trả lời bằng tiếng Việt, giữ thuật 
 - Store 0001 ("Sample Store 0001", seed EF) bị ẩn khỏi mọi trang: EF `HasQueryFilter` trên Store + `vw_engine_store WHERE Code <> '0001'`.
 - Lịch bận: engine chỉ đọc đăng ký của đúng tuần xếp lịch; không đăng ký = rảnh cả ngày / cả tuần (không lấy tuần khác).
 - Web: antd 5 + React 19 → dùng `App.useApp()` (`message`, `modal`), không dùng `message.*` / `Modal.confirm` tĩnh (không hiện).
-  `SchedulingShell` bọc `<App>`. Template Excel 3 trang import (Nhân viên / Kỹ năng / Lịch bận): `docs/templates/`.
+  `SchedulingShell` bọc `<App>`. Template Excel import: `docs/templates/` (Nhân viên, Lịch bận).
+- Nhân viên + kỹ năng gộp 1 trang / 1 file (07/12): sheet "Nhân viên" = 7 cột nhân viên + 6 quầy + "Ngày được đánh giá" (cột cuối, để trống được)
+  (file mẫu = Xuất Excel; ô mức trống = chưa đánh giá; file cũ không có cột quầy chỉ cập nhật nhân viên). `/proficiency` chuyển về
+  `/employees`; API proficiency chỉ còn GET / PUT (sửa từng người).
 - Lý do OFF (`ScheduleRoster.OffReason`): OFF bận (đăng ký bận cả ngày / còn rảnh < 4h với PT, < 8h với FT), OFF tuần (FT/quản lý 1 ngày/tuần),
   OFF do đã đủ người (rảnh nhưng không được xếp), Store đóng cửa.
 - Secondment (30/11): store gốc ghi "Đi hỗ trợ" (ngày làm, không OFF, Hours = 0, `SupportStore` = store nhận); **giờ công tính cho store nhận**;
   File 2 do store gốc upload, ngày hỗ trợ lấy ca ở lịch store nhận (chưa có lịch → để trống + sheet "Cần kiểm tra"); File 2 store nhận bỏ
-  nhân viên mượn. Store nhận chỉ xếp ca ngày được mượn. Điều động đổi sau khi tạo lịch → `sched.vw_schedule_stale` → cảnh báo "Lịch cũ, cần chạy lại"
+  nhân viên mượn. Store nhận chỉ xếp ca ngày được mượn. Điều động đổi sau khi tạo lịch → `sched.vw_schedule_stale` → cảnh báo "Lịch cũ, cần cập nhật"
   (không tự chạy lại). Tracking: `sched.vw_secondment_hours` (API `secondment-hours`; trang "Giờ công mượn" đã bỏ 01/12).
 - Store 24h (H17): NV làm ca qua đêm thì hôm sau không được ca sáng (bắt đầu trước `morning_shift_cutoff` 12:00), kể cả qua tuần
   (đọc ca Chủ nhật tuần trước từ `sched.ScheduleRoster`) và khi sửa ca tay (chặn). Store là 24h khi `dim_store_detail` OpenTime 00:00 và
@@ -52,13 +55,29 @@ User: Thanh (OPS, Phúc Long). Trả lời bằng tiếng Việt, giữ thuật 
 - Ngôn ngữ UI: nút VI | EN cạnh tài khoản (và ở trang đăng nhập), lưu ở trình duyệt; `useI18n().t('câu tiếng Việt')`,
   từ điển tiếng Anh `apps/web/src/shared/i18n/en/*.ts` (khóa = câu tiếng Việt, thiếu → hiện tiếng Việt). Dữ liệu từ DB / engine
   (loại ngày, lý do OFF, thông báo vi phạm) giữ tiếng Việt; chỉ nhãn ngắn cố định mới dịch khi hiển thị.
-- UI tiếng Việt: app "Auto Scheduling"; trang "Lịch làm việc" (nút "Download lịch làm việc" = File 2), "Kỹ năng nhân viên" (Proficiency),
+- UI tiếng Việt: app "Auto Scheduling"; trang "Lịch làm việc" (nút "Download lịch làm việc" = File 2), kỹ năng (Proficiency) ở trang "Nhân viên",
   tab "Đi hỗ trợ" (secondment) ở Nhân viên, "Lịch sử xếp lịch". Giữ nhóm Manager / FT / PT / NSO Training / Hỗ trợ, TCPH / TC / MOD.
 - Sửa ca tay (trang "Lịch làm việc"): "Lưu tạm" giữ ở trình duyệt → "Xác nhận" gửi cả lô `POST schedules/{store}/{week}/shifts`
   (`dryRun` = chỉ kiểm tra, `edit.apply_edits` + `check_roster`: H01–H17, skill, thiếu người, TCPH ngày/tuần; vi phạm mới so với
   lịch đang lưu) → user "Lưu xuống hệ thống" (vi phạm không chặn lưu) → ghi 1 lần, IsManual + `schedule_edit_log`.
   Chỉ sửa từ hôm nay trở đi, chặn hôm qua trở về (04/12; giờ VN; chặn cả ở UI và `refuse_past_days`, kể cả khi bật back-test).
-- Skill (Proficiency Chart, 6 quầy, bảng `dbo.employee_proficiency` do migration 0006 tạo, SM import trang "Kỹ năng nhân viên").
+- "Cập nhật lịch" (07/12, nút trên trang Lịch làm việc + banner lịch cũ; `POST schedules/{store}/{week}/update` `{dryRun}`,
+  `update.update_schedule` qua `edit_shift_from_file` mode "update"): khi lịch bận / phép / đi hỗ trợ / nhân viên đổi sau khi tạo lịch,
+  giữ lịch đang lưu (ca sửa tay, OFF tuần FT, ngày không ảnh hưởng, ngày đã qua), bỏ ca xung đột và xếp lại riêng ngày bị ảnh hưởng
+  từ hôm nay; xem trước ca đổi + vi phạm rồi mới lưu (Action 'update' trong `schedule_edit_log`, CreatedAt = lúc lưu).
+  `vw_schedule_stale` (migration 0019) đếm cả slot lịch bận sửa sau CreatedAt; xóa từng dòng lịch bận thì view không thấy.
+  Cập nhật lịch / sửa ca chạy được cho tuần hiện tại (`prepare_store_week(stored_schedule=True)`); tạo lịch mới vẫn chỉ tuần sau.
+  Điều động luôn đọc theo ngày thật của tuần (không dời theo tuần lịch bận back-test); .NET luôn set `SCHED_DEFAULT_AVAILABILITY_WEEK`
+  (rỗng khi `Scheduling:DefaultAvailabilityWeek` null) để `.env` của repo không lọt vào.
+- Phê duyệt (07/12, trang "Phê duyệt" + badge menu, `api/v1/approvals/*`, migration 0020):
+  * Đi hỗ trợ: store gốc tạo / sửa → `Status = Pending` (chờ store nhận); store nhận (Employee.Manage + quyền store nhận) chấp nhận
+    → Active, hoặc từ chối → Rejected. Người tạo có quyền cả store nhận (AM / OM / Admin) → Active ngay. Engine chỉ dùng Active
+    (`INACTIVE_SECONDMENT` có pending); Pending không làm lịch "cũ". Log ai gửi / duyệt / lý do: `sched.secondment_decision`.
+  * Sửa ca tay: user không có `Planning.Analysis.View` (SM) lưu mà TCPH tuần sau sửa ngoài band (target × [0.95, 1.05]) và xa target
+    hơn trước → không ghi, tạo `sched.schedule_edit_request` (Pending; yêu cầu mới cùng tuần thay yêu cầu cũ = Superseded). AM / OM
+    duyệt = chạy lại đúng các ca đó (EditedBy = SM), từ chối có lý do; SM rút được. Trong band / AM tự sửa → lưu thẳng như cũ.
+    Thông báo chỉ trong app (badge refresh 60s), chưa có email.
+- Skill (Proficiency Chart, 6 quầy, bảng `dbo.employee_proficiency` do migration 0006 tạo, SM import cùng file Nhân viên).
   Mỗi giờ: ≥ 6 người → đủ 6 quầy; < 6 → Cashier > Topping > Presenter; mỗi người 1 quầy (MOD tính),
   ưu tiên level 3 > 2 > 1, chưa đánh giá = level 1. Thiếu level 3: level 1 → WARNING `SKILL_GAP`, level 2 → INFO.
   Từ 03/12 engine dùng skill khi xếp (`optimizer/skill.py`): sau ca mở/đóng + MOD (chọn quản lý lấp quầy thiếu level 3) có bước
@@ -82,7 +101,7 @@ User: Thanh (OPS, Phúc Long). Trả lời bằng tiếng Việt, giữ thuật 
 
 ## Commands (từ gốc repo, PowerShell)
 - Python: `.venv\Scripts\python` (3.13). Cài: `.venv\Scripts\python -m pip install -e auto_scheduling -e services/api`
-- DB: `.env` trỏ **10.235.64.126** (`AutoScheduling`, từ 30/11; .125 cũ không dùng nữa). Migrate: `.venv\Scripts\python -m alembic -c db/alembic.ini upgrade head` (đang ở 0018)
+- DB: `.env` trỏ **10.235.64.126** (`AutoScheduling`, từ 30/11; .125 cũ không dùng nữa). Migrate: `.venv\Scripts\python -m alembic -c db/alembic.ini upgrade head` (head 0020; DB dùng chung còn ở 0018 tới khi deploy)
 - Back-test (A lịch SM / A2 chấm công / B engine + forecast / C engine + TC thực tế, xem `auto_scheduling/BACKTEST.md`):
   `load-actuals --tc … --file2 … --attendance …` → `sched.actual_tc_hourly` / `sched.actual_roster`; `backtest --stores … --weeks 2026-10-26:2026-11-23`
   → `reports/backtest_*.xlsx` (engine chạy trong bộ nhớ, không ghi Schedule*); `backtest-template` = file mẫu điền TC thực tế.
@@ -95,7 +114,7 @@ User: Thanh (OPS, Phúc Long). Trả lời bằng tiếng Việt, giữ thuật 
 - Nạp input: `cd auto_scheduling; ..\.venv\Scripts\python -m auto_scheduling load-inputs --stores 2189,2030 --week 2026-11-16 --tcph 2189=5.75,2184=6.08,2030=5.64`
 - Chạy engine → DB: `..\.venv\Scripts\python -m auto_scheduling run --stores 2189,2184,2030 --week 2026-11-09`
 - .NET SDK 10: `$env:USERPROFILE\.dotnet\dotnet.exe` (cài user-local, không có trong PATH). Build: `& "$env:USERPROFILE\.dotnet\dotnet.exe" build apps/api/WorkforcePlanning.Api.csproj`
-- Deploy .NET (IIS): DB đích phải ở Alembic head (0018) trước; `Scheduling:EngineRoot` = thư mục chứa
+- Deploy .NET (IIS): DB đích phải ở Alembic head (0020) trước; `Scheduling:EngineRoot` = thư mục chứa
   `auto_scheduling/auto_scheduling/service.py` (bản publish không có engine), `Scheduling:PythonExecutable` = python đã cài
   `auto_scheduling` deps; app pool phải đăng nhập được DB (engine dùng cùng connection string). Python không chạy được → run "failed" kèm lý do.
 - Web .NET: `cd apps/web; npm ci; npm run build` (ra `apps/api/wwwroot`, commit cùng code). Dev: `npm run dev`.

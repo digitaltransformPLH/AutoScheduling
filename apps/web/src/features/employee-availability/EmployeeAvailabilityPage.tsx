@@ -2,7 +2,7 @@
 // import result, table card. No row for an employee = available the whole week.
 import { DeleteOutlined, DownloadOutlined, EditOutlined, LeftOutlined, PlusOutlined, RightOutlined, UploadOutlined } from '@ant-design/icons'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { App, Button, DatePicker, Popconfirm, Space, Table, Tag, Tooltip } from 'antd'
+import { Alert, App, Button, DatePicker, Popconfirm, Space, Table, Tag, Tooltip } from 'antd'
 import type { ColumnsType } from 'antd/es/table'
 import dayjs from 'dayjs'
 import { useMemo, useRef, useState } from 'react'
@@ -14,6 +14,7 @@ import { PermissionCodes } from '../../shared/api/types'
 import type { EmployeeAvailabilitySlotListItemDto } from '../../shared/api/types'
 import * as availabilityApi from './api'
 import { EmployeeAvailabilityFormModal } from './EmployeeAvailabilityFormModal'
+import { ddmm } from '../scheduling/lib/format'
 import { addDays, fmtViDate, snapToMonday, toDateInputValue, weekEndSunday } from './weekUtils'
 
 export function EmployeeAvailabilityPage() {
@@ -23,7 +24,10 @@ export function EmployeeAvailabilityPage() {
   const qc = useQueryClient()
   const { store, stores, setStore } = useStoreFilter()
 
-  const [weekMonday, setWeekMonday] = useState(() => snapToMonday(toDateInputValue(new Date())))
+  // default = next week (the week SM schedule for); this week stays reachable with "Tuần này" / ← (busy data can change)
+  const thisMonday = snapToMonday(toDateInputValue(new Date()))
+  const nextMonday = addDays(thisMonday, 7)
+  const [weekMonday, setWeekMonday] = useState(nextMonday)
   const weekSunday = useMemo(() => weekEndSunday(weekMonday), [weekMonday])
   const [page, setPage] = useState(1)
   const [pageSize, setPageSize] = useState(50)
@@ -144,6 +148,13 @@ export function EmployeeAvailabilityPage() {
               <Button icon={<RightOutlined />} onClick={() => setWeek(addDays(weekMonday, 7))} aria-label="Tuần sau" />
             </Space.Compact>
           </div>
+          <div className="field">
+            <label aria-hidden>&nbsp;</label>
+            <Space.Compact>
+              <Button type={weekMonday === thisMonday ? 'primary' : 'default'} onClick={() => setWeek(thisMonday)}>Tuần này</Button>
+              <Button type={weekMonday === nextMonday ? 'primary' : 'default'} onClick={() => setWeek(nextMonday)}>Tuần sau</Button>
+            </Space.Compact>
+          </div>
         </div>
       </div>
 
@@ -164,7 +175,7 @@ export function EmployeeAvailabilityPage() {
           {canManage && (
             <>
               <Button icon={<UploadOutlined />} disabled={!store} loading={importing} onClick={() => importRef.current?.click()}>
-                Nhập lịch bận tuần này
+                Nhập lịch bận tuần {ddmm(weekMonday)} – {ddmm(weekSunday)}
               </Button>
               <input ref={importRef} type="file" accept=".xlsx,.xlsm" hidden
                 onChange={(e) => { const f = e.target.files?.[0]; if (f) void onImportFile(f) }} />
@@ -175,6 +186,10 @@ export function EmployeeAvailabilityPage() {
           )}
         </Space>
       </div>
+      {weekMonday < thisMonday && (
+        <Alert type="warning" showIcon style={{ marginBottom: 12 }}
+          message={`Đang xem tuần đã qua (${fmtViDate(weekMonday)} – ${fmtViDate(weekSunday)}). Lịch bận nhập vào tuần này không dùng cho lịch tuần sau.`} />
+      )}
       {result && (
         <ImportResultAlert result={result} onClose={() => setResult(null)}
           extra={`tuần ${fmtViDate(weekMonday)} – ${fmtViDate(weekSunday)}`} />

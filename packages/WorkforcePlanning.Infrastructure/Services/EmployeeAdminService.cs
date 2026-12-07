@@ -23,6 +23,13 @@ public class EmployeeAdminService : IEmployeeAdminService
         _excel = new EmployeeExcelService(db, validator);
     }
 
+    /// <summary>List / Excel order inside a store: SM (Store Manager) > SS (Shift Supervisor) > FT > PT > NSO / Training.</summary>
+    internal static readonly System.Linq.Expressions.Expression<Func<Employee, int>> RoleRank = e =>
+        e.LaborGroup == "NSO" || e.LaborGroup == "Training" ? 4
+        : e.Position.Contains("Manager") ? 0
+        : e.Position.Contains("Supervisor") ? 1
+        : e.EmploymentType == "FT" ? 2 : 3;
+
     public EmployeeLookupsDto GetLookups() =>
         new()
         {
@@ -41,8 +48,9 @@ public class EmployeeAdminService : IEmployeeAdminService
     public Task<EmployeeImportResultDto> ImportExcelAsync(
         Stream content,
         IReadOnlyCollection<string>? accessiblePlantCodes,
+        string updatedBy,
         CancellationToken cancellationToken = default) =>
-        _excel.ImportAsync(content, accessiblePlantCodes, cancellationToken);
+        _excel.ImportAsync(content, accessiblePlantCodes, updatedBy, cancellationToken);
 
     public async Task<PagedResult<EmployeeListItemDto>> ListPagedAsync(
         int page,
@@ -90,20 +98,29 @@ public class EmployeeAdminService : IEmployeeAdminService
         }
 
         var total = await q.CountAsync(cancellationToken);
-        // store, then group like the roster (Manager > FT > PT > NSO Training), then name
+        // store, then SM > SS > FT > PT > NSO Training, then name
         var rows = await q
             .OrderBy(e => e.PlantCode)
-            .ThenBy(e => e.LaborGroup == "NSO" || e.LaborGroup == "Training" ? 3
-                : e.Position.Contains("Manager") || e.Position.Contains("Supervisor") ? 0
-                : e.EmploymentType == "FT" ? 1 : 2)
+            .ThenBy(RoleRank)
             .ThenBy(e => e.FullName)
             .Skip((page - 1) * pageSize)
             .Take(pageSize)
             .ToListAsync(cancellationToken);
 
+        var items = rows.Select(MapToListItem).ToList();
+        var skills = await ProficiencyService.LoadLevelsAsync(
+            _db.Database.GetDbConnection(), null, items.Select(e => e.Id).ToList(), cancellationToken);
+        foreach (var e in items)
+        {
+            if (!skills.TryGetValue(e.Id, out var sk)) continue;
+            (e.TeaCoffee, e.Topping, e.Bread, e.Cashier, e.Lobby, e.Presenter) =
+                (sk.Levels[0], sk.Levels[1], sk.Levels[2], sk.Levels[3], sk.Levels[4], sk.Levels[5]);
+            e.SkillAssessedOn = sk.AssessedOn?.ToString("yyyy-MM-dd");
+        }
+
         return new PagedResult<EmployeeListItemDto>
         {
-            Items = rows.Select(MapToListItem).ToList(),
+            Items = items,
             Total = total,
             Page = page,
             PageSize = pageSize

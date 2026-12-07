@@ -13,6 +13,15 @@ public class EmployeeListItemDto
     public string Status { get; set; } = string.Empty;
     public DateTimeOffset CreatedAt { get; set; }
     public DateTimeOffset UpdatedAt { get; set; }
+    /// <summary>Proficiency Chart levels 1..3 (dbo.employee_proficiency); null = chưa đánh giá.</summary>
+    public int? TeaCoffee { get; set; }
+    public int? Topping { get; set; }
+    public int? Bread { get; set; }
+    public int? Cashier { get; set; }
+    public int? Lobby { get; set; }
+    public int? Presenter { get; set; }
+    /// <summary>Ngày được đánh giá kỹ năng (yyyy-MM-dd).</summary>
+    public string? SkillAssessedOn { get; set; }
 }
 
 public class EmployeeDetailDto : EmployeeListItemDto
@@ -43,6 +52,8 @@ public class EmployeeImportResultDto
     public int Created { get; set; }
     public int Updated { get; set; }
     public int Failed { get; set; }
+    /// <summary>Employees whose skill levels (6 stations + Ngày được đánh giá) changed.</summary>
+    public int SkillsUpdated { get; set; }
     public List<EmployeeImportRowErrorDto> Errors { get; set; } = new();
 }
 
@@ -64,10 +75,16 @@ public class EmployeeSecondmentListItemDto
     public string? ReceivingStoreName { get; set; }
     public string StartDate { get; set; } = string.Empty;
     public string EndDate { get; set; } = string.Empty;
+    /// <summary>Active / Pending (chờ store nhận duyệt) / Rejected / Cancelled</summary>
     public string Status { get; set; } = string.Empty;
     public DateTimeOffset CreatedAt { get; set; }
     public DateTimeOffset UpdatedAt { get; set; }
     public string UpdatedBy { get; set; } = string.Empty;
+    /// <summary>Last step of the approval log (sched.secondment_decision): request / approve / reject / auto.</summary>
+    public string? DecisionAction { get; set; }
+    public string? DecisionBy { get; set; }
+    public string? DecisionAt { get; set; }
+    public string? DecisionNote { get; set; }
 }
 
 public class CreateEmployeeSecondmentRequest

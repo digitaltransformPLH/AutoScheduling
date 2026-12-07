@@ -88,4 +88,5 @@ def test_sql_source_reads_pilot_store():
     sql = load_sql_inputs(get_engine(), "2184", date(2026, 11, 9), date(2026, 11, 16))
     assert len(sql.employees) == 21 and sql.dim_store.iloc[0]["opening_time"] == "06:30" and float(sql.ops.iloc[0]["tcph_target"]) == 6.08
     assert len(sql.forecast) > 0 and sql.availability_week == date(2026, 11, 16)
-    assert [s.dates for s in sql.secondments_out] == [[date(2026, 11, 9), date(2026, 11, 10)]]   # 16-17/11 shifted to 09-10/11
+    # secondments: real dates of the schedule week, never shifted by the back-test busy week
+    assert all(date(2026, 11, 9) <= d <= date(2026, 11, 15) for s in sql.secondments_out + sql.secondments_in for d in s.dates)

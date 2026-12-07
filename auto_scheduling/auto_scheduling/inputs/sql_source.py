@@ -5,8 +5,9 @@ do not change. Two extras:
 
 * availability_week (back-test): busy rows of that week are reused for the schedule week by weekday
   (forecast only covers past weeks; busy data is entered for the coming week).
-* secondments: employee lent from home store to receiving store on given dates; dates are shifted the
-  same way as the busy data when availability_week != week_start.
+* secondments: employee lent from home store to receiving store on given dates. Always the real dates of the
+  schedule week, never shifted by availability_week (a secondment is entered for its own dates; shifting it made a
+  real one disappear when a back-test busy week was configured).
 """
 from __future__ import annotations
 
@@ -20,7 +21,8 @@ from sqlalchemy.exc import DBAPIError
 from ..labor_cost import LaborRate
 from ..timeutil import WEEKDAYS
 
-INACTIVE_SECONDMENT = {"cancelled", "canceled", "inactive", "rejected", "deleted", "huy", "huỷ", "hủy"}
+# only Active secondments are in force: Pending = chờ store nhận duyệt, Rejected = store nhận từ chối
+INACTIVE_SECONDMENT = {"cancelled", "canceled", "inactive", "rejected", "deleted", "huy", "huỷ", "hủy", "pending"}
 
 
 @dataclass
@@ -64,7 +66,6 @@ def _hhmm(v) -> str:
 
 def load_sql_inputs(engine: Engine, store_id: str, week_start: date, availability_week: date | None = None) -> SqlInputs:
     aw = availability_week or week_start
-    shift = (week_start - aw).days
     week_dates = {week_start + timedelta(days=i) for i in range(7)}
     with engine.connect() as conn:
         st = _df(conn, "SELECT * FROM sched.vw_engine_store WHERE store_id = :s", s=store_id)
@@ -101,13 +102,13 @@ def load_sql_inputs(engine: Engine, store_id: str, week_start: date, availabilit
         forecast = _df(conn, "SELECT * FROM sched.vw_engine_forecast WHERE store_id = :s AND week_start = :w", s=store_id, w=week_start)
 
         sec = _df(conn, "SELECT * FROM sched.vw_engine_secondment WHERE (home_store = :s OR receiving_store = :s) "
-                        "AND end_date >= :d0 AND start_date <= :d1", s=store_id, d0=aw, d1=aw + timedelta(days=6))
+                        "AND end_date >= :d0 AND start_date <= :d1", s=store_id, d0=week_start, d1=week_start + timedelta(days=6))
     out_, in_ = [], []
     for r in sec.itertuples(index=False):
         if str(r.status or "").strip().lower() in INACTIVE_SECONDMENT or str(r.employee_status or "").strip().lower() != "active":
             continue
         d0, d1 = pd.Timestamp(r.start_date).date(), pd.Timestamp(r.end_date).date()
-        dates = sorted({d + timedelta(days=shift) for d in (d0 + timedelta(days=i) for i in range((d1 - d0).days + 1))} & week_dates)
+        dates = sorted({d0 + timedelta(days=i) for i in range((d1 - d0).days + 1)} & week_dates)
         if not dates:
             continue
         s = Secondment(str(r.employee_id), r.name, r.position, r.employment_type, r.labor_group, str(r.home_store), str(r.receiving_store), dates)

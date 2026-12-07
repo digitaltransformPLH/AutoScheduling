@@ -57,7 +57,7 @@ public class EmployeesController : ControllerBase
 
         var bytes = await _employees.ExportExcelAsync(plantCode, scope.AllowedPlantCodes, cancellationToken);
         var suffix = string.IsNullOrWhiteSpace(plantCode) ? "all" : plantCode.Trim();
-        var fileName = $"Employee_Master_{suffix}_{DateTime.UtcNow:yyyyMMdd}.xlsx";
+        var fileName = $"Nhan_vien_{suffix}_{DateTime.UtcNow.AddHours(7):yyyyMMdd}.xlsx";
         return File(bytes, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", fileName);
     }
 
@@ -81,7 +81,7 @@ public class EmployeesController : ControllerBase
             accessible = me.Stores.Select(s => s.Code).ToList();
 
         await using var stream = file.OpenReadStream();
-        var result = await _employees.ImportExcelAsync(stream, accessible, cancellationToken);
+        var result = await _employees.ImportExcelAsync(stream, accessible, _currentUser.Email, cancellationToken);
         return Ok(result);
     }
 

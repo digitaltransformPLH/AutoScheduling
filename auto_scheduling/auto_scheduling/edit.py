@@ -381,7 +381,7 @@ def apply_edits(store: str, week: date, edits: list[ShiftEdit], user: str = "sys
         stale = conn.execute(text("SELECT COUNT(*) FROM sched.vw_schedule_stale WHERE StoreCode = :s AND WeekStart = :w"),
                              {"s": store, "w": week}).scalar()
         if stale:
-            raise EditError("Lịch cũ: điều động của tuần đã đổi sau khi tạo lịch. Bấm \"Tạo lại lịch\" trước khi sửa ca")
+            raise EditError("Lịch cũ: lịch bận / đi hỗ trợ của tuần đã đổi sau khi tạo lịch. Bấm \"Cập nhật lịch\" trước khi sửa ca")
         wk, stored = load_stored(conn, store, week)
         sunday = week + timedelta(days=6)
         nxt_mon = {eid: _minutes(v) for eid, v in conn.execute(text(
@@ -389,14 +389,15 @@ def apply_edits(store: str, week: date, edits: list[ShiftEdit], user: str = "sys
             {"s": store, "d": sunday + timedelta(days=1)}).all()} if any(d == sunday for _, d in last) else {}
 
     issues = IssueLog(store_id=store, week_start=week)
-    swi, issues = prepare_store_week(store, week, cfg, SqlSource(availability_week=wk["AvailabilityWeek"]), issues=issues)
+    swi, issues = prepare_store_week(store, week, cfg, SqlSource(availability_week=wk["AvailabilityWeek"]), issues=issues,
+                                     stored_schedule=True)
     if swi is None or issues.has_critical():
         crit = "; ".join(i.message for i in issues if i.severity == CRITICAL)[:500]
         raise EditError(f"Không đọc được dữ liệu đầu vào của store-tuần: {crit or 'lỗi không rõ'}")
     res = RunResult(store_id=store, week_start=week, issues=issues, swi=swi)
     r, skipped = rebuild_roster(res, stored, cfg)
     if skipped:
-        raise EditError("Dữ liệu nhân viên đã đổi sau khi tạo lịch (" + "; ".join(skipped[:3]) + "). Bấm \"Tạo lại lịch\" trước khi sửa ca")
+        raise EditError("Dữ liệu nhân viên đã đổi sau khi tạo lịch (" + "; ".join(skipped[:3]) + "). Bấm \"Cập nhật lịch\" trước khi sửa ca")
 
     before, sum_before = check_roster(swi, r, cfg)
     labels: dict[tuple[str, date], str] = {}

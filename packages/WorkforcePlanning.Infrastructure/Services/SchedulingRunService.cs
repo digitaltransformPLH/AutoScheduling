@@ -210,13 +210,7 @@ public class SchedulingRunService : ISchedulingRunService
                 return new ShiftEditBatchResultDto { Message = "Ngày không hợp lệ" };
         }
 
-        var repoRoot = FindRepoRoot(_options.EngineRoot);
-        if (repoRoot is null)
-            return new ShiftEditBatchResultDto { Message = "Không tìm thấy engine Python (Scheduling:EngineRoot)." };
-
-        var reqPath = Path.Combine(Path.GetTempPath(), $"sched-edit-{Guid.NewGuid():N}.json");
-        var scriptPath = Path.ChangeExtension(reqPath, ".py");
-        var payload = System.Text.Json.JsonSerializer.Serialize(new
+        return await RunEditEngineAsync(storeCode, weekStart, new
         {
             store = storeCode,
             week = weekStart.ToString("yyyy-MM-dd"),
@@ -231,7 +225,39 @@ public class SchedulingRunService : ISchedulingRunService
                 endTime = e.EndTime,
                 note = e.Note
             })
-        });
+        }, cancellationToken);
+    }
+
+    public Task<ShiftEditBatchResultDto> UpdateScheduleAsync(
+        string storeCode,
+        DateOnly weekStart,
+        bool dryRun,
+        string editedByEmail,
+        CancellationToken cancellationToken = default) =>
+        RunEditEngineAsync(storeCode, weekStart, new
+        {
+            mode = "update",
+            store = storeCode,
+            week = weekStart.ToString("yyyy-MM-dd"),
+            user = editedByEmail,
+            dryRun
+        }, cancellationToken);
+
+    /// <summary>Runs auto_scheduling.service.edit_shift_from_file with a JSON request (manual edits or "Cập nhật lịch")
+    /// and reads its one result line.</summary>
+    private async Task<ShiftEditBatchResultDto> RunEditEngineAsync(
+        string storeCode,
+        DateOnly weekStart,
+        object request,
+        CancellationToken cancellationToken)
+    {
+        var repoRoot = FindRepoRoot(_options.EngineRoot);
+        if (repoRoot is null)
+            return new ShiftEditBatchResultDto { Message = "Không tìm thấy engine Python (Scheduling:EngineRoot)." };
+
+        var reqPath = Path.Combine(Path.GetTempPath(), $"sched-edit-{Guid.NewGuid():N}.json");
+        var scriptPath = Path.ChangeExtension(reqPath, ".py");
+        var payload = System.Text.Json.JsonSerializer.Serialize(request);
         await File.WriteAllTextAsync(reqPath, payload, cancellationToken);
         await File.WriteAllTextAsync(scriptPath,
             "from auto_scheduling.service import edit_shift_from_file\n"
@@ -292,8 +318,8 @@ public class SchedulingRunService : ISchedulingRunService
         psi.Environment["SCHED_SQL_CONN"] = _connectionString;
         psi.Environment["PYTHONPATH"] = Path.Combine(repoRoot, "auto_scheduling");
         psi.Environment["SCHED_ALLOW_PAST_WEEKS"] = _options.BackTest ? "true" : "false";
-        if (!string.IsNullOrWhiteSpace(_options.DefaultAvailabilityWeek))
-            psi.Environment["SCHED_DEFAULT_AVAILABILITY_WEEK"] = _options.DefaultAvailabilityWeek;
+        // always set: empty = busy data of the schedule week itself (a value in the repo .env must not leak in)
+        psi.Environment["SCHED_DEFAULT_AVAILABILITY_WEEK"] = _options.DefaultAvailabilityWeek?.Trim() ?? "";
     }
 
     private async Task MarkFailedAsync(int runId, string message)

@@ -17,6 +17,8 @@ type Props = {
   error?: string | null
   changes: DraftChange[]
   onSave: () => void
+  /** TCPH after the edits is outside the band: saving sends them to an AM / OM instead */
+  needsApproval?: boolean
   /** drop one unsaved change (the rules are checked again) */
   onRemove: (key: string) => void
   /** drop every unsaved change */
@@ -25,7 +27,7 @@ type Props = {
 
 const ERR = 'Lỗi'
 
-function ViolationTable({ rows }: { rows: ShiftViolation[] }) {
+export function ViolationTable({ rows }: { rows: ShiftViolation[] }) {
   const { t } = useI18n()
   return (
     <Table<ShiftViolation> size="small" pagination={false} rowKey={(v, i) => `${v.rule}-${v.message}-${i}`} dataSource={rows}
@@ -50,7 +52,7 @@ function Delta({ label, a, b, d = 1, unit = '', good }: { label: string; a?: num
   )
 }
 
-function Summary({ before, after }: { before?: ShiftCheckSummary | null; after?: ShiftCheckSummary | null }) {
+export function Summary({ before, after }: { before?: ShiftCheckSummary | null; after?: ShiftCheckSummary | null }) {
   const { t } = useI18n()
   if (!before || !after) return null
   const lo = after.tcphMin ?? 0
@@ -66,7 +68,7 @@ function Summary({ before, after }: { before?: ShiftCheckSummary | null; after?:
   )
 }
 
-export function ConfirmEditsModal({ open, onClose, checking, saving, result, error, changes, onSave, onRemove, onClear }: Props) {
+export function ConfirmEditsModal({ open, onClose, checking, saving, result, error, changes, onSave, onRemove, onClear, needsApproval }: Props) {
   const { t } = useI18n()
   const fresh = result?.violations.filter((v) => v.isNew) ?? []
   const old = result?.violations.filter((v) => !v.isNew) ?? []
@@ -84,7 +86,7 @@ export function ConfirmEditsModal({ open, onClose, checking, saving, result, err
           <Space>
             <Button onClick={onClose} disabled={saving}>{t('Quay lại sửa')}</Button>
             <Button type="primary" danger={errs > 0} loading={saving} disabled={checking || !result} onClick={onSave}>
-              {errs > 0 ? t('Vẫn lưu ({n} lỗi)', { n: errs }) : t('Lưu xuống hệ thống')}
+              {needsApproval ? t('Gửi AM duyệt') : errs > 0 ? t('Vẫn lưu ({n} lỗi)', { n: errs }) : t('Lưu xuống hệ thống')}
             </Button>
           </Space>
         </Space>
@@ -95,6 +97,12 @@ export function ConfirmEditsModal({ open, onClose, checking, saving, result, err
         <Alert type="error" showIcon message={t('Không kiểm tra được thay đổi')} description={error} />
       ) : result && (
         <div className="ce-body">
+          {needsApproval && (
+            <Alert type="warning" showIcon style={{ marginBottom: 10 }}
+              message={t('TCPH tuần sau khi sửa {a} nằm ngoài band {lo} – {hi}: cần AM duyệt', {
+                a: result.after?.tcph?.toFixed(2) ?? '—', lo: result.after?.tcphMin?.toFixed(2) ?? '—', hi: result.after?.tcphMax?.toFixed(2) ?? '—' })}
+              description={t('Bấm "Gửi AM duyệt": lịch chỉ đổi khi AM / OM duyệt ở trang Phê duyệt.')} />
+          )}
           {errs > 0 ? (
             <Alert type="error" showIcon icon={<CloseCircleFilled />}
               message={warns ? t('Thay đổi tạo ra {e} lỗi và {w} cảnh báo mới', { e: errs, w: warns }) : t('Thay đổi tạo ra {e} lỗi mới', { e: errs })}
