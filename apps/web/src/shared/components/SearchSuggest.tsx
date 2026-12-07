@@ -23,6 +23,8 @@ type SearchProps = {
   queryKey: unknown[]
   placeholder?: string
   style?: React.CSSProperties
+  /** default antd size (pages with the scheduling header / filters) instead of the 38px admin filter size */
+  compact?: boolean
 }
 
 function useDebounced<T>(v: T, ms = 250) {
@@ -34,7 +36,7 @@ function useDebounced<T>(v: T, ms = 250) {
   return d
 }
 
-export function SearchSuggest({ value, onChange, onSearch, fetchOptions, queryKey, placeholder, style }: SearchProps) {
+export function SearchSuggest({ value, onChange, onSearch, fetchOptions, queryKey, placeholder, style, compact = false }: SearchProps) {
   const term = useDebounced(value.trim())
   const q = useQuery({
     queryKey: ['suggest', ...queryKey, term],
@@ -43,7 +45,7 @@ export function SearchSuggest({ value, onChange, onSearch, fetchOptions, queryKe
     staleTime: 30_000,
   })
   return (
-    <ConfigProvider theme={filterTheme}>
+    <ConfigProvider theme={compact ? antdTheme : filterTheme}>
       <AutoComplete
         value={value}
         options={term ? q.data ?? [] : []}

@@ -146,12 +146,13 @@ def test_impossible_edits_are_refused(cfg):
         apply_one(r, stored, ShiftEdit(w["EmployeeId"], WEEK + timedelta(days=9), "off"))
 
 
-def test_days_up_to_today_cannot_be_edited():
+def test_days_before_today_cannot_be_edited():
+    """Today and later can be edited, yesterday and earlier cannot [DECISION 04-Dec-2026]."""
     today = WEEK + timedelta(days=2)
-    refuse_past_days([ShiftEdit("A", WEEK + timedelta(days=3), "off")], today)          # tomorrow: allowed
-    with pytest.raises(EditError, match=r"hôm nay \(10/11, 11/11\)"):
-        refuse_past_days([ShiftEdit("A", today, "off"), ShiftEdit("B", WEEK + timedelta(days=1), "off"),
-                          ShiftEdit("C", WEEK + timedelta(days=5), "off")], today)
+    refuse_past_days([ShiftEdit("A", today, "off"), ShiftEdit("A", WEEK + timedelta(days=3), "off")], today)   # today / tomorrow: ok
+    with pytest.raises(EditError, match=r"ngày đã qua \(09/11, 10/11\)"):
+        refuse_past_days([ShiftEdit("A", WEEK, "off"), ShiftEdit("B", WEEK + timedelta(days=1), "off"),
+                          ShiftEdit("C", today, "off")], today)
 
 
 def test_stored_secondment_day_that_no_longer_matches_is_reported(cfg):

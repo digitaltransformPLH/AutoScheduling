@@ -126,11 +126,11 @@ export function RosterPage() {
     else next.set(k, x)
     return next
   })
-  // drag & drop: only days after today, working / OFF / not-scheduled ("Không xếp ca" = OFF do đã đủ người) days;
+  // drag & drop: today and later days, working / OFF / not-scheduled ("Không xếp ca" = OFF do đã đủ người) days;
   // not leave / secondment / home store / store closed
   const canDrag = (r: BoardRow, d: string) => {
     const day = r.days[d]
-    return canEditShift && !!w && !w.isStale && d > today && !!day && ['Làm', 'OFF', 'Không xếp ca'].includes(day.dayType)
+    return canEditShift && !!w && !w.isStale && d >= today && !!day && ['Làm', 'OFF', 'Không xếp ca'].includes(day.dayType)
       && day.offReason !== 'Store đóng cửa'
   }
   // drop a shift block on another cell: target has a shift -> swap the two shifts; else move (source becomes OFF)
@@ -226,6 +226,8 @@ export function RosterPage() {
         <div className="card"><Empty description={t('Chưa có lịch cho store-tuần này')} /></div>
       ) : (
         <>
+          <BoardSummary week={w} days={ov.data.days} board={board.data?.days ?? []} hourly={ov.data.hourly} />
+
           <div className={`rb-banner ${w.isStale ? 'warn' : 'plain'}`}>
             {w.isStale && <WarningOutlined />}
             {w.isStale && <span>{t('Lịch cũ, cần chạy lại: lịch đi hỗ trợ của tuần đã đổi sau khi tạo lịch.')}</span>}
@@ -278,9 +280,7 @@ export function RosterPage() {
               onSelect={setTlDay} onClose={() => setTlDay(null)} />
           )}
 
-          <BoardSummary week={w} days={ov.data.days} board={board.data?.days ?? []} hourly={ov.data.hourly} />
-
-          <HourlyTcphTable week={w} dates={view.dates} weekdays={view.weekdays} hourly={ov.data.hourly}
+          <HourlyTcphTable week={w} dates={view.dates} weekdays={view.weekdays} hourly={ov.data.hourly} roster={ov.data.roster}
             actualHourly={board.data?.actualHourly ?? []} daySummary={view.daySummary} board={view.boardDays} today={today} />
 
           <ForecastModal open={fcOpen} onClose={() => setFcOpen(false)} dates={view.dates} weekdays={view.weekdays}
@@ -296,8 +296,8 @@ export function RosterPage() {
             presets={view.presets} canEdit={canEditShift && !w.isStale} onDraft={putDraft}
             onDiscard={() => editTarget && dropDraft(editTarget.id, editTarget.date)}
             hasDraft={!!editTarget && drafts.has(draftKey(editTarget.id, editTarget.date))}
-            lockedReason={editTarget && editTarget.date <= today
-              ? t('Không sửa ca của ngày đã qua hoặc hôm nay ({d}). Chỉ sửa từ ngày mai trở đi.', { d: ddmm(today) }) : null} />
+            lockedReason={editTarget && editTarget.date < today
+              ? t('Không sửa ca của ngày đã qua. Chỉ sửa từ hôm nay ({d}) trở đi.', { d: ddmm(today) }) : null} />
 
           {report && (
             <ReportsModal open tab={report} onTab={setReport} onClose={() => setReport(null)} store={store!} ov={ov.data} />

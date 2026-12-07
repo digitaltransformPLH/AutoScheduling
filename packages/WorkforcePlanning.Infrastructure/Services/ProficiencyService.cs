@@ -151,6 +151,9 @@ public partial class ProficiencyService : IProficiencyService
         {
             var code = cols.TryGetValue("code", out var cc) ? CellText(ws.Cell(r, cc)) : "";
             var name = cols.TryGetValue("name", out var nc) ? CellText(ws.Cell(r, nc)) : "";
+            // "Mã NV" and "Họ và tên" filled the other way round (name under Mã NV, number under Họ và tên): swap
+            if (code.Length > 0 && !code.All(char.IsDigit) && name.Length > 0 && name.All(char.IsDigit))
+                (code, name) = (name, code);
             var stationCells = ProficiencyStations.All.Select(s => CellText(ws.Cell(r, cols[s.Code]))).ToArray();
             if (code.Length == 0 && name.Length == 0) continue;
             if (code.Length == 0 && stationCells.All(x => x.Length == 0) && IsFooter(name)) continue;

@@ -124,6 +124,16 @@ internal sealed class EmployeeAvailabilityExcelService
                 if (!employeeByNumber.TryGetValue(employeeNumber, out var emp))
                     throw new ArgumentException($"Employee ID {employeeNumber} không có trong master.");
 
+                var rawFrom = GetCellString(ws, row, fromCol);
+                var rawTo = GetCellString(ws, row, toCol);
+                // Bận từ / Bận đến both blank = available all day (same as the Python loader): no slot, no error,
+                // but the plant still counts as "in the file" so its old slots for the week are replaced.
+                if (string.IsNullOrWhiteSpace(rawFrom) && string.IsNullOrWhiteSpace(rawTo))
+                {
+                    plantsInFile.Add(plantCode);
+                    continue;
+                }
+
                 var rawDay = GetCellString(ws, row, dayCol);
                 if (!WeekdayParser.TryParseToWorkDate(rawDay, weekStartMonday, out var workDate))
                     throw new ArgumentException($"Ngày không hợp lệ: {rawDay}.");
@@ -133,8 +143,10 @@ internal sealed class EmployeeAvailabilityExcelService
                     throw new ArgumentException(
                         $"Nhân viên {employeeNumber} không thuộc Plant {plantCode} và không mượn vào cửa hàng trong ngày {rawDay}.");
 
-                var rawFrom = GetCellString(ws, row, fromCol);
-                var rawTo = GetCellString(ws, row, toCol);
+                if (string.IsNullOrWhiteSpace(rawFrom))
+                    throw new ArgumentException("Thiếu Bận từ (để trống cả Bận từ và Bận đến = rảnh cả ngày).");
+                if (string.IsNullOrWhiteSpace(rawTo))
+                    throw new ArgumentException("Thiếu Bận đến (để trống cả Bận từ và Bận đến = rảnh cả ngày).");
                 var isAl = BusyTimeParser.IsPaidLeaveToken(rawFrom) && BusyTimeParser.IsPaidLeaveToken(rawTo);
 
                 TimeOnly? busyFrom = null;
@@ -181,7 +193,7 @@ internal sealed class EmployeeAvailabilityExcelService
             }
         }
 
-        if (parsedSlots.Count == 0)
+        if (plantsInFile.Count == 0)
             return result;
 
         await using var tx = await _db.Database.BeginTransactionAsync(cancellationToken);

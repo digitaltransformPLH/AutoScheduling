@@ -1,0 +1,11 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "workforce-api",
+      "runtimeExecutable": "C:\\Users\\thanhlh\\.dotnet\\dotnet.exe",
+      "runtimeArgs": ["run", "--project", "apps/api/WorkforcePlanning.Api.csproj", "--launch-profile", "http"],
+      "port": 5224
+    }
+  ]
+}

@@ -306,11 +306,12 @@ class ShiftEdit:
 
 
 def refuse_past_days(edits: list[ShiftEdit], today: date) -> None:
-    """Days up to today are history (attendance already counted): manual edits only from tomorrow on."""
-    past = sorted({x.work_date for x in edits if x.work_date <= today})
+    """Days before today are history (attendance already counted): manual edits from today on [DECISION 04-Dec-2026,
+    was from tomorrow]."""
+    past = sorted({x.work_date for x in edits if x.work_date < today})
     if past:
         days = ", ".join(f"{d:%d/%m}" for d in past)
-        raise EditError(f"Không sửa được ca của ngày đã qua hoặc hôm nay ({days}); chỉ sửa từ ngày {(today + timedelta(days=1)):%d/%m} trở đi")
+        raise EditError(f"Không sửa được ca của ngày đã qua ({days}); chỉ sửa từ hôm nay {today:%d/%m} trở đi")
 
 
 def apply_one(r: Roster, stored: dict, x: ShiftEdit, next_monday_start: int | None = None) -> tuple[str, list[dict]]:

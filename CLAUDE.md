@@ -57,7 +57,7 @@ User: Thanh (OPS, Phúc Long). Trả lời bằng tiếng Việt, giữ thuật 
 - Sửa ca tay (trang "Lịch làm việc"): "Lưu tạm" giữ ở trình duyệt → "Xác nhận" gửi cả lô `POST schedules/{store}/{week}/shifts`
   (`dryRun` = chỉ kiểm tra, `edit.apply_edits` + `check_roster`: H01–H17, skill, thiếu người, TCPH ngày/tuần; vi phạm mới so với
   lịch đang lưu) → user "Lưu xuống hệ thống" (vi phạm không chặn lưu) → ghi 1 lần, IsManual + `schedule_edit_log`.
-  Chỉ sửa ngày sau hôm nay (giờ VN; chặn cả ở UI và `refuse_past_days`, kể cả khi bật back-test).
+  Chỉ sửa từ hôm nay trở đi, chặn hôm qua trở về (04/12; giờ VN; chặn cả ở UI và `refuse_past_days`, kể cả khi bật back-test).
 - Skill (Proficiency Chart, 6 quầy, bảng `dbo.employee_proficiency` do migration 0006 tạo, SM import trang "Kỹ năng nhân viên").
   Mỗi giờ: ≥ 6 người → đủ 6 quầy; < 6 → Cashier > Topping > Presenter; mỗi người 1 quầy (MOD tính),
   ưu tiên level 3 > 2 > 1, chưa đánh giá = level 1. Thiếu level 3: level 1 → WARNING `SKILL_GAP`, level 2 → INFO.

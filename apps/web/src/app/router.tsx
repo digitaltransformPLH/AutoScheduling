@@ -67,7 +67,9 @@ export function AppRouter() {
                 <RequireAnyPermission
                   permissions={[PermissionCodes.EmployeeView, PermissionCodes.EmployeeManage]}
                 >
-                  <EmployeesPage />
+                  <SchedulingShell>
+                    <EmployeesPage />
+                  </SchedulingShell>
                 </RequireAnyPermission>
               }
             />
@@ -88,7 +90,9 @@ export function AppRouter() {
                     PermissionCodes.EmployeeAvailabilityManage,
                   ]}
                 >
-                  <EmployeeAvailabilityPage />
+                  <SchedulingShell>
+                    <EmployeeAvailabilityPage />
+                  </SchedulingShell>
                 </RequireAnyPermission>
               }
             />
@@ -98,7 +102,9 @@ export function AppRouter() {
                 <RequireAnyPermission
                   permissions={[PermissionCodes.StoreConfigView, PermissionCodes.StoreConfigManage]}
                 >
-                  <StoreConfigPage />
+                  <SchedulingShell>
+                    <StoreConfigPage />
+                  </SchedulingShell>
                 </RequireAnyPermission>
               }
             />

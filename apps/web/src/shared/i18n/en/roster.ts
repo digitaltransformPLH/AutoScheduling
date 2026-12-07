@@ -34,8 +34,8 @@ export const ROSTER: Record<string, string> = {
   'Không': 'No',
   'Xóa thay đổi chưa lưu': 'Delete unsaved changes',
   'Xác nhận': 'Confirm',
-  'Không sửa ca của ngày đã qua hoặc hôm nay ({d}). Chỉ sửa từ ngày mai trở đi.':
-    'Shifts of past days or today ({d}) cannot be edited. Edit from tomorrow onward.',
+  'Không sửa ca của ngày đã qua. Chỉ sửa từ hôm nay ({d}) trở đi.':
+    'Shifts of past days cannot be edited. Edit from today ({d}) onward.',
   'Có {n} ca sửa tạm chưa lưu. Chuyển tuần sẽ bỏ các thay đổi này?':
     'There are {n} unsaved draft shift edits. Switching week will discard them. Continue?',
   'Đã đổi ca (tạm): {a} ⇄ {b}': 'Shifts swapped (draft): {a} ⇄ {b}',
@@ -176,8 +176,11 @@ export const ROSTER: Record<string, string> = {
 
   // hourly table
   'TC · giờ công · TCPH theo giờ': 'TC · labor hours · TCPH by hour',
-  'Giờ công = số người được xếp trong giờ · màu = người xếp so với người cần (cần = TC ÷ TCPH target {v}, làm tròn, tối thiểu 2)':
-    'Labor hours = people scheduled in the hour · colour = scheduled vs needed (needed = TC ÷ TCPH target {v}, rounded, minimum 2)',
+  'Giờ công = giờ làm thực tế trong khung giờ (ca bắt đầu :30 tính 0,5h, gồm trước mở / sau đóng cửa, không gồm NSO Training) · tổng ngày = giờ công TCPH của roster · màu = người xếp so với người cần (cần = TC ÷ TCPH target {v}, làm tròn, tối thiểu 2)':
+    'Labor hours = hours actually worked in the hour (a :30 start counts 0.5h, before open / after close included, NSO Training excluded) · day total = roster TCPH hours · colour = scheduled vs needed (needed = TC ÷ TCPH target {v}, rounded, minimum 2)',
+  'ngoài giờ mở cửa': 'outside opening hours',
+  'giờ công {h}h': 'labor {h}h',
+  '+ {h}h NSO Training (ngoài TCPH)': '+ {h}h NSO Training (outside TCPH)',
   'Thiếu người': 'Understaffed',
   'Dư người': 'Overstaffed',
   'Thiếu quản lý': 'No manager',
@@ -188,6 +191,7 @@ export const ROSTER: Record<string, string> = {
   '(theo TC thực tế)': '(by actual TC)',
   'xếp {n}': 'scheduled {n}',
   'Tổng': 'Total',
+  'Cả tuần': 'Whole week',
 
   // forecast modal
   'TC (bill)': 'TC (bills)',
