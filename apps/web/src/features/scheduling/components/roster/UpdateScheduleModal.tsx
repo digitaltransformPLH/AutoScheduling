@@ -13,6 +13,8 @@ type Props = {
   onClose: () => void
   /** yyyy-MM-dd → Vietnamese weekday ("T2" …) */
   weekdays: Record<string, string>
+  /** the week shows "Lịch cũ": saving with no changed shift still clears the warning */
+  stale?: boolean
   checking: boolean
   saving: boolean
   result: ShiftEditBatchResult | null
@@ -22,7 +24,7 @@ type Props = {
 
 const ERR = 'Lỗi'
 
-export function UpdateScheduleModal({ open, onClose, weekdays, checking, saving, result, error, onSave }: Props) {
+export function UpdateScheduleModal({ open, onClose, weekdays, stale, checking, saving, result, error, onSave }: Props) {
   const { t } = useI18n()
   const fresh = result?.violations.filter((v) => v.isNew) ?? []
   const old = result?.violations.filter((v) => !v.isNew) ?? []
@@ -38,13 +40,13 @@ export function UpdateScheduleModal({ open, onClose, weekdays, checking, saving,
       footer={
         <Space>
           <Button onClick={onClose} disabled={saving}>{t('Hủy')}</Button>
-          <Button type="primary" danger={errs > 0} loading={saving} disabled={checking || !result || nothing} onClick={onSave}>
-            {errs > 0 ? t('Vẫn lưu ({n} lỗi)', { n: errs }) : t('Lưu cập nhật')}
+          <Button type="primary" danger={errs > 0} loading={saving} disabled={checking || !result || (nothing && !stale)} onClick={onSave}>
+            {errs > 0 ? t('Vẫn lưu ({n} lỗi)', { n: errs }) : nothing ? t('Xác nhận lịch đã khớp') : t('Lưu cập nhật')}
           </Button>
         </Space>
       }>
       <div style={{ color: 'var(--muted)', fontSize: 12.5, marginBottom: 10 }}>
-        {t('Giữ các ca đã sửa tay, OFF tuần của FT và những ngày không bị ảnh hưởng; chỉ xếp lại ngày có thay đổi lịch bận / đi hỗ trợ / nhân viên, từ hôm nay trở đi.')}
+        {t('Giữ các ca đã sửa tay, OFF tuần của FT và những ngày không bị ảnh hưởng; chỉ xếp lại ngày có thay đổi lịch bận / đi hỗ trợ / nhân viên, từ hôm nay trở đi. Nhân viên mới được xếp từ ngày mai (không có OFF tuần trong tuần vào làm).')}
       </div>
       {checking ? (
         <div className="ce-loading"><Spin /> <span>{t('Đang tính các ca cần thay đổi…')}</span></div>

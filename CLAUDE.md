@@ -64,14 +64,19 @@ User: Thanh (OPS, Phúc Long). Trả lời bằng tiếng Việt, giữ thuật 
 - "Cập nhật lịch" (07/12, nút trên trang Lịch làm việc + banner lịch cũ; `POST schedules/{store}/{week}/update` `{dryRun}`,
   `update.update_schedule` qua `edit_shift_from_file` mode "update"): khi lịch bận / phép / đi hỗ trợ / nhân viên đổi sau khi tạo lịch,
   giữ lịch đang lưu (ca sửa tay, OFF tuần FT, ngày không ảnh hưởng, ngày đã qua), bỏ ca xung đột và xếp lại riêng ngày bị ảnh hưởng
-  từ hôm nay; xem trước ca đổi + vi phạm rồi mới lưu (Action 'update' trong `schedule_edit_log`, CreatedAt = lúc lưu).
+  từ hôm nay; nhân viên mới (chưa có dòng trong lịch) chỉ xếp từ ngày mai, các ngày đến hôm nay ghi OFF "Chưa vào làm"
+  (`Roster.not_started`, giữ ở lần cập nhật sau), FT / quản lý mới không có OFF tuần trong tuần vào làm (bỏ H08); xem trước ca đổi + vi phạm rồi mới lưu (Action 'update' trong `schedule_edit_log`, CreatedAt = lúc lưu).
   `vw_schedule_stale` (migration 0019) đếm cả slot lịch bận sửa sau CreatedAt; xóa từng dòng lịch bận thì view không thấy.
+  Lý do từng dòng: `sched.vw_schedule_stale_detail` (migration 0021) → `ScheduleWeek.staleReasons` hiện cạnh banner; điều động đã hủy /
+  bị từ chối chỉ tính khi lịch đã có nó (đang Active lúc tạo lịch). Migration 0022 kiểm tra thêm lịch đang lưu (từ hôm nay): lệch điều động Active (store gốc
+  chưa ghi "Đi hỗ trợ" / store nhận thiếu người mượn), 1 NV "Làm" ở 2 store cùng ngày (chỉ báo store không phải store nhận),
+  ca của NV không còn trong danh sách store. Cập nhật không đổi ca nào vẫn lưu được ("Xác nhận lịch đã khớp") để tắt cảnh báo.
   Cập nhật lịch / sửa ca chạy được cho tuần hiện tại (`prepare_store_week(stored_schedule=True)`); tạo lịch mới vẫn chỉ tuần sau.
   Điều động luôn đọc theo ngày thật của tuần (không dời theo tuần lịch bận back-test); .NET luôn set `SCHED_DEFAULT_AVAILABILITY_WEEK`
   (rỗng khi `Scheduling:DefaultAvailabilityWeek` null) để `.env` của repo không lọt vào.
 - Phê duyệt (07/12, trang "Phê duyệt" + badge menu, `api/v1/approvals/*`, migration 0020):
   * Đi hỗ trợ: store gốc tạo / sửa → `Status = Pending` (chờ store nhận); store nhận (Employee.Manage + quyền store nhận) chấp nhận
-    → Active, hoặc từ chối → Rejected. Người tạo có quyền cả store nhận (AM / OM / Admin) → Active ngay. Engine chỉ dùng Active
+    → Active, hoặc từ chối → Rejected. Luôn chờ store nhận duyệt, kể cả người tạo có quyền store nhận (AM / OM / Admin tự duyệt ở trang Phê duyệt). Engine chỉ dùng Active
     (`INACTIVE_SECONDMENT` có pending); Pending không làm lịch "cũ". Log ai gửi / duyệt / lý do: `sched.secondment_decision`.
   * Sửa ca tay: user không có `Planning.Analysis.View` (SM) lưu mà TCPH tuần sau sửa ngoài band (target × [0.95, 1.05]) và xa target
     hơn trước → không ghi, tạo `sched.schedule_edit_request` (Pending; yêu cầu mới cùng tuần thay yêu cầu cũ = Superseded). AM / OM
@@ -101,20 +106,24 @@ User: Thanh (OPS, Phúc Long). Trả lời bằng tiếng Việt, giữ thuật 
 
 ## Commands (từ gốc repo, PowerShell)
 - Python: `.venv\Scripts\python` (3.13). Cài: `.venv\Scripts\python -m pip install -e auto_scheduling -e services/api`
-- DB: `.env` trỏ **10.235.64.126** (`AutoScheduling`, từ 30/11; .125 cũ không dùng nữa). Migrate: `.venv\Scripts\python -m alembic -c db/alembic.ini upgrade head` (head 0020; DB dùng chung còn ở 0018 tới khi deploy)
+- DB: `.env` trỏ **10.235.64.126** (`AutoScheduling`, từ 30/11; .125 cũ không dùng nữa). Migrate: `.venv\Scripts\python -m alembic -c db/alembic.ini upgrade head` (head 0022)
 - Back-test (A lịch SM / A2 chấm công / B engine + forecast / C engine + TC thực tế, xem `auto_scheduling/BACKTEST.md`):
   `load-actuals --tc … --file2 … --attendance …` → `sched.actual_tc_hourly` / `sched.actual_roster`; `backtest --stores … --weeks 2026-10-26:2026-11-23`
   → `reports/backtest_*.xlsx` (engine chạy trong bộ nhớ, không ghi Schedule*); `backtest-template` = file mẫu điền TC thực tế.
-- Doanh thu thực tế (chart sales tuần): Databricks `plh_bill_detail_vw` (net_sale_amount, gồm VAT, trừ đơn trả hàng) → CSV
-  (`load-sales --print-query --stores … --from … --to …` in câu SQL; file ở `auto_scheduling/reports/sales`, không commit)
-  → `load-sales --file …` → `sched.actual_sales_daily` (migration 0016). Tạm thời; sau sẽ đọc view aggregate trên Databricks.
+- TC thực tế theo giờ + doanh thu theo ngày (07/12): query thẳng Databricks `plh_bill_detail_vw` (TC = bill bán khác nhau, mọi kênh;
+  sales = net_sale_amount gồm VAT, trừ đơn trả hàng), không qua CSV: `sync-actuals` (`actuals_sync.py`, databricks-sdk Statement
+  Execution) → `sched.actual_tc_hourly` / `sched.actual_sales_daily`; mặc định mọi store đang hoạt động, từ ngày đã nạp − 3 ngày tới D-1
+  (không lấy hôm nay); exit 2 = chưa có D-1, 3 = lỗi Databricks. Auth: `SCHED_DATABRICKS_PROFILE` (hoặc `DATABRICKS_HOST` + `DATABRICKS_TOKEN`),
+  warehouse `SCHED_DATABRICKS_WAREHOUSE_ID` / `DATABRICKS_WAREHOUSE_ID`. Chạy hằng ngày 07:00 + 12:00: `scripts
+egister-actuals-sync.ps1`
+  (log `auto_scheduling/reports/sync`). `load-sales --file` / `load-actuals --tc` chỉ còn để dự phòng. Chi tiết: `auto_scheduling/ACTUALS_SYNC.md`.
 - Chấm công HR (COL + back-test A2): SharePoint Tài chính `BI01- Finance/Data/Labor/HR_Bang cham cong/<năm>` đồng bộ OneDrive về máy
   ("Thêm lối tắt vào Tệp của tôi"), rồi `sync-attendance --load --stores …` (bản sao ở `auto_scheduling/reports/attendance`, không commit)
   → `labor-rates --sap-file …` (COL = đơn giá giờ chung × giờ công, migration 0014).
 - Nạp input: `cd auto_scheduling; ..\.venv\Scripts\python -m auto_scheduling load-inputs --stores 2189,2030 --week 2026-11-16 --tcph 2189=5.75,2184=6.08,2030=5.64`
 - Chạy engine → DB: `..\.venv\Scripts\python -m auto_scheduling run --stores 2189,2184,2030 --week 2026-11-09`
 - .NET SDK 10: `$env:USERPROFILE\.dotnet\dotnet.exe` (cài user-local, không có trong PATH). Build: `& "$env:USERPROFILE\.dotnet\dotnet.exe" build apps/api/WorkforcePlanning.Api.csproj`
-- Deploy .NET (IIS): DB đích phải ở Alembic head (0020) trước; `Scheduling:EngineRoot` = thư mục chứa
+- Deploy .NET (IIS): DB đích phải ở Alembic head (0022) trước; `Scheduling:EngineRoot` = thư mục chứa
   `auto_scheduling/auto_scheduling/service.py` (bản publish không có engine), `Scheduling:PythonExecutable` = python đã cài
   `auto_scheduling` deps; app pool phải đăng nhập được DB (engine dùng cùng connection string). Python không chạy được → run "failed" kèm lý do.
 - Web .NET: `cd apps/web; npm ci; npm run build` (ra `apps/api/wwwroot`, commit cùng code). Dev: `npm run dev`.

@@ -23,6 +23,8 @@ type Props = {
   closing?: string | null
   presets: { start: string; end: string; n: number }[]
   canEdit: boolean
+  /** the week shows "Lịch cũ": editing waits for "Cập nhật lịch" (not a permission problem) */
+  stale?: boolean
   /** keep the change as a draft (not saved to the DB yet) */
   onDraft: (req: ShiftEditRequest) => void
   /** drop the draft of this cell (back to the saved shift) */
@@ -61,7 +63,7 @@ function hints(t: T, row: BoardRow, s: string | null, e: string | null, hours: n
   return out
 }
 
-export function ShiftEditModal({ open, onClose, row, date, weekday, opening, closing, presets, canEdit, onDraft, onDiscard, hasDraft,
+export function ShiftEditModal({ open, onClose, row, date, weekday, opening, closing, presets, canEdit, stale, onDraft, onDiscard, hasDraft,
   lockedReason }: Props) {
   const { t } = useI18n()
   const day: RosterDay | undefined = row && date ? row.days[date] : undefined
@@ -141,7 +143,8 @@ export function ShiftEditModal({ open, onClose, row, date, weekday, opening, clo
           )}
         </div>
         {locked && <Alert type="info" showIcon message={t(locked)} />}
-        {!canEdit && <Alert type="warning" showIcon message={t('Tài khoản chưa có quyền sửa lịch (Action.Publish.Schedule).')} />}
+        {!canEdit && stale && <Alert type="warning" showIcon message={t('Lịch cũ: bấm "Cập nhật lịch" trên trang trước, rồi mới sửa ca.')} />}
+        {!canEdit && !stale && <Alert type="warning" showIcon message={t('Tài khoản chưa có quyền sửa lịch (Action.Publish.Schedule).')} />}
         {!locked && (
           <>
             <div className="rb-edit-times">

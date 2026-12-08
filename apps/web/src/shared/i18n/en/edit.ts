@@ -22,6 +22,7 @@ export const EDIT: Record<string, string> = {
   'Đang sửa (chưa lưu)': 'Editing (not saved)',
   'Hiện tại': 'Current',
   'Tài khoản chưa có quyền sửa lịch (Action.Publish.Schedule).': 'Your account cannot edit schedules (Action.Publish.Schedule).',
+  'Lịch cũ: bấm "Cập nhật lịch" trên trang trước, rồi mới sửa ca.': 'Outdated schedule: click "Cập nhật lịch" (Update schedule) on the page first, then edit shifts.',
   'Bắt đầu': 'Start',
   'Kết thúc': 'End',
   'ca phải 1–12h': 'shift must be 1–12h',
@@ -131,14 +132,16 @@ export const EDIT: Record<string, string> = {
     'Profile / skill / busy time edits apply to the next "Regenerate schedule"; the current schedule does not change.',
   // "Cập nhật lịch"
   'Cập nhật lịch': 'Update schedule',
-  'Lịch cũ, cần cập nhật: lịch bận / đi hỗ trợ của tuần đã đổi sau khi tạo lịch.':
-    'Outdated schedule, update needed: busy times / support assignments of this week changed after the schedule was created.',
+  'Lịch cũ, cần cập nhật: lịch không còn khớp lịch bận / đi hỗ trợ / nhân viên.':
+    'Outdated schedule, update needed: it no longer matches busy times / support assignments / employees.',
   'Lịch bận / đi hỗ trợ / nhân viên đổi sau khi tạo lịch: giữ các ca đã sửa tay và những ngày không bị ảnh hưởng, chỉ xếp lại ngày có thay đổi (từ hôm nay)':
     'Busy times / support / employees changed after the schedule was created: keeps manual shifts and unaffected days, re-plans only the changed days (from today)',
   'Lưu hoặc xóa {n} ca sửa tạm trước khi cập nhật lịch.': 'Save or discard the {n} draft shift edits before updating the schedule.',
-  'Giữ các ca đã sửa tay, OFF tuần của FT và những ngày không bị ảnh hưởng; chỉ xếp lại ngày có thay đổi lịch bận / đi hỗ trợ / nhân viên, từ hôm nay trở đi.':
-    'Keeps manual shifts, FT weekly days off and unaffected days; re-plans only days with busy time / support / employee changes, from today on.',
+  'Giữ các ca đã sửa tay, OFF tuần của FT và những ngày không bị ảnh hưởng; chỉ xếp lại ngày có thay đổi lịch bận / đi hỗ trợ / nhân viên, từ hôm nay trở đi. Nhân viên mới được xếp từ ngày mai (không có OFF tuần trong tuần vào làm).':
+    'Keeps manual shifts, FT weekly days off and unaffected days; re-plans only days with busy time / support / employee changes, from today on. A new employee is scheduled from tomorrow (no weekly day off in the week they start).',
   'Đang tính các ca cần thay đổi…': 'Working out the shifts to change…',
+  'Xác nhận lịch đã khớp': 'Confirm the schedule is up to date',
+  '{n} thay đổi': '{n} changes',
   'Không cập nhật được lịch': 'Could not update the schedule',
   'Không có ca nào cần thay đổi': 'No shift needs to change',
   'Cập nhật tạo ra {e} lỗi và {w} cảnh báo mới': 'The update creates {e} new errors and {w} new warnings',

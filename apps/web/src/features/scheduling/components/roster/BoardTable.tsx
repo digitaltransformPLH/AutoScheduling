@@ -56,6 +56,7 @@ const OFF_LABEL: Record<string, string> = {
   'OFF tuần': 'OFF',
   'OFF do đã đủ người': 'Đủ người',
   'Store đóng cửa': 'Đóng cửa',
+  'Chưa vào làm': 'Chưa vào làm',
 }
 
 function Change({ v }: { v: number | null }) {

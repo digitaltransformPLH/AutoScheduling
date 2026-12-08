@@ -60,6 +60,8 @@ def validate_roster(r: Roster, codes: ShiftCodeTable, cfg: Config, issues: Issue
             forced = r.forced_off.get(eid, set())
             if len(forced) > 1:
                 continue                                       # H15 already logged by the optimizer
+            if r.not_started.get(eid):
+                continue                                       # started mid-week: the days before count as the weekly OFF
             worked = {d for (e, d) in r.shifts if e == eid}
             # AL and secondment days count as working days (never the weekly OFF)
             al = set(r.al.get(eid, set())) | set(r.away.get(eid, {}))

@@ -86,8 +86,8 @@ public interface IEmployeeSecondmentService
         IReadOnlyCollection<string>? accessiblePlantCodes,
         CancellationToken cancellationToken = default);
     Task<EmployeeSecondmentListItemDto?> GetAsync(int id, CancellationToken cancellationToken = default);
-    /// <summary>autoApprove = the creator also manages the receiving store (Active at once); else Pending until the
-    /// receiving store approves.</summary>
+    /// <summary>autoApprove = Active at once (the API always passes false since 07-Dec: Pending until the
+    /// receiving store approves).</summary>
     Task<EmployeeSecondmentListItemDto> CreateAsync(
         int employeeId,
         CreateEmployeeSecondmentRequest request,

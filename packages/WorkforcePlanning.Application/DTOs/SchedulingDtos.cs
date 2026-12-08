@@ -72,6 +72,8 @@ public class ScheduleWeekDto
     /// <summary>A secondment of this store-week changed after the roster was made: re-run needed.</summary>
     public bool IsStale { get; set; }
     public string? StaleChangedAt { get; set; }
+    /// <summary>Why the schedule is stale (sched.vw_schedule_stale_detail): "Nguyễn A · Lịch bận 09/12: bận 07:00–12:00", newest first.</summary>
+    public List<string> StaleReasons { get; set; } = new();
     /// <summary>Estimated labor cost (VND) from SAP monthly averages: FT/manager per day worked + PT hours x rate; null = no rate.</summary>
     public double? EstLaborCost { get; set; }
     public double? EstFtCost { get; set; }

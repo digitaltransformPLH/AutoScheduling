@@ -26,7 +26,9 @@ SHIFT_ROLE_VI = {"OPEN": "Mở cửa", "CLOSE": "Đóng cửa", "MOD_FILL": "Qu�
 DAYTYPE_WORK, DAYTYPE_OFF, DAYTYPE_AL, DAYTYPE_NONE = "Làm", "OFF", "Nghỉ phép", "Không xếp ca"
 DAYTYPE_AWAY, DAYTYPE_HOME = "Đi hỗ trợ", "Ở store gốc"
 # why an employee has no shift [DECISION 30-Nov-2026]
-OFF_REASON_VI = {"BUSY": "OFF bận", "WEEKLY": "OFF tuần", "ENOUGH": "OFF do đã đủ người", "CLOSED": "Store đóng cửa"}
+OFF_REASON_VI = {"BUSY": "OFF bận", "WEEKLY": "OFF tuần", "ENOUGH": "OFF do đã đủ người", "CLOSED": "Store đóng cửa",
+                 "NOT_STARTED": "Chưa vào làm"}
+OFF_NOT_STARTED = OFF_REASON_VI["NOT_STARTED"]
 # issues that describe system data, not the roster: kept in validation_issues.csv only
 from ..validation.kpi import SYSTEM_DATA_CODES as HIDDEN_CODES  # noqa: E402
 

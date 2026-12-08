@@ -61,6 +61,8 @@ export type ScheduleWeek = {
   /** điều động của store-tuần đã đổi sau khi tạo lịch -> cần chạy lại */
   isStale?: boolean
   staleChangedAt?: string | null
+  /** lý do "Lịch cũ": "Nguyễn A · Lịch bận 09/12: bận 07:00–12:00" (mới nhất trước) */
+  staleReasons?: string[]
   /** chi phí nhân sự ước tính (VND, đơn giá bình quân SAP): FT/QL theo ngày đi làm + giờ PT x đơn giá; null = chưa có đơn giá */
   estLaborCost?: number | null
   estFtCost?: number | null

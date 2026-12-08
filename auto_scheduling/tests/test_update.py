@@ -2,6 +2,7 @@
 from dataclasses import replace
 from datetime import timedelta
 
+from auto_scheduling.edit import StoredDay
 from auto_scheduling.issues import IssueLog
 from auto_scheduling.output.db_writer import DAYTYPE_WORK, build_payload
 from auto_scheduling.pipeline import RunResult
@@ -73,3 +74,30 @@ def test_manual_shift_is_kept_and_past_days_are_frozen(cfg):
     sh = r.shift_of(eid, d)
     assert (sh.start_min, sh.end_min) == (x.start + 30, x.end + 30) and "MANUAL" in sh.tags
     assert (pe, pd_) not in dropped and all(c["workDate"] >= today.isoformat() for c in changes)
+
+
+def test_new_employee_starts_tomorrow_without_weekly_off(cfg):
+    """[DECISION 07-Dec-2026] An employee added mid-week (no stored row) is scheduled from the day after the update on:
+    'Chưa vào làm' up to today, and an FT / manager gets no weekly OFF this week."""
+    stored = _base(cfg)
+    ft = next(eid for eid, _ in sorted(stored) if eid.startswith("FT"))
+    pt = next(eid for eid, _ in sorted(stored) if eid.startswith("PT"))
+    stored = {k: v for k, v in stored.items() if k[0] not in (ft, pt)}             # both are new to this store-week
+    today = WEEK + timedelta(days=3)
+    r, _, changes = _repair(cfg, stored, today=today)
+    for eid in (ft, pt):
+        for d in r.dates:
+            if d <= today:
+                assert r.shift_of(eid, d) is None and r.off_reason(eid, d) == "NOT_STARTED"
+    assert all(c["workDate"] > today.isoformat() for c in changes if c["employeeId"] in (ft, pt))
+    later = [d for d in r.open_dates if d > today]
+    assert all(r.shift_of(ft, d) is not None for d in later)                      # no weekly OFF for the new FT
+    assert not r.off.get(ft)
+    # a second update keeps the 'Chưa vào làm' days even though the employee is now in the stored roster
+    again = dict(stored)
+    for d in r.dates:
+        sh = r.shift_of(ft, d)
+        again[(ft, d)] = (StoredDay(DAYTYPE_WORK, sh.start_min, sh.end_min, None, None, None, False, None, None, "FT")
+                          if sh else StoredDay("Không xếp ca", None, None, None, "Chưa vào làm", None, False, None, None, "FT"))
+    r2, *_ = repair_roster(_res(cfg), again, cfg, today + timedelta(days=1))
+    assert all(r2.off_reason(ft, d) == "NOT_STARTED" for d in r.dates if d <= today)

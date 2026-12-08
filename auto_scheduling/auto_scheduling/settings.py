@@ -26,6 +26,8 @@ class Settings(BaseSettings):
     allow_past_weeks: bool = False               # True = back-test / demo: past weeks can be scheduled, File 2 marked back-test
     default_availability_week: str | None = None  # YYYY-MM-DD; busy data of this week is reused (back-test)
     attendance_dir: Path | None = None           # synced SharePoint folder of the HR attendance files (sync-attendance)
+    databricks_profile: str | None = None        # ~/.databrickscfg profile for sync-actuals (else DATABRICKS_HOST/TOKEN)
+    databricks_warehouse_id: str | None = None   # SQL warehouse for sync-actuals (else DATABRICKS_WAREHOUSE_ID / first one)
 
     @property
     def back_test(self) -> bool:

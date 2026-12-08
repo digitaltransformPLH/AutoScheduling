@@ -109,6 +109,8 @@ def roster_grid(r: Roster, cfg: Config) -> pd.DataFrame:
                 row[key] = f"HT {r.away[eid][d]}"           # hỗ trợ store khác
             elif d in r.not_here.get(eid, ()):
                 row[key] = "·"                               # nhân viên mượn: ngày ở store gốc
+            elif d in r.not_started.get(eid, ()):
+                row[key] = "Chưa vào"                        # nhân viên mới: chưa vào làm
             elif d not in r.open_dates or d in r.off.get(eid, ()):
                 row[key] = "OFF"
             else:

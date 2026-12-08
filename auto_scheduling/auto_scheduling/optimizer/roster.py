@@ -71,6 +71,8 @@ class Roster:
         self.busy: dict[tuple[str, int], list[BusyBlock]] = defaultdict(list)
         self.away: dict[str, dict[date, str]] = defaultdict(dict)      # secondment out: date -> receiving store
         self.not_here: dict[str, set[date]] = defaultdict(set)         # borrowed employee: dates at the home store
+        # new employee added mid-week ("Cập nhật lịch"): days up to the update day, before they start [DECISION 07-Dec-2026]
+        self.not_started: dict[str, set[date]] = defaultdict(set)
         for b in busy:
             if b.away_to:
                 for d in self.dates:
@@ -113,7 +115,8 @@ class Roster:
         return h
 
     def unavailable_all_day(self, emp_id: str, d: date) -> bool:
-        return d in self.al.get(emp_id, ()) or d in self.away.get(emp_id, {}) or d in self.not_here.get(emp_id, ())
+        return (d in self.al.get(emp_id, ()) or d in self.away.get(emp_id, {}) or d in self.not_here.get(emp_id, ())
+                or d in self.not_started.get(emp_id, ()))
 
     def days_worked(self, emp_id: str) -> int:
         return sum(1 for (e, _), s in self.shifts.items() if e == emp_id and not s.is_paid_leave)
@@ -171,8 +174,12 @@ class Roster:
     def off_reason(self, emp_id: str, d: date) -> str | None:
         """Why an employee has no shift on d (None when there is a shift / AL / secondment day):
         BUSY = registered busy, WEEKLY = the weekly OFF of FT / managers, ENOUGH = free but not needed,
-        CLOSED = store closed that day."""
-        if (emp_id, d) in self.shifts or self.unavailable_all_day(emp_id, d):
+        CLOSED = store closed that day, NOT_STARTED = new employee who has not started yet."""
+        if (emp_id, d) in self.shifts:
+            return None
+        if d in self.not_started.get(emp_id, ()):
+            return "NOT_STARTED"
+        if self.unavailable_all_day(emp_id, d):
             return None
         if d not in self.open_dates:
             return "CLOSED"

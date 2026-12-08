@@ -311,6 +311,38 @@ def _cmd_backtest_template(args) -> int:
     return 0
 
 
+def _cmd_sync_actuals(args) -> int:
+    """TC thực tế theo giờ + doanh thu theo ngày lấy thẳng từ Databricks (không qua CSV) tới D-1 [07-Dec-2026].
+    Exit 2 khi ngày cuối (D-1) chưa có dữ liệu cho store nào (Task Scheduler chạy lại lúc 12:00), 3 khi lỗi Databricks."""
+    import getpass
+
+    from databricks.sdk.errors import DatabricksError
+
+    from .actuals_sync import sync_actuals
+    from .db import get_engine
+
+    stores = [s.strip() for s in args.stores.split(",") if s.strip()] if args.stores else None
+    try:
+        res = sync_actuals(get_engine(), args.user or getpass.getuser(), stores=stores,
+                           date_from=to_date(args.date_from) if args.date_from else None,
+                           date_to=to_date(args.date_to) if args.date_to else None,
+                           overlap_days=args.overlap, dry_run=args.dry_run)
+    except (DatabricksError, ValueError, RuntimeError, TimeoutError) as e:
+        print(f"Không lấy được dữ liệu từ Databricks: {str(e).split('. Config:')[0]}")
+        print("Kiểm tra token / profile (SCHED_DATABRICKS_PROFILE hoặc DATABRICKS_HOST + DATABRICKS_TOKEN) và quyền đọc "
+              "udp_sharing_data.wcm_to_plh_fin.plh_bill_detail_vw")
+        return 3
+    print(("[thử] " if res.dry_run else "") + f"{res.date_from:%d/%m/%Y}–{res.date_to:%d/%m/%Y} · {res.stores} store · "
+          f"TC {res.tc_rows} dòng giờ · doanh thu {res.sales_rows} store-ngày")
+    if res.missing_last_day:
+        n = len(res.missing_last_day)
+        print(f"Chưa có bill ngày {res.date_to:%d/%m} cho {n} store (đóng cửa hoặc dữ liệu về trễ): "
+              + ", ".join(res.missing_last_day[:20]) + (" …" if n > 20 else ""))
+        if n == res.stores:
+            return 2
+    return 0
+
+
 def _cmd_load_sales(args) -> int:
     """Doanh thu thực tế theo ngày (CSV từ Databricks plh_bill_detail_vw) -> sched.actual_sales_daily."""
     import getpass
@@ -680,7 +712,7 @@ def main(argv: list[str] | None = None) -> int:
     la.add_argument("--dry-run", action="store_true", help="chỉ đọc và in, không ghi DB")
     la.set_defaults(func=_cmd_load_attendance)
 
-    ls = sub.add_parser("load-sales", help="doanh thu thực tế theo ngày (CSV từ Databricks plh_bill_detail_vw) -> sched.actual_sales_daily")
+    ls = sub.add_parser("load-sales", help="(dự phòng) doanh thu thực tế từ CSV; bình thường dùng sync-actuals -> sched.actual_sales_daily")
     ls.add_argument("--file", nargs="+", default=None, help="CSV store_id,calday,bills,net_sales,net_sales_excl_vat (glob được)")
     ls.add_argument("--print-query", action="store_true", help="in câu SQL Databricks để xuất CSV (cần --stores --from --to)")
     ls.add_argument("--stores", default=None, help="vd 2189,2184,2030 (cho --print-query)")
@@ -689,6 +721,16 @@ def main(argv: list[str] | None = None) -> int:
     ls.add_argument("--user", default=None, help="LoadedBy (email)")
     ls.add_argument("--dry-run", action="store_true", help="chỉ đọc và in, không ghi DB")
     ls.set_defaults(func=_cmd_load_sales)
+
+    sy = sub.add_parser("sync-actuals", help="TC thực tế theo giờ + doanh thu theo ngày lấy thẳng từ Databricks tới D-1 "
+                                             "-> sched.actual_tc_hourly / sched.actual_sales_daily (chạy hằng ngày)")
+    sy.add_argument("--stores", default=None, help="mặc định: tất cả store đang hoạt động")
+    sy.add_argument("--from", dest="date_from", default=None, help="mặc định: ngày đã nạp gần nhất − --overlap")
+    sy.add_argument("--to", dest="date_to", default=None, help="mặc định: hôm qua (D-1, giờ VN); không bao giờ lấy hôm nay")
+    sy.add_argument("--overlap", type=int, default=3, help="lấy lại N ngày trước ngày đã nạp (bill về trễ), mặc định 3")
+    sy.add_argument("--user", default=None, help="LoadedBy (email)")
+    sy.add_argument("--dry-run", action="store_true", help="chỉ query Databricks và in, không ghi DB")
+    sy.set_defaults(func=_cmd_sync_actuals)
 
     we = sub.add_parser("weather", help="thời tiết theo ngày (Open-Meteo) cho tỉnh/thành của các store -> sched.weather_daily")
     we.add_argument("--stores", default=None, help="mặc định: store đã/đang xếp lịch được")

@@ -262,7 +262,7 @@ export function RosterPage() {
         <div className="card"><Empty description={t('Chưa có lịch cho store-tuần này')} /></div>
       ) : (
         <>
-          <BoardSummary week={w} days={ov.data.days} board={board.data?.days ?? []} hourly={ov.data.hourly} />
+          <BoardSummary week={w} days={ov.data.days} board={board.data?.days ?? []} hourly={ov.data.hourly} rows={view.rows} />
 
           {pending && (
             <Alert type="warning" showIcon style={{ marginBottom: 10 }}
@@ -273,7 +273,12 @@ export function RosterPage() {
           )}
           <div className={`rb-banner ${w.isStale ? 'warn' : 'plain'}`}>
             {w.isStale && <WarningOutlined />}
-            {w.isStale && <span>{t('Lịch cũ, cần cập nhật: lịch bận / đi hỗ trợ của tuần đã đổi sau khi tạo lịch.')}</span>}
+            {w.isStale && <span>{t('Lịch cũ, cần cập nhật: lịch không còn khớp lịch bận / đi hỗ trợ / nhân viên.')}</span>}
+            {w.isStale && !!w.staleReasons?.length && (
+              <Tooltip title={<ul className="rb-stale-list">{w.staleReasons.map((x) => <li key={x}>{x}</li>)}</ul>}>
+                <span className="rb-stale-why">{t('{n} thay đổi', { n: w.staleReasons.length })}: {w.staleReasons[0]}{w.staleReasons.length > 1 ? ' …' : ''}</span>
+              </Tooltip>
+            )}
             {w.isStale && canUpdate && (
               <Button size="small" type="primary" icon={<SyncOutlined />} onClick={openUpdate}>{t('Cập nhật lịch')}</Button>
             )}
@@ -339,7 +344,7 @@ export function RosterPage() {
           <ShiftEditModal open={!!editTarget} onClose={() => setEditTarget(null)}
             row={view.rows.find((r) => r.id === editTarget?.id) ?? null} date={editTarget?.date ?? null}
             weekday={editTarget ? view.weekdays[editTarget.date] : undefined} opening={w.openingTime} closing={w.closingTime}
-            presets={view.presets} canEdit={canEditShift && !w.isStale} onDraft={putDraft}
+            presets={view.presets} canEdit={canEditShift && !w.isStale} stale={canEditShift && !!w.isStale} onDraft={putDraft}
             onDiscard={() => editTarget && dropDraft(editTarget.id, editTarget.date)}
             hasDraft={!!editTarget && drafts.has(draftKey(editTarget.id, editTarget.date))}
             lockedReason={editTarget && editTarget.date < today
@@ -349,7 +354,7 @@ export function RosterPage() {
             <ReportsModal open tab={report} onTab={setReport} onClose={() => setReport(null)} store={store!} ov={ov.data} />
           )}
 
-          <UpdateScheduleModal open={updateOpen} onClose={() => setUpdateOpen(false)} weekdays={view.weekdays}
+          <UpdateScheduleModal open={updateOpen} onClose={() => setUpdateOpen(false)} weekdays={view.weekdays} stale={!!w.isStale}
             checking={updater.isPending && !updater.data} saving={updater.isPending && !!updater.data}
             result={updater.data ?? null} error={updater.error ? (updater.error as Error).message : null}
             onSave={() => updater.mutate(false, {

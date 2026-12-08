@@ -152,6 +152,8 @@ table.kt td:first-child { background: var(--warm); font-weight: 700; }
 .rb-banner { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; background: var(--tint-green); border-left: 4px solid var(--brand);
   border-radius: 8px; padding: 8px 12px; margin-bottom: 10px; font-size: 12.5px; color: var(--dark); font-weight: 600; }
 .rb-banner.warn { background: #FFF3D6; border-left-color: #7A5306; color: #7A5306; }
+.rb-stale-why { font-size: 12px; text-decoration: underline dotted; cursor: help; max-width: 520px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rb-stale-list { margin: 0; padding-left: 16px; }
 .rb-legend { margin-left: auto; display: flex; gap: 6px; align-items: center; flex-wrap: wrap; font-size: 11px; color: var(--muted); }
 
 .rb-card { padding: 0 !important; overflow: hidden; }
@@ -239,11 +241,11 @@ td.rb-cell.today { background: #F7FAEF; }
 .rb-off { color: #9c9c9c; font-weight: 700; font-size: 11px; }
 .rb-off.busy { color: #A0522D; }
 
-.rb-summary { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 10px; margin: 12px 0; }
+.rb-summary { display: grid; grid-template-columns: repeat(10, minmax(0, 1fr)); gap: 10px; margin: 12px 0; }
 .rb-sum { background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; cursor: help; }
 .rb-sum label { display: block; font-size: 10.5px; font-weight: 800; letter-spacing: .5px; text-transform: uppercase; color: var(--muted); cursor: help; }
 .rb-sum b { font-size: 20px; font-weight: 800; color: var(--brand); }
-@media (max-width: 1200px) { .rb-summary { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+@media (max-width: 1400px) { .rb-summary { grid-template-columns: repeat(5, minmax(0, 1fr)); } }
 @media (max-width: 640px) { .rb-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); } .rb-legend { margin-left: 0; } }
 
 .rb-hourly { margin-top: 14px; }

@@ -36,7 +36,16 @@ from .edit import (
 from .issues import CRITICAL, IssueLog
 from .optimizer.greedy import GreedyScheduler
 from .optimizer.preflight import build_templates
-from .output.db_writer import DAYTYPE_AL, DAYTYPE_AWAY, DAYTYPE_HOME, DAYTYPE_OFF, DAYTYPE_WORK, build_payload, write_payload
+from .output.db_writer import (
+    DAYTYPE_AL,
+    DAYTYPE_AWAY,
+    DAYTYPE_HOME,
+    DAYTYPE_OFF,
+    DAYTYPE_WORK,
+    OFF_NOT_STARTED,
+    build_payload,
+    write_payload,
+)
 from .pipeline import RunResult, SqlSource, evaluate_roster, prepare_store_week
 from .settings import get_settings
 from .timeutil import fmt_hhmm
@@ -70,7 +79,8 @@ def repair_roster(res: RunResult, stored: dict[tuple[str, date], StoredDay], cfg
     """Stored roster + current inputs -> (roster, dropped {(eid, d): reason}, gone [(eid, d, StoredDay)], affected days).
 
     A day is affected (from today on) when a stored shift no longer fits, an employee left, a leave / secondment day of
-    the stored roster no longer matches the inputs, or a new employee can work that day. Affected days are re-planned by
+    the stored roster no longer matches the inputs, or a new employee can work that day (a new employee starts the day
+    after the update, no weekly OFF this week [DECISION 07-Dec-2026]). Affected days are re-planned by
     the greedy steps around the shifts the SM edited by hand (kept, locked) and the weekly OFF of FT / managers; every
     other day keeps its stored shifts (locked)."""
     swi = res.swi
@@ -82,6 +92,12 @@ def repair_roster(res: RunResult, stored: dict[tuple[str, date], StoredDay], cfg
     affected: set[date] = set()
     seen = {eid for eid, _ in stored if eid in r.emps}
     items = sorted(stored.items(), key=lambda kv: (kv[0][1], kv[0][0]))
+    for (eid, d), x in items:                         # "Chưa vào làm" days of an earlier update stay so
+        if eid in r.emps and x.off_reason == OFF_NOT_STARTED and not _span(x):
+            r.not_started[eid].add(d)
+    for emp in r.emps.values():                       # new employee: scheduled from tomorrow on
+        if emp.employee_id not in seen and not emp.is_borrowed:
+            r.not_started[emp.employee_id].update(d for d in r.dates if d <= today)
 
     # 1) what no longer fits -> affected days
     for (eid, d), x in items:
@@ -119,14 +135,7 @@ def repair_roster(res: RunResult, stored: dict[tuple[str, date], StoredDay], cfg
         elif x.day_type == DAYTYPE_OFF and (d < today or x.is_manual or emp.is_fixed or d not in affected):
             r.off[eid].add(d)
 
-    # FT / manager new to this store-week (no stored row): one weekly OFF on the affected day with the lowest demand
-    if len(r.open_dates) == 7:
-        for emp in r.emps.values():
-            if emp.employee_id in seen or not emp.is_fixed or emp.is_borrowed:
-                continue
-            free = [d for d in sorted(affected) if not r.unavailable_all_day(emp.employee_id, d)]
-            if free:
-                r.off[emp.employee_id].add(min(free, key=lambda d: (g.demand[d].adtc, d)))
+    # FT / manager new to this store-week: no weekly OFF, the days before they started count as it [DECISION 07-Dec-2026]
 
     # NSO / Training PT: only the ones whose shifts were re-planned (else step 13 tops every one up to 20h again)
     replanned = {eid for (eid, d), x in items if d in affected and _span(x)}

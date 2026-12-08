@@ -134,7 +134,22 @@ public class SchedulingReadService : ISchedulingReadService
             WeekSelect + " WHERE w.StoreCode = @s AND w.WeekStart = @w",
             new { s = storeCode, w = weekStart.ToDateTime(TimeOnly.MinValue) },
             cancellationToken: cancellationToken));
-        return row is null ? null : WithBand(MapScheduleWeek(row));
+        if (row is null) return null;
+        ScheduleWeekDto week = WithBand(MapScheduleWeek(row));
+        if (week.IsStale)
+        {
+            // the reasons behind "Lịch cũ, cần cập nhật" (migration 0021)
+            var reasons = await conn.QueryAsync<(string? EmployeeName, string Detail)>(new CommandDefinition(
+                "SELECT TOP 20 EmployeeName, Detail FROM sched.vw_schedule_stale_detail "
+                + "WHERE StoreCode = @s AND WeekStart = @w ORDER BY ChangedAt DESC",
+                new { s = storeCode, w = weekStart.ToDateTime(TimeOnly.MinValue) },
+                cancellationToken: cancellationToken));
+            week.StaleReasons = reasons
+                .Select(x => string.IsNullOrWhiteSpace(x.EmployeeName) ? x.Detail : $"{x.EmployeeName} · {x.Detail}")
+                .Distinct()
+                .ToList();
+        }
+        return week;
     }
 
     public async Task<OverviewDto> GetOverviewAsync(

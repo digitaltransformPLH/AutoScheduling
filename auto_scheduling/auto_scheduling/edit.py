@@ -26,6 +26,7 @@ from .output.db_writer import (
     DAYTYPE_HOME,
     DAYTYPE_OFF,
     DAYTYPE_WORK,
+    OFF_NOT_STARTED,
     SHIFT_ROLE_VI,
     WEEKDAY_VI,
     build_payload,
@@ -117,6 +118,8 @@ def rebuild_roster(res: RunResult, stored: dict[tuple[str, date], StoredDay], cf
             continue
         if x.day_type == DAYTYPE_WORK and x.start is not None and x.end is not None and not r.unavailable_all_day(eid, d):
             r.add(eid, d, x.start, x.end if x.end > x.start else x.end + 24 * 60, _tags(x.role) | ({"MANUAL"} if x.is_manual else set()))
+        elif x.off_reason == OFF_NOT_STARTED:      # new employee, before the start day: stays so
+            r.not_started[eid].add(d)
         elif x.day_type == DAYTYPE_OFF:            # weekly OFF, busy, enough staff, manual: all stay OFF
             r.off[eid].add(d)
     # leave / secondment days of the stored roster must still match the inputs (else the roster is out of date)
@@ -335,6 +338,7 @@ def apply_one(r: Roster, stored: dict, x: ShiftEdit, next_monday_start: int | No
         raise EditError(f"{at}: nhân viên đi hỗ trợ store {r.away[x.employee_id][d]} (sửa ở màn Secondment)")
     if d in r.not_here.get(x.employee_id, ()):
         raise EditError(f"{at}: nhân viên làm ở store gốc {emp.home_store} ngày này")
+    r.not_started[x.employee_id].discard(d)    # the SM decides that day by hand
     if x.action == "off":
         r.remove(x.employee_id, d)
         r.off[x.employee_id].add(d)
