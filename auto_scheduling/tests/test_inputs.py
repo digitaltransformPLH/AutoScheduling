@@ -1,13 +1,11 @@
 """P0: input contracts + validation (SPEC Section 2) and shift codes (7.3)."""
 import pandas as pd
 import pytest
-
 from auto_scheduling.config import Config
 from auto_scheduling.inputs.loaders import classify_position, load_busy, load_employees, resolve_store
 from auto_scheduling.inputs.shift_codes import load_shift_codes, repair_code
 from auto_scheduling.issues import IssueLog
 from auto_scheduling.timeutil import parse_hhmm, parse_weekday
-
 from conftest import SHIFT_CODES_PATH
 
 

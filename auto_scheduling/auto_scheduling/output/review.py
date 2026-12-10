@@ -34,7 +34,7 @@ def write_review_workbook(path: Path, grid: pd.DataFrame, coverage: pd.DataFrame
         for c in piv.columns:
             txt[c] = [f"{int(s)}/{int(q)} M{int(m)}" for s, q, m in zip(sch[c], req[c], mod[c])]
         txt.columns = [f"{c:%a %d/%m}" for c in txt.columns]
-        txt.index = [f"{int(h):02d}:00" for h in txt.index]
+        txt.index = [f"{int(m) // 60:02d}:{int(m) % 60:02d}" for m in txt.index]     # 30-min slot start
         txt.to_excel(xw, sheet_name="Coverage")
         daily.to_excel(xw, sheet_name="Daily KPI", index=False)
         issues.to_excel(xw, sheet_name="Issues", index=False)

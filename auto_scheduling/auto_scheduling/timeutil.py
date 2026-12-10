@@ -49,6 +49,27 @@ def fmt_hhmm(minutes: int) -> str:
     return f"{m // 60:02d}:{m % 60:02d}"
 
 
+def slot_label(slot_min: int, slot_minutes: int = 30) -> str:
+    """Slot start minute -> 'HH:mm–HH:mm' (21:30 -> '21:30–22:00')."""
+    return f"{fmt_hhmm(slot_min)}–{fmt_hhmm(slot_min + slot_minutes)}"
+
+
+def slot_ranges(slots, slot_minutes: int = 30) -> str:
+    """[1260, 1290, 1380] -> '21:00–22:00, 23:00–23:30' (consecutive slots merged)."""
+    ss = sorted(int(s) for s in slots)
+    if not ss:
+        return ""
+    out, start, prev = [], ss[0], ss[0]
+    for s in ss[1:] + [None]:
+        if s is not None and s == prev + slot_minutes:
+            prev = s
+            continue
+        out.append(f"{fmt_hhmm(start)}–{fmt_hhmm(prev + slot_minutes)}")
+        if s is not None:
+            start = prev = s
+    return ", ".join(out)
+
+
 def floor_hour(minutes: int) -> int:
     return minutes // 60
 

@@ -13,7 +13,7 @@ from pathlib import Path
 import pandas as pd
 from sqlalchemy import Engine, text
 
-from .actuals import _bump, _now_vn
+from .actuals import _bump, _now_vn, _opt
 
 QUERY = """
 SELECT store_id,
@@ -64,10 +64,11 @@ def save_sales(engine: Engine, df: pd.DataFrame, file_name: str, user: str) -> i
     with engine.begin() as conn:
         conn.execute(text("DELETE FROM sched.actual_sales_daily WHERE StoreCode = :s AND BusinessDate = :d"),
                      [{"s": r.store_id, "d": r.date} for r in df.itertuples(index=False)])
-        conn.execute(text("INSERT INTO sched.actual_sales_daily (StoreCode, BusinessDate, Bills, NetSales, NetSalesExclVat, FileName, "
-                          "LoadedAt, LoadedBy) VALUES (:s, :d, :b, :n, :x, :f, :at, :u)"),
+        conn.execute(text("INSERT INTO sched.actual_sales_daily (StoreCode, BusinessDate, Bills, NetSales, NetSalesExclVat, Cups, Food, FileName, "
+                          "LoadedAt, LoadedBy) VALUES (:s, :d, :b, :n, :x, :c, :fo, :f, :at, :u)"),
                      [{"s": r.store_id, "d": r.date, "b": int(r.bills), "n": round(float(r.net_sales)),
                        "x": None if pd.isna(r.net_sales_excl_vat) else round(float(r.net_sales_excl_vat)),
+                       "c": _opt(getattr(r, "cups", None)), "fo": _opt(getattr(r, "food", None)),
                        "f": file_name[:260], "at": now, "u": user} for r in df.itertuples(index=False)])
         _bump(conn, user, f"actual_sales {len(df)} rows")
     return len(df)

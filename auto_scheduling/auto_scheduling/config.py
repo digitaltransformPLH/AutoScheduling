@@ -16,12 +16,18 @@ REPORTS_DIR = SERVICE_DIR / "reports"
 
 VALID_LABOR_GROUPS = ("Regular", "Training", "NSO")
 VALID_QUANTILES = ("tc_p50", "tc_p25", "tc_p75", "tc_p80", "tc_p90")
+VALID_DEMAND_METHODS = ("cpch", "tcph")
+
+# One internal slot grid for every demand method [DECISION 09-Dec-2026, spec 001]: slot key = start minute from 00:00
+# (420 = 07:00, 450 = 07:30). Every per-slot sum that means hours is multiplied by SLOT_H (people-hours).
+SLOT_MINUTES = 30
+SLOT_H = SLOT_MINUTES / 60
 
 
 @dataclass(frozen=True)
 class Config:
     # --- time model ---
-    slot_minutes: int = 60                      # [DECISION 11-Nov-2026] keep demo 60-min slots
+    slot_minutes: int = SLOT_MINUTES            # [DECISION 09-Dec-2026] 30-min grid (was 60, 11-Nov-2026); informational
     timezone: str = "Asia/Ho_Chi_Minh"
     setup_minutes: int = 30                     # [DECISION 05-Nov-2026] fixed for every store, not in dim_store
     clean_minutes: int = 30                     # 24h stores: 0 (SPEC 4.5)
@@ -53,11 +59,23 @@ class Config:
     # TCPH band = target x [1 - pct, 1 + pct], one value for the whole chain [DECISION 30-Nov-2026: +-5%];
     # the per-store dbo.ops_store_config.tcph_ceiling_mult is no longer used by the engine
     tcph_band_pct: float = 0.05
+    # CPCH target = cpch_base + (ISB_store - 1) * cpch_step, ISB 1..3 -> 8..10 [DECISION 10-Dec-2026, was step 1.5 -> 8..11].
+    # Band = target x [1 - pct, 1 + pct], same width as TCPH; .NET Scheduling:CpchBandPct must match (T-33).
+    cpch_base: float = 8.0
+    cpch_step: float = 1.0
+    cpch_band_pct: float = 0.05
+    cup_min_bills: int = 30                     # cell below this falls back inside the same store (R-09)
     max_manager_gap_fill_shifts: int = 2        # SPEC 4.4
 
     # --- optimizer ---
     tcph_priority: str = "band_first"           # [DECISION 12-Nov-2026]
+    # CPCH runs cover the demand first and may leave the CPCH band [DECISION 10-Dec-2026, Thanh]
+    cpch_priority: str = "coverage_first"
+    demand_window_min: int = 30          # 30 = each 30-min slot has its own need; 60 = both slots of an hour share the hour's need (experiment)
     forecast_quantile: str = "tc_p50"
+    # demand method of the run [DECISION 09-Dec-2026]: tcph = TC / tcph_target, cpch = cups / CPCH target (P3).
+    # The platform reads it from sched.demand_method_setting (service.resolve_demand_method); edits keep the stored one.
+    demand_method: str = "tcph"
 
     # --- planning window ---
     allow_past_weeks: bool = False              # True only for dev / back-test [DECISION 12-Nov-2026]

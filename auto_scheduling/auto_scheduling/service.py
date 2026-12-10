@@ -3,6 +3,10 @@
 Flow: sched.engine_run row (queued) -> running -> engine (SQL source) -> sched.Schedule* replaced -> done / failed.
 A run that is blocked by input errors still writes ScheduleWeeks (status "Không xếp được") + issues so the UI
 can show why.
+
+Demand method (spec 001 R-01, AC-01..AC-03): env SCHED_DEMAND_METHOD (set by the .NET app) > the latest row of
+sched.demand_method_setting > cpch; written to engine_run.DemandMethod. An invalid value, or a method this engine build
+cannot schedule with yet (cpch before phase P3), fails the run before anything is replaced.
 """
 from __future__ import annotations
 
@@ -13,8 +17,9 @@ from zoneinfo import ZoneInfo
 
 from sqlalchemy import Engine, text
 
-from .config import DEFAULT_CONFIG, Config
+from .config import DEFAULT_CONFIG, VALID_DEMAND_METHODS, Config
 from .db import get_engine
+from .inputs import demand_method as dm
 from .output.db_writer import ASSESSMENT_VI, write_run
 from .pipeline import SqlSource, run_store_week
 from .planning_window import server_today
@@ -46,8 +51,19 @@ def execute_run(run_id: int, store: str, week: date, availability_week: date | N
                 cfg: Config | None = None, engine: Engine | None = None) -> dict:
     """Run + store; never raises (failures are written to engine_run)."""
     engine = engine or get_engine()
-    cfg = cfg or DEFAULT_CONFIG.with_overrides(allow_past_weeks=get_settings().allow_past_weeks)   # SCHED_ALLOW_PAST_WEEKS
-    _update(engine, run_id, Status="running", StartedAt=_now())
+    settings = get_settings()
+    cfg = cfg or DEFAULT_CONFIG.with_overrides(allow_past_weeks=settings.allow_past_weeks)   # SCHED_ALLOW_PAST_WEEKS
+    raw, _ = dm.resolve(None, settings.demand_method, engine)
+    known = raw if raw in VALID_DEMAND_METHODS else None
+    _update(engine, run_id, Status="running", StartedAt=_now(), DemandMethod=known)
+    try:
+        method = dm.validate(raw)
+    except dm.DemandMethodError as exc:
+        # refused before running: the stored schedule of that week is kept (AC-03)
+        _update(engine, run_id, Status="failed", FinishedAt=_now(), Message=str(exc)[:2000])
+        return {"run_id": run_id, "status": "failed", "error": str(exc), "code": "DEMAND_METHOD_INVALID" if known is None
+                else "DEMAND_METHOD_NOT_READY", "demand_method": raw}
+    cfg = cfg.with_overrides(demand_method=method)
     if not cfg.allow_past_weeks and week <= monday_of(server_today(cfg)):
         # SPEC 8.4: refused before running, so the stored schedule of that week is kept (a blocked run used to replace it)
         first = monday_of(server_today(cfg)) + timedelta(days=7)
@@ -57,13 +73,18 @@ def execute_run(run_id: int, store: str, week: date, availability_week: date | N
         return {"run_id": run_id, "status": "failed", "error": msg, "code": "WEEK_NOT_IN_PLANNING_WINDOW"}
     try:
         res = run_store_week(store, week, cfg, SqlSource(availability_week=availability_week), write_outputs=False)
+        if any(i.code == "CUP_PER_TC_MISSING" for i in res.issues):
+            msg = "; ".join(i.message for i in res.issues if i.code == "CUP_PER_TC_MISSING")[:2000]
+            _update(engine, run_id, Status="failed", FinishedAt=_now(), Message=msg)
+            return {"run_id": run_id, "status": "failed", "error": msg, "code": "CUP_PER_TC_MISSING", "demand_method": method}
         replaced, counts = write_run(res, cfg, engine=engine, created_by=user, run_id=run_id)
         assessment = ASSESSMENT_VI.get(res.kpi.planning_status) if res.kpi else ASSESSMENT_VI["CRITICAL"]
         crit = sum(i.severity == "CRITICAL" for i in res.issues)
         msg = ("Không xếp được lịch: " + "; ".join(i.message for i in res.issues if i.severity == "CRITICAL")[:1500]) if res.blocked \
             else f"{counts['ScheduleRoster']} dòng roster, {crit} lỗi" + (" (thay lịch cũ)" if replaced else "")
         _update(engine, run_id, Status="done", FinishedAt=_now(), Assessment=assessment, Message=msg[:2000])
-        return {"run_id": run_id, "status": "done", "assessment": assessment, "blocked": res.blocked, "counts": counts}
+        return {"run_id": run_id, "status": "done", "assessment": assessment, "blocked": res.blocked, "counts": counts,
+                "demand_method": method}
     except Exception as exc:  # noqa: BLE001 - reported to the UI through engine_run
         _update(engine, run_id, Status="failed", FinishedAt=_now(), Message=f"{type(exc).__name__}: {exc}"[:2000])
         traceback.print_exc()

@@ -10,12 +10,16 @@ below the band and MOD, and `delta` drops a skill gain bought with a worse band 
 
 Daily terms are computed per date from a `DayState`; weekly terms (overtime, unused
 available staff) are added once by `week_score`.
+
+30-min grid [DECISION 09-Dec-2026, spec 001 R-17]: every per-slot sum is multiplied by SLOT_H, so the terms are in
+people-hours / hours as before (1 person missing for 1 hour = 1, not 2) and the weights keep their meaning.
 """
 from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import date
 
+from ..config import SLOT_H
 from .roster import DayDemand, DayState, Roster
 from .skill import SkillScorer
 
@@ -36,26 +40,27 @@ class DayScore:
     tcph: float | None
     tcph_out_of_band: float
     dist_center: float
-    manager_gap: int
-    staff_gap: int
-    peak_gap: int
-    evening_gap: int
-    overstaff: float
+    manager_gap: float          # hours without MOD
+    staff_gap: float            # people-hours below required
+    peak_gap: float
+    evening_gap: float
+    overstaff: float            # people-hours above labor_people
     open_gap: int
     close_gap: int
     imbalance: float
     short_pt: int
     total: float
-    excess: int = 0             # staff-hours above the required headcount
+    excess: float = 0.0         # people-hours above the required headcount
     skill: float = 0.0          # weighted skill term (already in total)
 
 
 def day_score(dem: DayDemand, st: DayState, store, w: dict[str, float], evening_from: int,
               skill: SkillScorer | None = None) -> DayScore:
     hours_tcph = st.hours_tcph
-    target, ceiling = store.tcph_floor, store.tcph_ceiling
+    target, ceiling = store.prod_floor, store.prod_ceiling
+    volume = dem.volume
     if hours_tcph > 0:
-        tcph = dem.adtc / hours_tcph
+        tcph = volume / hours_tcph
         out = max(0.0, target - tcph, tcph - ceiling)
         center = abs(tcph - (target + ceiling) / 2)
     else:
@@ -63,7 +68,7 @@ def day_score(dem: DayDemand, st: DayState, store, w: dict[str, float], evening_
     mg = sg = pg = eg = excess = 0
     over = 0.0
     m_req = m_cov = e_req = e_cov = 0
-    for h in dem.hours:
+    for h in dem.slots:
         req, lab = dem.required[h], dem.labor[h]
         sch = st.staff.get(h, 0)
         gap = max(0, req - sch)
@@ -81,6 +86,8 @@ def day_score(dem: DayDemand, st: DayState, store, w: dict[str, float], evening_
         over += max(0.0, sch - lab)
         if st.scheduled_manager(h) < 1:
             mg += 1
+    # slot counts -> people-hours / hours
+    sg, pg, eg, excess, mg, over = sg * SLOT_H, pg * SLOT_H, eg * SLOT_H, excess * SLOT_H, mg * SLOT_H, over * SLOT_H
     m_ratio = m_cov / m_req if m_req else 1.0
     e_ratio = e_cov / e_req if e_req else 1.0
     imbalance = max(0.0, (m_ratio - e_ratio - 0.05) * 100)
@@ -101,12 +108,16 @@ class Objective:
         self.demand = demand
         self.w = weights(priority)
         self.skill = skill
-        ops = roster.cal.operating_hours
-        self.evening_from = ops[len(ops) // 2] if ops else 12
+        ops = roster.cal.operating_slots
+        self.evening_from = ops[len(ops) // 2] if ops else 12 * 60
 
     def day(self, d: date, extra=None, without=None) -> DayScore:
-        return day_score(self.demand[d], self.r.day_state(d, extra, without), self.r.store, self.w, self.evening_from,
-                         self.skill)
+        st = self.r.day_state(d, extra, without)
+        if not extra and not without:                  # the roster's cached state of d: score memoised on it
+            if st.score is None or st.score[0] is not self:
+                st.score = (self, day_score(self.demand[d], st, self.r.store, self.w, self.evening_from, self.skill))
+            return st.score[1]
+        return day_score(self.demand[d], st, self.r.store, self.w, self.evening_from, self.skill)
 
     def weekly_terms(self) -> float:
         r, cfg = self.r, self.r.cfg
@@ -134,4 +145,7 @@ class Objective:
         """Change of the weighted skill term only (0 without a chart)."""
         if self.skill is None:
             return 0.0
-        return self.day(d, extra, without).skill - self.day(d).skill
+        dem, w = self.demand[d], self.w
+        a1, a2 = self.skill.day(dem, self.r.day_state(d, extra, without))
+        b1, b2 = self.skill.day(dem, self.r.day_state(d))
+        return (w["skill_lv1"] * a1 + w["skill_lv2"] * a2) - (w["skill_lv1"] * b1 + w["skill_lv2"] * b2)

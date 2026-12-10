@@ -50,7 +50,8 @@ def test_score_on_actual_tc_and_violations(cfg, engine_week):
     shifts = [(s.employee_id, s.date, s.start_min, s.end_min) for s in r.all_shifts()]
     base = score_roster("B", swi, build_roster(swi, shifts, {}, cfg)[0], demand_from_tc(swi, None, cfg), "Forecast", cfg)
     # actual demand twice the forecast -> more people needed, more gap, higher TCPH on the same roster
-    tc = {(d, int(h)): 2 * float(v) for d, h, v in zip(swi.demand["date"], swi.demand["hour"], swi.demand["forecast_tc"], strict=True)}
+    hourly = swi.demand.groupby(["date", "hour"])["forecast_tc"].sum()        # actual TC is hourly (sched.actual_tc_hourly)
+    tc = {(d, int(h)): 2 * float(v) for (d, h), v in hourly.items()}
     hi = score_roster("B", swi, build_roster(swi, shifts, {}, cfg)[0], demand_from_tc(swi, tc, cfg), "TC thực tế", cfg)
     assert hi.week["gap_hours"] > base.week["gap_hours"] and hi.week["tcph"] > base.week["tcph"]
     assert hi.week["labor_hours"] == base.week["labor_hours"]

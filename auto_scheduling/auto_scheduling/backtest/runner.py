@@ -77,8 +77,9 @@ def _shifts(df: pd.DataFrame) -> list[tuple[str, date, int, int]]:
 
 
 def forecast_accuracy(swi, tc: dict[tuple[date, int], float]) -> tuple[list[dict], dict]:
-    """WAPE = sum |forecast - actual| / sum actual (per day on hours, and for the week); bias = (F - A) / A."""
-    d = swi.demand
+    """WAPE = sum |forecast - actual| / sum actual (per day on hours, and for the week); bias = (F - A) / A.
+    Actual TC is hourly: the 30-min forecast is summed per hour first."""
+    d = swi.demand.groupby(["date", "hour"], as_index=False)["forecast_tc"].sum()
     rows, F, A, E = [], 0.0, 0.0, 0.0
     for day, g in d.groupby("date"):
         f = [float(v) for v in g["forecast_tc"]]

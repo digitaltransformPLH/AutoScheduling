@@ -1,7 +1,6 @@
 """Store Availability File workbook -> dim_employee + busy."""
 import pandas as pd
 import pytest
-
 from auto_scheduling.inputs.availability_file import load_availability_file
 from auto_scheduling.inputs.loaders import load_busy, load_employees
 from auto_scheduling.issues import IssueLog

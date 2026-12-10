@@ -277,6 +277,11 @@ def _time(m) -> time | None:
     return time(m // 60, m % 60)
 
 
+def _opt(v) -> float | None:
+    """Optional measure (cups / food): NaN or missing -> NULL, else one decimal."""
+    return None if v is None or pd.isna(v) else round(float(v), 1)
+
+
 def save_actual_tc(engine: Engine, df: pd.DataFrame, file_name: str, user: str) -> int:
     """Replace sched.actual_tc_hourly for every (store, date) in df."""
     if df.empty:
@@ -285,9 +290,9 @@ def save_actual_tc(engine: Engine, df: pd.DataFrame, file_name: str, user: str) 
     with engine.begin() as conn:
         for (s, d), _ in df.groupby(["store_id", "date"]):
             conn.execute(text("DELETE FROM sched.actual_tc_hourly WHERE StoreCode = :s AND BusinessDate = :d"), {"s": s, "d": d})
-        conn.execute(text("INSERT INTO sched.actual_tc_hourly (StoreCode, BusinessDate, Hour, Tc, FileName, LoadedAt, LoadedBy) "
-                          "VALUES (:s, :d, :h, :t, :f, :at, :u)"),
-                     [{"s": r.store_id, "d": r.date, "h": int(r.hour), "t": round(float(r.tc), 1), "f": file_name[:260], "at": now, "u": user}
+        conn.execute(text("INSERT INTO sched.actual_tc_hourly (StoreCode, BusinessDate, Hour, Tc, Cups, Food, FileName, LoadedAt, LoadedBy) "
+                          "VALUES (:s, :d, :h, :t, :c, :fo, :f, :at, :u)"),
+                     [{"s": r.store_id, "d": r.date, "h": int(r.hour), "t": round(float(r.tc), 1), "c": _opt(getattr(r, "cups", None)), "fo": _opt(getattr(r, "food", None)), "f": file_name[:260], "at": now, "u": user}
                       for r in df.itertuples(index=False)])
         _bump(conn, user, f"actual_tc {len(df)} rows")
     return len(df)

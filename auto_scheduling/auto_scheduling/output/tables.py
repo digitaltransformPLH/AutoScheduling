@@ -1,11 +1,9 @@
 """Output tables (SPEC 7.1): schedule, slot_coverage, daily_kpi, validation_issues."""
 from __future__ import annotations
 
-from datetime import date
-
 import pandas as pd
 
-from ..config import Config
+from ..config import SLOT_H, Config
 from ..demand.coverage import daily_tcph, evaluate_coverage
 from ..inputs.shift_codes import ShiftCodeTable
 from ..issues import IssueLog
@@ -51,7 +49,7 @@ def build_schedule(r: Roster, codes: ShiftCodeTable, cfg: Config) -> pd.DataFram
 
 def build_slot_coverage(swi, r: Roster, cfg: Config) -> pd.DataFrame:
     cov = evaluate_coverage(swi.demand, r.all_shifts(), swi.calendar, cfg.required_manager_per_slot)
-    cov = cov.rename(columns={"hour": "slot", "is_peak_forecast": "is_peak"})
+    cov = cov.rename(columns={"is_peak_forecast": "is_peak"})
     return cov.sort_values(["date", "slot"]).reset_index(drop=True)
 
 
@@ -59,9 +57,12 @@ def build_daily_kpi(swi, r: Roster, coverage: pd.DataFrame) -> pd.DataFrame:
     d = daily_tcph(swi.daily, r.all_shifts())
     lineage = swi.demand.groupby("date")[["forecast_run_id", "method_version"]].first().reset_index()
     d = d.merge(lineage, on="date", how="left")
+    # per-slot people x SLOT_H = people-hours (30-min grid, spec 001 R-17)
     cov = coverage.groupby("date").agg(required_hours=("required_staff", "sum"), scheduled_hours=("scheduled_staff", "sum"),
-                                       staff_gap_hours=("staff_gap", "sum"), manager_gap_slots=("manager_gap", "sum"),
+                                       staff_gap_hours=("staff_gap", "sum"), manager_gap_hours=("manager_gap", "sum"),
                                        overstaff_hours=("overstaff", "sum")).reset_index()
+    for c in ("required_hours", "scheduled_hours", "staff_gap_hours", "manager_gap_hours", "overstaff_hours"):
+        cov[c] = cov[c] * SLOT_H
     d = d.merge(cov, on="date", how="left")
     open_dates = set(r.open_dates)
     rows = []
@@ -74,12 +75,19 @@ def build_daily_kpi(swi, r: Roster, coverage: pd.DataFrame) -> pd.DataFrame:
         d = pd.concat([d, pd.DataFrame(rows)], ignore_index=True)
     d.insert(0, "store_id", r.store.store_id)
     d["weekday"] = [WEEKDAYS[x.weekday()] for x in d["date"]]
-    d["tcph_in_band"] = d["tcph"].between(r.store.tcph_floor - 1e-9, r.store.tcph_ceiling + 1e-9)
+    if r.store.tcph_target > 0:
+        d["tcph_in_band"] = d["tcph"].between(r.store.tcph_floor - 1e-9, r.store.tcph_ceiling + 1e-9)
+    else:
+        d["tcph_in_band"] = None
+    if "cups" in d.columns:
+        d["cpch"] = (d["cups"] / d["labor_reg"]).where(d["labor_reg"] > 0)
+        d["cpch_in_band"] = d["cpch"].between(r.store.prod_floor - 1e-9, r.store.prod_ceiling + 1e-9) if r.store.uses_cpch else None
     for c in ("publish_id", "publish_version", "published_at"):
         d[c] = None
     cols = ["store_id", "date", "weekday", "status", "day_type", "adtc", "labor_reg", "labor_train", "labor_nso", "tcph", "tcph_nso",
-            "tcph_in_band", "band_min_hours", "band_max_hours", "max_achievable_tcph", "required_hours", "scheduled_hours",
-            "staff_gap_hours", "manager_gap_slots", "overstaff_hours", "forecast_run_id", "method_version",
+            "tcph_in_band", "band_min_hours", "band_max_hours", "tcph_band_min_hours", "tcph_band_max_hours",
+            "cups", "cpch", "cpch_in_band", "max_achievable_tcph", "required_hours", "scheduled_hours",
+            "staff_gap_hours", "manager_gap_hours", "overstaff_hours", "forecast_run_id", "method_version",
             "publish_id", "publish_version", "published_at"]
     return d[[c for c in cols if c in d.columns]].sort_values("date").reset_index(drop=True)
 

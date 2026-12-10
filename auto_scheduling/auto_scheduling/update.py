@@ -27,11 +27,13 @@ from .edit import (
     StoredDay,
     _label,
     _now,
+    _num,
     _tags,
     check_roster,
     diff_violations,
     load_stored,
     rebuild_roster,
+    stored_config,
 )
 from .issues import CRITICAL, IssueLog
 from .optimizer.greedy import GreedyScheduler
@@ -236,10 +238,12 @@ def update_schedule(store: str, week: date, user: str = "system", dry_run: bool 
         if busy:
             raise EditError("Engine đang xếp lịch cho store-tuần này, thử lại sau khi chạy xong")
         wk, stored = load_stored(conn, store, week)
+    cfg = stored_config(cfg, wk)                      # method stored on the schedule, not the switch (R-21)
 
     issues = IssueLog(store_id=store, week_start=week)
     swi, issues = prepare_store_week(store, week, cfg, SqlSource(availability_week=availability_week), issues=issues,
-                                     stored_schedule=True)
+                                     stored_schedule=True, stored_cpch_target=_num(wk.get("CpchTarget")),
+                                     stored_store_isb=_num(wk.get("StoreIsb")), stored_cup_window=wk.get("CupPerTcWindowEnd"))
     if swi is None or issues.has_critical():
         crit = "; ".join(i.message for i in issues if i.severity == CRITICAL)[:500]
         raise EditError(f"Không đọc được dữ liệu đầu vào của store-tuần: {crit or 'lỗi không rõ'}")

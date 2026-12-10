@@ -3,6 +3,11 @@
 One store-week = one set of rows: writing again replaces the previous roster of that store-week
 (DELETE sched.ScheduleWeeks -> children cascade, then INSERT) in one transaction, and bumps
 sched.meta_build so the web UI refreshes. Values shown to users are Vietnamese.
+
+30-min grid (spec 001 R-18, migration 0024): sched.ScheduleSlotCoverage gets one row per open date x 30-min slot;
+sched.ScheduleHourlyCoverage keeps its schema and gets the hourly roll-up of the two half hours (Q-15 default:
+ForecastTc = sum, NeededStaff / MissingStaff = max, ScheduledStaff / ManagersOnDuty = min, Status = the worse one), so
+the area report still counts one row per hour. ScheduleWeeks.DemandMethod = method of the run (CPCH columns: phase P3).
 """
 from __future__ import annotations
 
@@ -13,6 +18,7 @@ from zoneinfo import ZoneInfo
 
 from sqlalchemy import Engine, text
 
+from ..config import SLOT_MINUTES
 from ..db import ado_to_odbc, describe_connection  # noqa: F401  (re-exported for older callers)
 from ..output.tables import sorted_employees
 from ..timeutil import DAY_MINUTES, monday_of, parse_hhmm
@@ -35,20 +41,27 @@ from ..validation.kpi import SYSTEM_DATA_CODES as HIDDEN_CODES  # noqa: E402
 WEEK_COLS = ["StoreCode", "WeekStart", "WeekEnd", "StoreName", "OpeningTime", "ClosingTime", "Status", "Assessment", "TcphTarget",
              "WeeklyTcph", "TcphInTarget", "ForecastTc", "LaborHours", "NsoHours", "StaffCoveragePct", "ManagerCoveragePct",
              "EmployeeCount", "ErrorCount", "WarningCount", "AvailabilityWeek", "RunId", "Note", "CreatedAt", "CreatedBy",
-             "SkillCoveragePct", "EstLaborCost", "EstFtCost", "EstPtCost", "EstRevenue", "EstLaborCostPct"]
+             "SkillCoveragePct", "EstLaborCost", "EstFtCost", "EstPtCost", "EstRevenue", "EstLaborCostPct", "DemandMethod",
+             "CpchTarget", "StoreIsb", "WeeklyCpch", "CpchInTarget", "ForecastCups", "CupPerTcWindowEnd",
+             "BaselineCpch", "BaselineWeeklyHours", "BaselinePeriods"]
 ROSTER_COLS = ["StoreCode", "WeekStart", "WorkDate", "Weekday", "EmployeeId", "EmployeeName", "Position", "EmploymentType",
                "LaborGroup", "HomeStore", "DayType", "StartTime", "EndTime", "Hours", "ShiftCode", "ShiftRole", "Note", "SortOrder",
-               "OffReason", "SupportStore", "SkillNote", "SkillGapSlots"]
+               "OffReason", "SupportStore", "SkillNote", "SkillGapSlots", "StationPlan"]
 DAILY_COLS = ["StoreCode", "WeekStart", "WorkDate", "Weekday", "DayStatus", "ForecastTc", "RegularHours", "TrainingHours", "NsoHours",
               "Tcph", "TcphInclNso", "TcphInTarget", "TargetHoursMin", "TargetHoursMax", "NeededStaffHours", "ScheduledStaffHours",
-              "MissingStaffHours", "HoursWithoutManager", "Openers", "Closers", "EstLaborCost", "EstFtCost", "EstPtCost", "EstRevenue",
-              "EstLaborCostPct"]
+              "MissingStaffHours", "HoursWithoutManager", "Openers", "Closers",               "EstLaborCost", "EstFtCost", "EstPtCost", "EstRevenue",
+              "EstLaborCostPct", "ForecastCups", "Cpch", "CpchInTarget", "CpchHoursMin", "CpchHoursMax"]
 HOURLY_COLS = ["StoreCode", "WeekStart", "WorkDate", "Weekday", "Slot", "TimeSlot", "ForecastTc", "IsPeakHour", "NeededStaff",
                "ScheduledStaff", "ManagersOnDuty", "MissingStaff", "Status", "SkillNote"]
+SLOT_COLS = ["StoreCode", "WeekStart", "WorkDate", "Weekday", "SlotStartMin", "TimeSlot", "ForecastTc", "ForecastTcInstore",
+             "ForecastTcDelivery", "CupPerTcInstore", "CupPerTcDelivery", "ForecastCups", "LaborHours", "NeededStaff", "ScheduledStaff",
+             "ManagersOnDuty", "MissingStaff", "Status", "IsPeak", "SkillNote"]
 ISSUE_COLS = ["StoreCode", "WeekStart", "Severity", "WorkDate", "EmployeeId", "EmployeeName", "Message", "IssueCode"]
 
 TABLE_COLS = {"ScheduleWeeks": WEEK_COLS, "ScheduleRoster": ROSTER_COLS, "ScheduleDailySummary": DAILY_COLS,
-              "ScheduleHourlyCoverage": HOURLY_COLS, "ScheduleIssues": ISSUE_COLS}
+              "ScheduleHourlyCoverage": HOURLY_COLS, "ScheduleSlotCoverage": SLOT_COLS, "ScheduleIssues": ISSUE_COLS}
+# worse status wins when two half hours are rolled up into one hour
+_STATUS_RANK = {"OK": 0, "OVERSTAFF": 1, "STAFF_GAP": 2, "MANAGER_GAP": 3}
 
 
 # ----------------------------------------------------------------------------- value helpers
@@ -131,12 +144,14 @@ def build_payload(res, cfg, created_by: str | None = None, now: datetime | None 
     if aw and aw != week:
         notes.append(f"dùng lịch bận tuần {aw:%d/%m/%Y}")
 
-    forecast_tc = labor = nso = None
+    forecast_tc = labor = nso = cups_total = None
     if daily is not None and len(daily):
         open_days = daily[daily["status"] == "OPEN"]
         forecast_tc = open_days["adtc"].sum()
         labor = open_days["labor_reg"].sum()                                   # TCPH hours (Regular)
         nso = open_days["labor_train"].sum() + open_days["labor_nso"].sum()    # NSO Training: outside TCPH
+        if "cups" in open_days.columns:
+            cups_total = float(open_days["cups"].sum())
 
     week_row = dict(zip(WEEK_COLS, (
         sid, week, week + timedelta(days=6), store.short_name if store else None,
@@ -149,6 +164,14 @@ def build_payload(res, cfg, created_by: str | None = None, now: datetime | None 
         aw, run_id, "; ".join(notes) or None, now.replace(tzinfo=None, microsecond=0), created_by or getpass.getuser(),
         _dec(k.skill_coverage_pct) if k else None,
         *_cost(getattr(res, "labor_cost", None) and res.labor_cost.week),
+        getattr(cfg, "demand_method", None) or "tcph",
+        _dec(store.cpch_target, 2) if store is not None and store.cpch_target else None,
+        _dec(store.store_isb, 2) if store is not None and store.store_isb is not None else None,
+        _dec(k.weekly_cpch, 2) if k is not None else None,
+        _bool(k.cpch_in_band) if k is not None else None,
+        _dec(cups_total, 1),
+        store.cup_window_end if store is not None else None,
+        None, None, None,                                                      # Baseline*: filled by write_run (needs the DB)
     ), strict=True))
 
     roster_rows: list[dict] = []
@@ -166,6 +189,7 @@ def build_payload(res, cfg, created_by: str | None = None, now: datetime | None 
                 note = support = None
                 reason = OFF_REASON_VI.get(r.off_reason(eid, d) or "")
                 skill_note, skill_slots = skills.employee_note(eid, d) if skills is not None else (None, None)
+                station_plan = skills.station_plan(eid, d) if skills is not None else None
                 if sh is not None:
                     row = (DAYTYPE_WORK, _time(sh.start_min), _time(sh.end_min), _dec(sh.hours), codes.lookup(sh.start_min, sh.end_min),
                            shift_role(sh.tags))
@@ -192,7 +216,8 @@ def build_payload(res, cfg, created_by: str | None = None, now: datetime | None 
                 roster_rows.append(dict(zip(ROSTER_COLS, (
                     sid, week, d, _weekday(d), eid, emp.name, emp.position_display, emp.employment_type, emp.labor_group,
                     emp.home_store, day_type, st, en, hrs, code, role, note, order, reason, support,
-                    skill_note[:300] if skill_note else None, skill_slots), strict=True)))
+                    skill_note[:300] if skill_note else None, skill_slots,
+                    station_plan[:800] if station_plan else None), strict=True)))
 
     daily_rows: list[dict] = []
     lc = getattr(res, "labor_cost", None)
@@ -203,18 +228,52 @@ def build_payload(res, cfg, created_by: str | None = None, now: datetime | None 
             daily_rows.append(dict(zip(DAILY_COLS, (
                 sid, week, d, _weekday(d), "Mở cửa" if g("status") == "OPEN" else "Đóng cửa", _dec(g("adtc")),
                 _dec(g("labor_reg")), _dec(g("labor_train")), _dec(g("labor_nso")), _dec(g("tcph"), 2), _dec(g("tcph_nso"), 2),
-                _bool(g("tcph_in_band")), _dec(g("band_min_hours")), _dec(g("band_max_hours")), _int(g("required_hours")),
-                _int(g("scheduled_hours")), _int(g("staff_gap_hours")), _int(g("manager_gap_slots")), opens.get(d, 0), closes.get(d, 0),
-                *_cost(lc.days.get(d) if lc is not None else None)), strict=True)))
+                _bool(g("tcph_in_band")),
+                _dec(g("tcph_band_min_hours") if g("tcph_band_min_hours") is not None else g("band_min_hours")),
+                _dec(g("tcph_band_max_hours") if g("tcph_band_max_hours") is not None else g("band_max_hours")),
+                _int(g("required_hours")),
+                _int(g("scheduled_hours")), _int(g("staff_gap_hours")), _int(g("manager_gap_hours")), opens.get(d, 0), closes.get(d, 0),
+                *_cost(lc.days.get(d) if lc is not None else None),
+                _dec(g("cups"), 1), _dec(g("cpch"), 2), _bool(g("cpch_in_band")),
+                _dec(g("band_min_hours")) if store is not None and store.uses_cpch else None,
+                _dec(g("band_max_hours")) if store is not None and store.uses_cpch else None), strict=True)))
 
+    slot_rows: list[dict] = []
     hourly_rows: list[dict] = []
     if res.coverage is not None:
+        hours: dict[tuple[date, int], dict] = {}
         for c in res.coverage.itertuples(index=False):
-            h = int(c.slot)
-            hourly_rows.append(dict(zip(HOURLY_COLS, (
-                sid, week, c.date, _weekday(c.date), h, f"{h:02d}:00-{(h + 1) % 24:02d}:00", _dec(c.forecast_tc), bool(c.is_peak),
+            m = int(c.slot)
+            note = (_text(getattr(c, "skill_note", None)) or "")[:300] or None
+            slot_rows.append(dict(zip(SLOT_COLS, (
+                sid, week, c.date, _weekday(c.date), m, f"{_hhmm(m)}-{_hhmm(m + SLOT_MINUTES)}",
+                _dec(c.forecast_tc, 2), _dec(getattr(c, "tc_dine_in", None), 2), _dec(getattr(c, "tc_delivery", None), 2),
+                _dec(getattr(c, "cpt_instore", None), 3), _dec(getattr(c, "cpt_delivery", None), 3),
+                _dec(getattr(c, "cups", None), 2), _dec(getattr(c, "labor_hours", None), 3),
                 int(c.required_staff), int(c.scheduled_staff), int(c.scheduled_manager), int(c.staff_gap),
-                COVERAGE_VI.get(str(c.status), str(c.status)), (_text(getattr(c, "skill_note", None)) or "")[:300] or None), strict=True)))
+                COVERAGE_VI.get(str(c.status), str(c.status)), bool(c.is_peak), note), strict=True)))
+            h = m // 60
+            agg = hours.get((c.date, h))
+            if agg is None:
+                hours[(c.date, h)] = {"tc": float(c.forecast_tc or 0.0), "peak": bool(c.is_peak), "need": int(c.required_staff),
+                                      "sched": int(c.scheduled_staff), "mgr": int(c.scheduled_manager), "gap": int(c.staff_gap),
+                                      "status": str(c.status), "notes": [note] if note else []}
+            else:
+                agg["tc"] += float(c.forecast_tc or 0.0)
+                agg["peak"] = agg["peak"] or bool(c.is_peak)
+                agg["need"] = max(agg["need"], int(c.required_staff))
+                agg["sched"] = min(agg["sched"], int(c.scheduled_staff))
+                agg["mgr"] = min(agg["mgr"], int(c.scheduled_manager))
+                agg["gap"] = max(agg["gap"], int(c.staff_gap))
+                if _STATUS_RANK.get(str(c.status), 0) > _STATUS_RANK.get(agg["status"], 0):
+                    agg["status"] = str(c.status)
+                if note and note not in agg["notes"]:
+                    agg["notes"].append(note)
+        for (d, h), a in hours.items():
+            hourly_rows.append(dict(zip(HOURLY_COLS, (
+                sid, week, d, _weekday(d), h, f"{h:02d}:00-{(h + 1) % 24:02d}:00", _dec(a["tc"]), a["peak"],
+                a["need"], a["sched"], a["mgr"], a["gap"], COVERAGE_VI.get(a["status"], a["status"]),
+                ("; ".join(a["notes"]))[:300] or None), strict=True)))
 
     issue_rows: list[dict] = []
     for i in issues:
@@ -229,7 +288,7 @@ def build_payload(res, cfg, created_by: str | None = None, now: datetime | None 
     issue_rows.sort(key=lambda r: (order[r["Severity"]], r["WorkDate"] or date.min, r["IssueCode"] or ""))
 
     return {"ScheduleWeeks": [week_row], "ScheduleRoster": roster_rows, "ScheduleDailySummary": daily_rows,
-            "ScheduleHourlyCoverage": hourly_rows, "ScheduleIssues": issue_rows}
+            "ScheduleHourlyCoverage": hourly_rows, "ScheduleSlotCoverage": slot_rows, "ScheduleIssues": issue_rows}
 
 
 # ----------------------------------------------------------------------------- write
@@ -255,7 +314,10 @@ def write_payload(engine: Engine, payload: dict, schema: str = "sched", built_by
 
 def write_run(res, cfg, engine: Engine | None = None, created_by: str | None = None, run_id: int | None = None) -> tuple[bool, dict[str, int]]:
     from ..db import get_engine
+    from ..inputs.baseline import store_baseline
 
+    engine = engine or get_engine()
     payload = build_payload(res, cfg, created_by, run_id=run_id)
-    replaced = write_payload(engine or get_engine(), payload)
+    payload["ScheduleWeeks"][0].update(store_baseline(engine, res.store_id, res.week_start))
+    replaced = write_payload(engine, payload)
     return replaced, {t: len(payload[t]) for t in TABLE_COLS}

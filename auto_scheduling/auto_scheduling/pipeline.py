@@ -15,7 +15,7 @@ import pandas as pd
 
 from .calendar import StoreCalendar
 from .config import DATA_DIR, REPORTS_DIR, Config
-from .demand.slots import PeakWindow, build_slot_demand, daily_demand, week_peak_windows
+from .demand.slots import PeakWindow, build_slot_demand, daily_demand, split_hourly, week_peak_windows
 from .inputs.availability_file import default_availability_path, load_availability_file
 from .inputs.forecast import load_store_week_forecast, read_forecast
 from .inputs.loaders import load_busy, load_employees, resolve_store
@@ -45,7 +45,7 @@ class InputPaths:
     busy: Path | None = None
     availability_dir: Path | None = DATA_DIR    # per-store "Availability File {store}.xlsx" (preferred when present)
     shift_codes: Path | None = None             # CSV shift_code,start,end,duration_hours (the platform uses dbo.dim_shift_code)
-    forecast: Path = DATA_DIR / "forecast_tc_hourly.parquet"
+    forecast: Path = DATA_DIR / "forecast_tc_30min.parquet"      # 30-min rows (columns of sched.vw_engine_forecast_30min)
     busy_semantics: str = "busy"                # see inputs.availability_file
 
     def employee_sources(self, store_id: str) -> tuple[object, object, str]:
@@ -66,7 +66,8 @@ class SqlSource:
     availability_week: busy data of that week is reused for the schedule week (back-test); None = same week."""
     conn: str | None = None
     availability_week: date | None = None
-    # back-test scenario C: {(date, hour): actual bills} replaces the forecast quantile column for the week
+    # back-test scenario C: {(date, hour): actual bills} replaces the forecast quantile column for the week (spread over the
+    # two half hours in proportion to the forecast, demand.slots.split_hourly)
     tc_override: dict | None = field(default=None, compare=False, hash=False)
 
 
@@ -152,18 +153,61 @@ def check_fixed_labor_vs_band(daily: pd.DataFrame, employees: list[Employee], bu
     fixed_hours = sum(cfg.ft_shift_hours * max(0, local_days(e)) for e in fixed)
     band_max = float(daily["band_max_hours"].sum())
     band_min = float(daily["band_min_hours"].sum())
-    adtc = float(daily["adtc"].sum())
+    volume = float(daily["volume"].sum()) if "volume" in daily.columns else float(daily["adtc"].sum())
     if fixed_hours > band_max + 1e-6:
-        tcph = adtc / fixed_hours if fixed_hours else float("nan")
-        issues.warning("FIXED_LABOR_EXCEEDS_TCPH_BAND",
+        prod = volume / fixed_hours if fixed_hours else float("nan")
+        code = "FIXED_LABOR_EXCEEDS_CPCH_BAND" if store.uses_cpch else "FIXED_LABOR_EXCEEDS_TCPH_BAND"
+        unit = "cups" if store.uses_cpch else "TC"
+        issues.warning(code,
                        f"{len(fixed)} fixed employees give {fixed_hours:g}h/week before any PT, but the band allows "
-                       f"{band_min:.0f}-{band_max:.0f}h (TC {adtc:.0f} / band floor {store.tcph_floor:.2f}); weekly TCPH <= {tcph:.2f} "
-                       f"even with 0 PT hours. Band-first will leave PT unused; review headcount or tcph_target")
+                       f"{band_min:.0f}-{band_max:.0f}h ({unit} {volume:.0f} / band floor {store.prod_floor:.2f}); weekly {store.prod_name} <= {prod:.2f} "
+                       f"even with 0 PT hours. Band-first will leave PT unused; review headcount or the target")
+
+
+def _cpch_frame(store: StoreParams, fc: pd.DataFrame, employees: list[Employee], proficiency, cfg: Config, issues: IssueLog,
+                 paths, week_start: date, stored_target: float | None, stored_isb: float | None,
+                 stored_window: date | None) -> tuple[StoreParams, pd.DataFrame]:
+    """ISB -> CPCH target, cup per TC of the snapshot, cups on the forecast frame. Critical CUP_PER_TC_MISSING stops the run."""
+    from dataclasses import replace
+
+    from .demand.cpch import IsbPerson, cpch_target, store_isb
+    from .inputs.cup_per_tc import annotate_cups, latest_window, load_rates, load_uplifts
+
+    people = [IsbPerson(e.labor_group, (proficiency or {}).get(e.employee_id) or None, borrowed=e.is_borrowed) for e in employees]
+    isb = store_isb(people) if stored_isb is None else float(stored_isb)
+    target = cpch_target(isb, cfg) if stored_target is None else float(stored_target)
+    window = stored_window
+    if isinstance(paths, SqlSource):
+        from .db import get_engine
+        engine = get_engine(paths.conn)
+        if window is None:
+            window = latest_window(engine, store.store_id, week_start)
+        if window is None:
+            issues.critical("CUP_PER_TC_MISSING",
+                            f"store {store.store_id}: không có snapshot cup per TC với WindowEnd < {week_start:%d/%m/%Y}. Không xếp lịch.",
+                            store_id=store.store_id)
+        else:
+            rates = load_rates(engine, store.store_id, window)
+            events: set[tuple[str, str]] = set()
+            if "day_type" in fc.columns:
+                special = fc[fc["day_type"].isin(["MEGA", "SOCIAL"])]
+                for day_type, event_key in special[["day_type", "event_key"]].drop_duplicates().itertuples(index=False):
+                    events.add((str(day_type), str(event_key or day_type)))
+            fc = annotate_cups(fc, rates, load_uplifts(engine, store.store_id, events), issues, store.store_id)
+    elif "cups" not in fc.columns and "cpt_instore" not in fc.columns:
+        issues.critical("CUP_PER_TC_MISSING",
+                        f"store {store.store_id}: forecast không có số ly hoặc cup per TC. Không xếp lịch.",
+                        store_id=store.store_id)
+    store = replace(store, demand_method="cpch", cpch_target=target, store_isb=isb, cup_window_end=window,
+                    cpch_ceiling_mult=1 + cfg.cpch_band_pct, cpch_floor_mult=1 - cfg.cpch_band_pct)
+    return store, fc
 
 
 def prepare_store_week(store_id: str, week_start: date, cfg: Config, paths: InputPaths | SqlSource = SqlSource(),
                        issues: IssueLog | None = None, now=None,
-                       stored_schedule: bool = False) -> tuple[StoreWeekInput | None, IssueLog]:
+                       stored_schedule: bool = False,
+                       stored_cpch_target: float | None = None, stored_store_isb: float | None = None,
+                       stored_cup_window: date | None = None) -> tuple[StoreWeekInput | None, IssueLog]:
     """stored_schedule = the inputs are read to edit / update a schedule already stored (sửa ca tay, "Cập nhật lịch"):
     the current week is allowed (those paths refuse past days themselves); a new run needs a week after the current one."""
     issues = issues if issues is not None else IssueLog(store_id=store_id, week_start=week_start)
@@ -197,8 +241,7 @@ def prepare_store_week(store_id: str, week_start: date, cfg: Config, paths: Inpu
         if forecast_frame is not None and paths.tc_override is not None:
             q = cfg.forecast_quantile
             forecast_frame = forecast_frame.copy()
-            forecast_frame[q] = [float(paths.tc_override.get((d, int(h)), 0.0))
-                                 for d, h in zip(forecast_frame["forecast_date"], forecast_frame["hour"], strict=True)]
+            forecast_frame[q] = split_hourly(forecast_frame, paths.tc_override, q, date_col="forecast_date")
             issues.info("FORECAST_REPLACED_BY_ACTUAL", "back-test: forecast replaced by actual TC (scenario C)")
         src_label = "SQL Server" + (f" (lịch bận tuần {availability_week})" if availability_week != week_start else "")
         prev_night = load_prev_night(engine, store_id, week_start) if store is not None and store.is_24h else None
@@ -222,7 +265,15 @@ def prepare_store_week(store_id: str, week_start: date, cfg: Config, paths: Inpu
     fc = load_store_week_forecast(forecast_frame, cal, week_start, cfg, issues)
     if fc.empty:
         return None, issues
-    demand = build_slot_demand(fc, store, cfg)
+    if cfg.demand_method == "cpch":
+        store, fc = _cpch_frame(store, fc, employees, proficiency, cfg, issues, paths, week_start,
+                                stored_cpch_target, stored_store_isb, stored_cup_window)
+        if issues.has_critical():
+            return None, issues
+        cal = StoreCalendar(store)
+        demand = build_slot_demand(fc, store, cfg, cpch_target=store.cpch_target)
+    else:
+        demand = build_slot_demand(fc, store, cfg)
     daily = daily_demand(demand, store, issues)
     check_manager_capacity(cal, week_start, employees, busy, cfg, issues)
     check_fixed_labor_vs_band(daily, employees, busy, store, cfg, issues)

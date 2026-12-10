@@ -1,19 +1,21 @@
 """P4: output tables and File 2 (SPEC 7.1, 7.2)."""
 from datetime import timedelta
 
-import pandas as pd
-from openpyxl import load_workbook
-
-from auto_scheduling.inputs.shift_codes import load_shift_codes
-from auto_scheduling.output.attendance import (HEADERS, attendance_file_name, attendance_store_code, build_attendance_rows,
-                                               write_attendance_file)
-from auto_scheduling.output.tables import build_daily_kpi, build_schedule, build_slot_coverage, roster_grid, sorted_employees
 from auto_scheduling.optimizer.greedy import optimise
 from auto_scheduling.optimizer.preflight import build_templates
+from auto_scheduling.output.attendance import (
+    HEADERS,
+    attendance_file_name,
+    attendance_store_code,
+    build_attendance_rows,
+    write_attendance_file,
+)
+from auto_scheduling.output.tables import build_daily_kpi, build_schedule, build_slot_coverage, roster_grid, sorted_employees
 from auto_scheduling.validation.kpi import compute_kpi
 from auto_scheduling.validation.rules import validate_roster
-from conftest import SHIFT_CODES_PATH, WEEK, make_store
-from test_optimizer import make_emp, make_swi, team_a
+from conftest import WEEK, make_store
+from openpyxl import load_workbook
+from test_optimizer import make_swi, team_a
 
 
 def _run(cfg, busy=()):
@@ -84,7 +86,7 @@ def test_tables_and_kpi(cfg):
     cov = build_slot_coverage(swi, r, cfg)
     assert set(["store_id", "date", "slot", "forecast_tc", "is_peak", "labor_hours", "required_staff", "scheduled_staff",
                 "scheduled_manager", "staff_gap", "manager_gap", "overstaff", "status"]) <= set(cov.columns)
-    assert len(cov) == 7 * 15
+    assert len(cov) == 7 * 30                          # 30-min grid: 07:00 .. 21:30 (AC-27)
     daily = build_daily_kpi(swi, r, cov)
     assert len(daily) == 7 and (daily["status"] == "OPEN").all()
     assert daily["tcph"].notna().all()

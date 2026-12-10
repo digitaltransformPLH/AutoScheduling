@@ -1,7 +1,9 @@
 """Score one roster of a store-week on a demand (actual TC; forecast when no actual is loaded).
 
 Every scenario (SM plan, attendance, engine) is scored by this one function, so the numbers are comparable:
-required staff per hour = TC / tcph_target (rounded half up, at least min_staff) - the same rule the engine plans with.
+required staff per 30-min slot = TC / tcph_target / 0.5 (rounded half up, at least min_staff) - the same rule the engine
+plans with (spec 001: one 30-min grid). Actual TC is hourly (sched.actual_tc_hourly): it is spread over the two half
+hours in proportion to the forecast (demand.slots.split_hourly). Every per-slot sum is multiplied by SLOT_H (hours).
 """
 from __future__ import annotations
 
@@ -10,8 +12,8 @@ from datetime import date
 
 import pandas as pd
 
-from ..config import Config
-from ..demand.slots import build_slot_demand
+from ..config import SLOT_H, Config
+from ..demand.slots import build_slot_demand, split_hourly
 from ..issues import IssueLog
 from ..models import Employee
 from ..optimizer.preflight import build_templates
@@ -59,8 +61,8 @@ def demand_from_tc(swi, tc: dict[tuple[date, int], float] | None, cfg: Config) -
     """Slot demand on `tc` {(date, hour): bills} (None = the week's forecast as planned)."""
     base = swi.demand.copy()
     if tc is not None:
-        base["forecast_tc"] = [float(tc.get((d, int(h)), 0.0)) for d, h in zip(base["date"], base["hour"], strict=True)]
-    dem = build_slot_demand(base.drop(columns=["labor_hours", "required_staff", "required_manager", "is_peak_candidate"],
+        base["forecast_tc"] = split_hourly(base, tc, "forecast_tc")
+    dem = build_slot_demand(base.drop(columns=["labor_hours", "labor_people", "required_staff", "required_manager", "is_peak_candidate"],
                                       errors="ignore"), swi.store, cfg)
     return dem
 
@@ -95,9 +97,9 @@ def score_roster(scenario: str, swi, r: Roster, dem: pd.DataFrame, basis: str, c
                  unknown: int = 0, check_busy: bool = True) -> ScoreCard:
     store, cal = swi.store, swi.calendar
     sc = ScoreCard(scenario, store.store_id, swi.week_start, basis)
-    req = {(d, int(h)): int(v) for d, h, v in zip(dem["date"], dem["hour"], dem["required_staff"], strict=True)}
-    tcs = {(d, int(h)): float(v) for d, h, v in zip(dem["date"], dem["hour"], dem["forecast_tc"], strict=True)}
-    ops = cal.operating_hours
+    req = {(d, int(h)): int(v) for d, h, v in zip(dem["date"], dem["slot"], dem["required_staff"], strict=True)}
+    tcs = {(d, int(h)): float(v) for d, h, v in zip(dem["date"], dem["slot"], dem["forecast_tc"], strict=True)}
+    ops = cal.operating_slots
     tot = dict.fromkeys(("tc", "labor_hours", "nso_hours", "req", "cov", "gap_hours", "peak_gap_hours", "over_hours",
                          "no_mod_hours", "open_close_short_days", "days_in_band"), 0.0)
     for d in r.open_dates:
@@ -117,8 +119,9 @@ def score_roster(scenario: str, swi, r: Roster, dem: pd.DataFrame, basis: str, c
             mod = st.scheduled_manager(h) >= 1
             nomod += 0 if mod else 1
             if g or not mod:
-                sc.gaps.append({"Ngày": d, "Thứ": WEEKDAYS[d.weekday()], "Giờ": f"{h:02d}:00", "TC": round(tcs.get((d, h), 0.0), 1),
+                sc.gaps.append({"Ngày": d, "Thứ": WEEKDAYS[d.weekday()], "Giờ": fmt_hhmm(h), "TC": round(tcs.get((d, h), 0.0), 1),
                                 "Cần": need, "Có": have, "Thiếu": g, "Có quản lý": "Có" if mod else "KHÔNG"})
+        rq, cov, gap, pgap, over, nomod = (x * SLOT_H for x in (rq, cov, gap, pgap, over, nomod))      # slots -> hours
         short = (not store.is_24h) and (st.openers < store.open_staff or st.closers < store.close_staff)
         tcph = tc_d / lab if lab else None
         in_band = tcph is not None and store.tcph_floor - 1e-9 <= tcph <= store.tcph_ceiling + 1e-9
@@ -143,15 +146,15 @@ def score_roster(scenario: str, swi, r: Roster, dem: pd.DataFrame, basis: str, c
         "tcph_in_band": wk_tcph is not None and store.tcph_floor - 1e-9 <= wk_tcph <= store.tcph_ceiling + 1e-9,
         "days_in_band": int(tot["days_in_band"]),
         "coverage_pct": round(100.0 * tot["cov"] / tot["req"], 1) if tot["req"] else None,
-        "gap_hours": int(tot["gap_hours"]), "peak_gap_hours": int(tot["peak_gap_hours"]), "over_hours": int(tot["over_hours"]),
-        "no_mod_hours": int(tot["no_mod_hours"]), "open_close_short_days": int(tot["open_close_short_days"]),
+        "gap_hours": round(tot["gap_hours"], 1), "peak_gap_hours": round(tot["peak_gap_hours"], 1), "over_hours": round(tot["over_hours"], 1),
+        "no_mod_hours": round(tot["no_mod_hours"], 1), "open_close_short_days": int(tot["open_close_short_days"]),
         "violations": len(sc.violations),
         "skill_pct": None if skills.coverage_pct is None else round(skills.coverage_pct, 1),
         "pt_spread_hours": (max(pt_hours) - min(pt_hours)) if pt_hours else None,
         "ft_hours": round(sum(s.hours for s in worked if r.emps[s.employee_id].is_fixed), 1),
         "pt_hours": round(sum(s.hours for s in worked if not r.emps[s.employee_id].is_fixed), 1),
         "unknown_employees": unknown,
-        "req_hours": int(tot["req"]),
+        "req_hours": round(tot["req"], 1),
     }
     return sc
 

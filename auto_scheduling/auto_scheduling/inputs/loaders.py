@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from ..config import Config, VALID_LABOR_GROUPS
+from ..config import VALID_LABOR_GROUPS, Config
 from ..issues import IssueLog
 from ..models import MANAGER_RANK, BusyBlock, Employee, StoreParams
 from ..timeutil import DAY_MINUTES, WEEKDAYS, norm_text, parse_hhmm, parse_weekday
@@ -252,9 +252,15 @@ def resolve_store(store_id: str, dim_store: Source, ops_input: Source, cfg: Conf
     o = orow.iloc[0].to_dict() if not orow.empty else {}
     target = _to_float(o.get("tcph_target"))
     if target is None or target <= 0:
-        issues.critical("TCPH_TARGET_MISSING", f"store {store_id}: ops_input.tcph_target missing or <= 0 (set per store by OPS)",
-                        store_id=store_id)
-        return None
+        if cfg.demand_method == "cpch":
+            issues.warning("TCPH_TARGET_MISSING",
+                           f"store {store_id}: ops_input.tcph_target missing or <= 0; CPCH vẫn xếp, TCPH chỉ để tham khảo",
+                           store_id=store_id)
+            target = 0.0
+        else:
+            issues.critical("TCPH_TARGET_MISSING", f"store {store_id}: ops_input.tcph_target missing or <= 0 (set per store by OPS)",
+                            store_id=store_id)
+            return None
 
     def _opt(col, default, cast):
         v = _to_float(o.get(col))

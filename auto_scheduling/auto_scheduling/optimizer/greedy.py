@@ -18,16 +18,19 @@ Steps (numbers follow 6.4; busy / AL / secondment days are fixed before step 1 b
  12 hard repair: >= min_staff every slot (H13)
  13 special PT (Training / NSO) 4h shifts toward 5 days / 20h (S09)
  14 validation runs in `validation.rules` after this module
+
+30-min grid [DECISION 09-Dec-2026, spec 001 R-17]: demand, coverage and every step work on 30-min slots keyed by start
+minute; a shift covers exactly its half hours, so the 13-Nov-2026 `presence` tie-break (60-min hand-over) is gone.
 """
 from __future__ import annotations
 
 from collections import defaultdict
 from datetime import date
 
-from ..config import Config
+from ..config import SLOT_H, SLOT_MINUTES, Config
 from ..issues import IssueLog
 from ..models import Employee
-from ..timeutil import WEEKDAYS
+from ..timeutil import WEEKDAYS, slot_ranges
 from .objective import Objective
 from .preflight import FIXED, PT, SPECIAL, Template, TemplateSet
 from .roster import DayDemand, DayState, Roster
@@ -37,16 +40,18 @@ from .skill import SkillScorer
 def build_day_demand(swi) -> dict[date, DayDemand]:
     peaks: dict[date, set[int]] = defaultdict(set)
     for w in swi.peak_windows:
-        peaks[w.date].update(range(w.start_hour, w.end_hour))
+        peaks[w.date].update(range(w.start_min, w.end_min, SLOT_MINUTES))
     daily = swi.daily.set_index("date")
     out: dict[date, DayDemand] = {}
     for d, g in swi.demand.groupby("date"):
-        g = g.sort_values("hour")
+        g = g.sort_values("slot")
+        people = g["labor_people"] if "labor_people" in g.columns else g["labor_hours"] / SLOT_H
         out[d] = DayDemand(
-            date=d, hours=g["hour"].tolist(),
-            required={int(h): int(v) for h, v in zip(g["hour"], g["required_staff"])},
-            labor={int(h): float(v) for h, v in zip(g["hour"], g["labor_hours"])},
+            date=d, slots=[int(h) for h in g["slot"]],
+            required={int(h): int(v) for h, v in zip(g["slot"], g["required_staff"])},
+            labor={int(h): float(v) for h, v in zip(g["slot"], people)},
             peak=peaks.get(d, set()), adtc=float(daily.loc[d, "adtc"]),
+            volume=float(daily.loc[d, "volume"]) if "volume" in daily.columns else float(daily.loc[d, "adtc"]),
             band_min_hours=float(daily.loc[d, "band_min_hours"]), band_max_hours=float(daily.loc[d, "band_max_hours"]),
         )
     return out
@@ -62,8 +67,8 @@ class GreedyScheduler:
         self.r = Roster(swi.employees, swi.busy, swi.calendar, swi.week_start, templates, cfg, prev_night=swi.prev_night)
         self.demand = build_day_demand(swi)
         self.skill = SkillScorer.for_store(swi.employees, getattr(swi, "proficiency", None))
-        self.obj = Objective(self.r, self.demand, cfg.tcph_priority, self.skill)
-        self.ops = self.cal.operating_hours
+        self.obj = Objective(self.r, self.demand, cfg.cpch_priority if self.store.uses_cpch else cfg.tcph_priority, self.skill)
+        self.ops = self.cal.operating_slots
         self.templates = templates
 
     # ------------------------------------------------------------------ helpers
@@ -90,33 +95,13 @@ class GreedyScheduler:
         return sorted(emps, key=lambda e: (self.r.weekly_hours(e.employee_id), e.employee_id))
 
     def covered(self, t: Template) -> list[int]:
-        return [h for off, h in self.cal.covered_slots(t.start_min, t.end_min) if off == 0 and h in self.demand_hours]
-
-    def presence(self, s: int, e: int) -> int:
-        """Minutes the shift is really on the floor inside the slots it is credited with.
-        Tie-break [DECISION 13-Nov-2026, option C]: the 60-min slot mapping credits 06:30-14:30 with the
-        whole 14:00-15:00 slot, so it scores the same as 07:00-15:00; prefer the shift that is present for
-        the full hour (480 vs 450 min) to avoid an unstaffed half hour at hand-over."""
-        total = 0
-        for off, h in self.cal.covered_slots(s, e):
-            if h not in self.demand_hours:
-                continue
-            a, b = (off * 24 + h) * 60, (off * 24 + h + 1) * 60
-            total += max(0, min(e, b) - max(s, a))
-        return total
+        """Operating slots of the shift's start date (slot start minutes)."""
+        return [h for off, h in self.cal.covered_slots(t.start_min, t.end_min) if off == 0]
 
     @staticmethod
-    def _better(delta: float, pres: int, best) -> bool:
-        """best = (delta, presence, ...): lower delta wins; equal delta -> more presence wins."""
-        if best is None:
-            return True
-        if delta < best[0] - 1e-6:
-            return True
-        return abs(delta - best[0]) <= 1e-6 and pres > best[1]
-
-    @property
-    def demand_hours(self) -> set[int]:
-        return set(self.ops)
+    def _better(delta: float, best) -> bool:
+        """best = (delta, ...): strictly lower delta wins (ties keep the first candidate, deterministic order)."""
+        return best is None or delta < best[0] - 1e-6
 
     def _skill_gain(self, d: date, eid: str, s: int, e: int) -> float:
         """Drop of the weighted skill term if eid worked s-e on d (0 without a chart)."""
@@ -254,7 +239,7 @@ class GreedyScheduler:
                 pick = self._pick_manager(d, t.start_min, t.end_min, order="hours")
                 if pick is None:
                     continue
-                key = (len(cov), self.presence(t.start_min, t.end_min), -t.start_min)
+                key = (len(cov), -t.start_min)
                 if best is None or key > best[0]:
                     best = (key, t, pick)
             if best is None:
@@ -312,7 +297,7 @@ class GreedyScheduler:
                             if kind == PT and obj.day(d, [*pending, r.make_shift(eid, d, t.start_min, t.end_min)]
                                                       ).tcph_out_of_band > band_now + 1e-9:
                                 continue
-                            key = (gain, -t.hours, self.presence(t.start_min, t.end_min), -t.start_min)
+                            key = (gain, -t.hours, -t.start_min)
                             if best is None or key > best[0]:
                                 best = (key, eid, t)
                     if best is not None:            # an FT closes a gap -> no PT this round
@@ -349,7 +334,7 @@ class GreedyScheduler:
                         if h in dem.peak:
                             s += 20
                         s -= 30 * max(0.0, sch + 1 - dem.labor[h])
-                    return (s, self.presence(t.start_min, t.end_min), -t.start_min)
+                    return (s * SLOT_H, -t.start_min)
 
                 t = max(cands, key=score)
                 r.add(eid, d, t.start_min, t.end_min)
@@ -367,7 +352,6 @@ class GreedyScheduler:
                     eid = sh.employee_id
                     if not r.emps[eid].is_fixed or r.is_locked(eid, d):
                         continue
-                    cur_pres = self.presence(sh.start_min, sh.end_min)
                     for t in r.available_templates(eid, d, FIXED, ignore_existing=True):
                         if (t.start_min, t.end_min) == (sh.start_min, sh.end_min):
                             continue
@@ -376,15 +360,11 @@ class GreedyScheduler:
                         if not self._hard_ok(old_st, new_st):
                             continue
                         delta = obj.delta(d, extra, {(eid, d)})
-                        pres = self.presence(t.start_min, t.end_min)
-                        # improve the objective, or keep it equal while being present for more of the credited hours
-                        if not (delta < -1e-6 or (abs(delta) <= 1e-6 and pres > cur_pres)):
-                            continue
-                        if self._better(delta, pres, best):
-                            best = (delta, pres, eid, t)
+                        if delta < -1e-6 and self._better(delta, best):
+                            best = (delta, eid, t)
                 if best is None:
                     break
-                _, _, eid, t = best
+                _, eid, t = best
                 r.replace(eid, d, t.start_min, t.end_min)
 
     # ------------------------------------------------------------------ step 4
@@ -447,12 +427,11 @@ class GreedyScheduler:
                         if gaps and not any(h in gaps for h in self.covered(t)):
                             continue
                         delta = obj.delta(d, extra=[r.make_shift(eid, d, t.start_min, t.end_min)]) - bonus
-                        pres = self.presence(t.start_min, t.end_min)
-                        if delta < -1e-6 and self._better(delta, pres, best):
-                            best = (delta, pres, t)
+                        if delta < -1e-6 and self._better(delta, best):
+                            best = (delta, t)
                     if best is None:
                         continue
-                    t = best[2]
+                    t = best[1]
                     key = (-self._skill_gain(d, eid, t.start_min, t.end_min), idx)
                     if pick is None or key < pick[0]:
                         pick = (key, eid, t)
@@ -475,11 +454,10 @@ class GreedyScheduler:
                         if t is None or t.hours > self.cfg.pt_max_hours or not r.available(eid, d, ns, ne, ignore_existing=True):
                             continue
                         delta = obj.delta(d, extra=[r.make_shift(eid, d, ns, ne)], without={(eid, d)})
-                        pres = self.presence(ns, ne)
-                        if delta < -1e-6 and self._better(delta, pres, best):
-                            best = (delta, pres, eid, t)
+                        if delta < -1e-6 and self._better(delta, best):
+                            best = (delta, eid, t)
                 if best is not None:
-                    _, _, eid, t = best
+                    _, eid, t = best
                     r.replace(eid, d, t.start_min, t.end_min)
                     continue
                 break
@@ -493,8 +471,8 @@ class GreedyScheduler:
             gaps = {h for h in self.ops if dem.required[h] - st.staff.get(h, 0) > 0}
             if not gaps:
                 continue
-            gap_hours = sum(dem.required[h] - st.staff.get(h, 0) for h in gaps)
-            slots = ", ".join(f"{h:02d}" for h in sorted(gaps))
+            gap_hours = sum(dem.required[h] - st.staff.get(h, 0) for h in gaps) * SLOT_H
+            slots = slot_ranges(gaps)
             lab = f"{d} ({WEEKDAYS[d.weekday()]})"
             any_available = any(
                 any(set(self.covered(t)) & gaps for t in r.available_templates(e.employee_id, d, PT))
@@ -503,16 +481,16 @@ class GreedyScheduler:
             if any_available and hours_tcph + cfg.pt_min_hours > dem.band_max_hours + 1e-6:
                 self.issues.warning(
                     "COVERAGE_SACRIFICED_FOR_TCPH_BAND",
-                    f"{lab}: {gap_hours} staff-hour gap left open at slot(s) {slots} to keep TCPH >= {self.store.tcph_floor:.2f} "
+                    f"{lab}: {gap_hours:g} staff-hour gap left open at {slots} to keep {self.store.prod_name} >= {self.store.prod_floor:.2f} "
                     f"(labor {hours_tcph:g}h, band max {dem.band_max_hours:.1f}h; a {cfg.pt_min_hours}h PT shift would breach it)",
                     date=d, slot=min(gaps))
             elif any_available:
                 self.issues.info("STAFF_GAP_NOT_WORTH_FILLING",
-                                 f"{lab}: {gap_hours} staff-hour gap at slot(s) {slots}; no PT shift improves the objective (overstaff elsewhere)",
+                                 f"{lab}: {gap_hours:g} staff-hour gap at {slots}; no PT shift improves the objective (overstaff elsewhere)",
                                  date=d, slot=min(gaps))
             else:
                 self.issues.warning("STAFF_GAP_NO_AVAILABLE_STAFF",
-                                    f"{lab}: {gap_hours} staff-hour gap at slot(s) {slots}; no available PT covers them",
+                                    f"{lab}: {gap_hours:g} staff-hour gap at {slots}; no available PT covers them",
                                     date=d, slot=min(gaps))
 
     # ------------------------------------------------------------------ step 6-7
@@ -529,7 +507,6 @@ class GreedyScheduler:
                         continue
                     moves: list[Template | None] = [None]                       # None = remove
                     s0, e0 = sh.start_min, sh.end_min
-                    cur_pres = self.presence(s0, e0)
                     for ns, ne in ((s0 + 60, e0), (s0, e0 - 60), (s0 + 30, e0), (s0, e0 - 30),
                                    (s0 - 60, e0 - 60), (s0 + 60, e0 + 60), (s0 - 30, e0 - 30), (s0 + 30, e0 + 30),
                                    (s0 - 60, e0), (s0, e0 + 60)):
@@ -546,16 +523,11 @@ class GreedyScheduler:
                         delta = obj.delta(d, extra, {(eid, d)})
                         if t is None and r.weekly_hours(eid) - sh.hours == 0:
                             delta += obj.w["unused"]
-                        pres = 0 if t is None else self.presence(t.start_min, t.end_min)
-                        # equal-objective move only to a same-length shift that is present for more of its credited hours
-                        same_len_better = t is not None and abs(delta) <= 1e-6 and t.hours == sh.hours and pres > cur_pres
-                        if not (delta < -1e-6 or same_len_better):
-                            continue
-                        if self._better(delta, pres, best):
-                            best = (delta, pres, eid, t)
+                        if delta < -1e-6 and self._better(delta, best):
+                            best = (delta, eid, t)
                 if best is None:
                     break
-                _, _, eid, t = best
+                _, eid, t = best
                 if t is None:
                     r.remove(eid, d)
                 else:
@@ -564,24 +536,26 @@ class GreedyScheduler:
     # ------------------------------------------------------------------ step 8-9
     def step9_band_report(self) -> None:
         r, store = self.r, self.store
-        tot_tc = tot_h = 0.0
+        tot_vol = tot_h = 0.0
+        code = "CPCH_OUT_OF_BAND" if store.uses_cpch else "TCPH_OUT_OF_BAND"
+        name = store.prod_name
         for d in r.open_dates:
             ds = self.obj.day(d)
             dem = self.demand[d]
             st = r.day_state(d)
-            tot_tc += dem.adtc
+            tot_vol += dem.volume
             tot_h += st.hours_tcph
             if ds.tcph_out_of_band > 1e-9:
                 self.issues.warning(
-                    "TCPH_OUT_OF_BAND",
-                    f"{d} ({WEEKDAYS[d.weekday()]}): daily TCPH {ds.tcph if ds.tcph is not None else 0:.2f} outside "
-                    f"[{store.band_label}] (labor {st.hours_tcph:g}h, band "
+                    code,
+                    f"{d} ({WEEKDAYS[d.weekday()]}): daily {name} {ds.tcph if ds.tcph is not None else 0:.2f} outside "
+                    f"[{store.prod_label}] (labor {st.hours_tcph:g}h, band "
                     f"{dem.band_min_hours:.1f}-{dem.band_max_hours:.1f}h, FT alone {self._fixed_hours(d):g}h)",
                     date=d)
         if tot_h > 0:
-            wk = tot_tc / tot_h
-            if not (store.tcph_floor - 1e-9 <= wk <= store.tcph_ceiling + 1e-9):
-                self.issues.warning("TCPH_OUT_OF_BAND", f"weekly TCPH {wk:.2f} outside [{store.band_label}]")
+            wk = tot_vol / tot_h
+            if not (store.prod_floor - 1e-9 <= wk <= store.prod_ceiling + 1e-9):
+                self.issues.warning(code, f"weekly {name} {wk:.2f} outside [{store.prod_label}]")
 
     def _fixed_hours(self, d: date) -> float:
         return sum(s.hours for s in self.r.shifts_on(d) if self.r.emps[s.employee_id].is_fixed and not s.is_paid_leave)
@@ -632,7 +606,7 @@ class GreedyScheduler:
                         cov = set(self.covered(t)) & under
                         if not cov:
                             continue
-                        key = (len(cov), self.presence(t.start_min, t.end_min), -t.hours)
+                        key = (len(cov), -t.hours)
                         if best is None or key > best[0]:
                             best = (key, eid, t)
                 if best is None:
@@ -648,9 +622,9 @@ class GreedyScheduler:
             days = r.days_worked(eid)
             cand_days = [d for d in r.open_dates if r.shift_of(eid, d) is None]
 
-            def gap_hours(d: date) -> int:
+            def gap_hours(d: date) -> float:
                 st = r.day_state(d)
-                return sum(max(0, self.demand[d].required[h] - st.staff.get(h, 0)) for h in self.ops)
+                return SLOT_H * sum(max(0, self.demand[d].required[h] - st.staff.get(h, 0)) for h in self.ops)
 
             cand_days.sort(key=lambda d: (-gap_hours(d), -self.demand[d].adtc, d))
             for d in cand_days:

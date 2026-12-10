@@ -18,9 +18,11 @@ def test_window_runs_to_yesterday_with_overlap():
 
 
 def test_frames_match_the_savers():
-    tc = to_tc_frame(pd.DataFrame([["2184", "2026-12-06", "7", "12"], ["2184", "2026-12-06", "7", "3"]],
-                                  columns=["store_id", "calday", "hour", "bills"]))
-    assert tc.to_dict("records") == [{"store_id": "2184", "date": date(2026, 12, 6), "hour": 7, "tc": 15.0}]
+    tc = to_tc_frame(pd.DataFrame([["2184", "2026-12-06", "7", "12", "30", "4"], ["2184", "2026-12-06", "7", "3", "8", "1"]],
+                                  columns=["store_id", "calday", "hour", "bills", "cups", "food"]))
+    assert tc.to_dict("records") == [{"store_id": "2184", "date": date(2026, 12, 6), "hour": 7, "tc": 15.0, "cups": 38.0, "food": 5.0}]
+    old = to_tc_frame(pd.DataFrame([["2184", "2026-12-06", "7", "12"]], columns=["store_id", "calday", "hour", "bills"]))
+    assert pd.isna(old.iloc[0].cups) and pd.isna(old.iloc[0].food)
     sales = to_sales_frame(pd.DataFrame([["2184", "2026-12-06", "512", "38000000", None]],
                                         columns=["store_id", "calday", "bills", "net_sales", "net_sales_excl_vat"]))
     r = sales.iloc[0]

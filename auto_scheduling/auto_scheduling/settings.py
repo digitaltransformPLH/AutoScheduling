@@ -28,6 +28,9 @@ class Settings(BaseSettings):
     attendance_dir: Path | None = None           # synced SharePoint folder of the HR attendance files (sync-attendance)
     databricks_profile: str | None = None        # ~/.databrickscfg profile for sync-actuals (else DATABRICKS_HOST/TOKEN)
     databricks_warehouse_id: str | None = None   # SQL warehouse for sync-actuals (else DATABRICKS_WAREHOUSE_ID / first one)
+    # demand method of a new schedule (cpch / tcph); the .NET app always sets it from sched.demand_method_setting.
+    # Empty = read sched.vw_demand_method_current (spec 001 R-01); an invalid value fails the run (AC-03)
+    demand_method: str | None = None
 
     @property
     def back_test(self) -> bool:

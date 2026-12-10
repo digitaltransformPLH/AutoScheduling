@@ -104,8 +104,9 @@ def build_templates(cal: StoreCalendar, codes: ShiftCodeTable, cfg: Config, issu
         os_, oe = cal.ft_open_shift(cfg.ft_shift_hours)
         cs, ce = cal.ft_close_shift(cfg.ft_shift_hours)
         covered = {h for _, h in cal.covered_slots(os_, oe)} | {h for _, h in cal.covered_slots(cs, ce)}
-        for h in cal.operating_hours:
+        for h in cal.operating_slots:
             if h not in covered and not any((0, h) in cal.covered_slots(t.start_min, t.end_min) for t in ts.fixed):
-                issues.critical("REQUIRED_SHIFT_NO_CODE", f"no coded 8h shift covers the MOD gap at slot {h:02d}:00 between open and close shift")
+                issues.critical("REQUIRED_SHIFT_NO_CODE",
+                                f"no coded 8h shift covers the MOD gap at slot {fmt_hhmm(h)} between open and close shift")
                 break
     return ts

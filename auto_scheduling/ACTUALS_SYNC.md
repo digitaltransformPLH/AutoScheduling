@@ -71,8 +71,10 @@ Database SQL Server `AutoScheduling` (chuỗi kết nối `SCHED_SQL_CONN` trong
 
 ### Lịch chạy hằng ngày
 
-`scripts\register-actuals-sync.ps1` đăng ký task Windows **"PLH AutoScheduling - sync actuals"**: chạy 07:00 và 12:00 mỗi ngày
-(lần 12:00 bù khi sáng Databricks chưa có D-1), máy tắt thì chạy bù khi bật. Log: `auto_scheduling\reports\sync\sync-actuals.log`
+`scripts\register-actuals-sync.ps1` đăng ký 3 task Windows (từ 10/12):
+**"PLH AutoScheduling - sync actuals"** 08:30 mỗi ngày (thiếu D-1 thì lần chạy hôm sau lấy lại nhờ `--overlap 3`),
+**"PLH AutoScheduling - weather"** thứ 2 08:00 (tuần này + tuần sau, log `weather.log`) và
+**"PLH AutoScheduling - sync cup per TC"** thứ 2 09:00. Máy tắt thì chạy bù khi bật. Log: `auto_scheduling\reports\sync\sync-actuals.log`
 (không commit). Task chạy bằng tài khoản Windows đã đăng ký, nên dùng đúng biến môi trường / `.databrickscfg` của tài khoản đó.
 Gỡ: `register-actuals-sync.ps1 -Remove`. App chạy trên server IIS thì đăng ký task trên server, với token của server.
 
@@ -100,3 +102,54 @@ powershell -ExecutionPolicy Bypass -File ..\scripts\register-actuals-sync.ps1  #
 ```
 
 Dự phòng khi không vào được Databricks: `load-sales --file …` (CSV doanh thu) và `load-actuals --tc …` (file TC theo giờ).
+
+## 7. Cup per TC cho CPCH (`sync-cup-per-tc`, spec `specs/001-cpch-demand` R-08 … R-12, R-26)
+
+Số **ly đồ uống / bill** theo store × kênh × thứ × giờ, và hệ số **uplift** cho ngày đặc biệt, cùng nguồn Databricks và cùng
+cách đăng nhập như `sync-actuals` (chỉ đọc). Code: [`auto_scheduling/cup_sync.py`](auto_scheduling/cup_sync.py),
+test: [`tests/test_cup_sync.py`](tests/test_cup_sync.py), [`tests/test_cup_per_tc.py`](tests/test_cup_per_tc.py).
+
+**Quy tắc**
+- Chỉ bill `TRANSACTION_TYPE = 'Đơn bán hàng'`. Ly = dòng `uom = 'LY'` và `sub_category` khác `'PC - Extra'` (gồm dòng category NULL),
+  cups = `SUM(quantity)`. Mẫu số = mọi bill bán của kênh (kể cả bill chỉ có đồ ăn). Giờ / slot 30 phút của bill = `CALTIME` đầu tiên của bill.
+- Kênh L3 theo `LOWER(TRIM(sale_type))` và bảng `sched.cup_sale_type_channel`: In-store = `to have in` + Zalo / PL Rewards không có dòng AHM;
+  Delivery = Zalo / PL Rewards có dòng AHM (tên sản phẩm chứa `ahm` / `ahamove` hoặc category "Vận chuyển"), 3P, Own; bỏ `đào tạo`, `qa`, `r&d`, NULL.
+  sale_type mới chưa có trong bảng: **không** tính, in WARNING, ghi `cup_per_tc_run.UnmappedSaleTypes`, exit 4 → thêm 1 dòng vào bảng rồi chạy lại.
+- Ngày thường: tỷ lệ = Σ ly ÷ Σ bill của **8 ngày cùng thứ gần nhất ≤ D-1** (D = `--as-of`), bỏ ngày trong `sched.special_day` và lùi thêm 1 tuần.
+  Ô < 30 bill lùi trong chính store, giữ giờ: L0 thứ × giờ → L1 T2–T6 / T7–CN × giờ → L2 cả tuần × giờ → L3 cả ngày (store × kênh).
+  `Bills` / `Cups` = số của level đã dùng, `CellBills` = bill của ô thứ × giờ. L3 1–29 bill → WARNING `LOW_BILLS`; kênh 0 bill → WARNING
+  `CUP_PER_TC_MISSING`, không có dòng (engine sẽ chặn store-tuần, Q-05).
+- Ngày đặc biệt `sched.special_day`: mỗi lần chạy thêm các ngày `day_type` MEGA / SOCIAL của forecast 30 phút (Source FORECAST);
+  trước 26/10/2026 là seed tạm của migration 0023 (MEGA = ngày trùng tháng, SOCIAL 20/11 `VIETNAMESE_TEACHERS_DAY`, từ 01/2024; chờ lịch event của Giang, Q-04).
+- Uplift = (Σ ly ÷ Σ bill ngày sự kiện) ÷ (Σ ly ÷ Σ bill 4 ngày cùng thứ trước mỗi ngày sự kiện, bỏ ngày đặc biệt), gom cả ngày.
+  MEGA = 4 double day gần nhất trước `--as-of`; SOCIAL = cùng `event_key` các năm trước (Delivery chỉ từ 2025). Store chỉ tính những ngày sự kiện
+  store có bill của kênh. Ghi dòng của từng store được sync + dòng chuỗi `StoreCode = '*'` (gom **mọi** store: query Databricks theo ngày chỉ
+  cho ~35 ngày sự kiện + ngày nền, không lọc store). Engine (P3) dùng dòng store khi `EventBills ≥ 100`, không thì dòng `*`.
+
+**Lưu vào đâu** (migration 0023)
+
+| Bảng | Khóa | Ghi |
+|---|---|---|
+| `sched.actual_cups_30min` | StoreCode, BusinessDate, SlotStartMin, Channel | Bills, Cups theo slot 30 phút; thay theo store × khoảng ngày nạp |
+| `sched.cup_per_tc` (view `vw_engine_cup_per_tc`) | StoreCode, WindowEnd, Channel, Weekday, Hour | 1 snapshot / store / `WindowEnd = as-of − 1` (336 dòng = 2 kênh × 7 thứ × 24 giờ), giữ 26 snapshot |
+| `sched.cup_uplift` (view `vw_engine_cup_uplift`) | StoreCode, EventType, EventKey, Channel, ComputedAt | thêm dòng mỗi lần chạy (engine lấy ComputedAt mới nhất) |
+| `sched.special_day` | Date, EventKey | SEED (migration) + FORECAST (mỗi lần sync) |
+| `sched.cup_per_tc_run` | RunId | Status running / done / failed, cửa sổ, số store / dòng, sale_type chưa ánh xạ, cảnh báo |
+
+Mỗi store ghi trong 1 transaction; 2 câu Databricks chạy xong trước khi ghi nên lỗi Databricks (exit 3) không để lại dữ liệu dở.
+Xong tăng `sched.meta_build`.
+
+**Khoảng ngày nạp bill**: tới `--as-of − 1` (không bao giờ hôm nay). Store chưa có dữ liệu từ đầu cửa sổ (≈ 9 tuần) → nạp từ đầu cửa sổ;
+đã có → từ ngày đã nạp gần nhất − `--overlap` (3). `--from` / `--to` để nạp lại 1 khoảng (vd lịch sử dài hơn cho back-test).
+
+**Lịch chạy**: thứ 2 09:00 (sau `sync-actuals` 08:30), task **"PLH AutoScheduling - sync cup per TC"** do `scripts\register-actuals-sync.ps1` đăng ký;
+log `auto_scheduling\reports\sync\sync-cup-per-tc.log`. Exit code: `0` xong; `3` lỗi Databricks; `4` có sale_type chưa ánh xạ (vẫn ghi phần còn lại).
+
+```powershell
+cd auto_scheduling
+..\.venv\Scripts\python -m auto_scheduling sync-cup-per-tc                                  # mọi store đang hoạt động, as-of hôm nay
+..\.venv\Scripts\python -m auto_scheduling sync-cup-per-tc --stores 2019 --as-of 2026-12-09
+..\.venv\Scripts\python -m auto_scheduling sync-cup-per-tc --stores 2189 --as-of 2026-11-30   # snapshot cho back-test tuần 30/11 (WindowEnd 29/11)
+..\.venv\Scripts\python -m auto_scheduling sync-cup-per-tc --dry-run --stores 2019           # chỉ query + tính, không ghi DB
+..\.venv\Scripts\python -m auto_scheduling sync-cup-per-tc --no-uplift --stores 2019         # bỏ query uplift toàn chuỗi
+```

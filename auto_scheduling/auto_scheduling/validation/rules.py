@@ -12,13 +12,13 @@ from ..config import Config
 from ..inputs.shift_codes import ShiftCodeTable
 from ..issues import IssueLog
 from ..optimizer.roster import Roster
-from ..timeutil import DAY_MINUTES, WEEKDAYS, fmt_hhmm
+from ..timeutil import DAY_MINUTES, WEEKDAYS, fmt_hhmm, slot_ranges
 
 
 def validate_roster(r: Roster, codes: ShiftCodeTable, cfg: Config, issues: IssueLog) -> None:
     cal, store = r.cal, r.store
     emps = r.emps
-    ops = cal.operating_hours
+    ops = cal.operating_slots
 
     # ---- per-shift rules: H01, H03, H04, H05, H06, H16
     for sh in r.all_shifts():
@@ -101,10 +101,10 @@ def validate_roster(r: Roster, codes: ShiftCodeTable, cfg: Config, issues: Issue
                 issues.critical("MANAGER_CLOSE_GAP", f"H10 {lab}: no manager-group closer {fmt_hhmm(c[0])}-{fmt_hhmm(c[1])}", **ctx)
         no_mod = [h for h in ops if st.scheduled_manager(h) < 1]
         if no_mod:
-            issues.critical("INVALID_MANAGER_COVERAGE", f"H11 {lab}: no MOD at slot(s) {', '.join(f'{h:02d}' for h in no_mod)}", slot=no_mod[0], **ctx)
+            issues.critical("INVALID_MANAGER_COVERAGE", f"H11 {lab}: no MOD at {slot_ranges(no_mod)}", slot=no_mod[0], **ctx)
         under = [h for h in ops if st.staff.get(h, 0) < store.min_staff_per_slot]
         if under:
-            issues.critical("MIN_STORE_COVERAGE_VIOLATION", f"H13 {lab}: < {store.min_staff_per_slot} staff at slot(s) {', '.join(f'{h:02d}' for h in under)}",
+            issues.critical("MIN_STORE_COVERAGE_VIOLATION", f"H13 {lab}: < {store.min_staff_per_slot} staff at {slot_ranges(under)}",
                             slot=under[0], **ctx)
         regs = {(s.start_min, s.end_min) for s in r.shifts_on(d) if s.is_manager and s.labor_group != "Training"}
         for s in r.shifts_on(d):

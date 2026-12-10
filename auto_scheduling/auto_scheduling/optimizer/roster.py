@@ -16,12 +16,14 @@ from .preflight import FIXED, PT, SPECIAL, Template, TemplateSet
 
 @dataclass
 class DayDemand:
+    """Demand of one open date on the 30-min grid; every dict is keyed by slot start minute."""
     date: date
-    hours: list[int]                    # operating slot start hours
-    required: dict[int, int]
-    labor: dict[int, float]
-    peak: set[int]                      # hours inside a peak window (scoring only)
-    adtc: float
+    slots: list[int]                    # operating slot start minutes
+    required: dict[int, int]            # required people (MOD inside)
+    labor: dict[int, float]             # labor_people (fractional people needed during the slot)
+    peak: set[int]                      # slots inside a peak window (scoring only)
+    adtc: float                         # forecast TC of the day (TCPH display)
+    volume: float                       # TC for TCPH, cups for CPCH: the band numerator
     band_min_hours: float
     band_max_hours: float
 
@@ -29,7 +31,7 @@ class DayDemand:
 @dataclass
 class DayState:
     """Coverage snapshot of one date computed from a list of shifts."""
-    staff: dict[int, int]
+    staff: dict[int, int]               # slot start minute -> people on the floor
     mod: dict[int, int]                 # manager-group non-Training
     acting: dict[int, int]              # Barista Trainer non-Training
     openers: int = 0
@@ -39,7 +41,16 @@ class DayState:
     hours_nso: float = 0.0
     short_pt: int = 0
     n_shifts: int = 0
-    people: dict[int, list[str]] = field(default_factory=dict)    # hour -> employees on the floor (skill term)
+    people: dict[int, list[str]] = field(default_factory=dict)    # slot -> employees on the floor (skill term)
+    # memo of the objective on this snapshot (a cached state is replaced on every roster change, so it never goes stale)
+    score: tuple | None = field(default=None, compare=False, repr=False)   # (objective, DayScore)
+    skill: tuple | None = field(default=None, compare=False, repr=False)   # (scorer, (lv1, lv2))
+
+    def copy(self) -> DayState:
+        """Shallow copy for a hypothetical move: count dicts copied, people lists copied on write (_apply)."""
+        return DayState(staff=defaultdict(int, self.staff), mod=defaultdict(int, self.mod), acting=defaultdict(int, self.acting),
+                        openers=self.openers, closers=self.closers, hours_reg=self.hours_reg, hours_train=self.hours_train,
+                        hours_nso=self.hours_nso, short_pt=self.short_pt, n_shifts=self.n_shifts, people=dict(self.people))
 
     @property
     def hours_tcph(self) -> float:
@@ -127,7 +138,7 @@ class Roster:
                 return True
         if e > DAY_MINUTES:                                   # overnight part on the next weekday
             for b in self.busy.get((emp_id, (d.weekday() + 1) % 7), ()):
-                if 0 < b.end_min and (e - DAY_MINUTES) > b.start_min:
+                if b.end_min > 0 and (e - DAY_MINUTES) > b.start_min:
                     return True
         return False
 
@@ -234,49 +245,68 @@ class Roster:
     # ------------------------------------------------------------------ coverage
     def day_state(self, d: date, extra: list[Shift] | None = None, without: set[tuple[str, date]] | None = None) -> DayState:
         """Coverage of date d. `extra` shifts are added and `without` keys removed hypothetically
-        (no mutation), so candidate moves can be scored without touching the roster."""
-        if not extra and not without and d in self._state_cache:
-            return self._state_cache[d]
-        shifts = [s for s in self.shifts.values() if not without or (s.employee_id, s.date) not in without]
-        if extra:
-            shifts = shifts + list(extra)
-        st = self._compute_state(d, shifts)
+        (no mutation), so candidate moves can be scored without touching the roster. A hypothetical state is the cached
+        state of d plus / minus the moved shifts only (30-min grid: twice the slots, spec 001 R-25), which gives the same
+        counts as a full recomputation."""
+        base = self._state_cache.get(d)
+        if base is None:
+            base = DayState(staff=defaultdict(int), mod=defaultdict(int), acting=defaultdict(int), people={})
+            for sh in self.shifts.values():
+                self._apply(base, d, sh, 1)
+            self._state_cache[d] = base
         if not extra and not without:
-            self._state_cache[d] = st
+            return base
+        st = base.copy()
+        for key in without or ():
+            sh = self.shifts.get(key)
+            if sh is not None:
+                self._apply(st, d, sh, -1)
+        for sh in extra or ():
+            self._apply(st, d, sh, 1)
         return st
 
-    def _compute_state(self, d: date, shifts: list[Shift]) -> DayState:
-        st = DayState(staff=defaultdict(int), mod=defaultdict(int), acting=defaultdict(int), people=defaultdict(list))
-        ops = set(self.cal.operating_hours)
-        for sh in shifts:
-            if sh.is_paid_leave:
+    def _apply(self, st: DayState, d: date, sh: Shift, sign: int) -> None:
+        """Add (sign 1) or remove (sign -1) one shift's contribution to the coverage of date d."""
+        if sh.is_paid_leave:
+            return
+        same_day = sh.date == d
+        prev_day = sh.end_min > DAY_MINUTES and sh.date == d - timedelta(days=1)
+        if not same_day and not prev_day:
+            return
+        want = 0 if same_day else 1
+        eid = sh.employee_id
+        counts_mod = sh.labor_group != "Training" and sh.is_manager
+        counts_acting = sh.labor_group != "Training" and not sh.is_manager and sh.can_act_as_manager
+        for off, h in self.cal.covered_slots(sh.start_min, sh.end_min):
+            if off != want:
                 continue
-            same_day = sh.date == d
-            prev_day = sh.date == d - timedelta(days=1) and sh.end_min > DAY_MINUTES
-            if not same_day and not prev_day:
-                continue
-            emp = self.emps.get(sh.employee_id)
-            for off, h in self.cal.covered_slots(sh.start_min, sh.end_min):
-                if (same_day and off == 0) or (prev_day and off == 1):
-                    if h in ops:
-                        st.staff[h] += 1
-                        st.people[h].append(sh.employee_id)
-                        if sh.labor_group != "Training":
-                            if sh.is_manager:
-                                st.mod[h] += 1
-                            elif sh.can_act_as_manager:
-                                st.acting[h] += 1
-            if same_day:
-                st.n_shifts += 1
-                if self.cal.is_opener(sh.start_min):
-                    st.openers += 1
-                if self.cal.is_closer(sh.start_min, sh.end_min):
-                    st.closers += 1
-                col = {"Training": "hours_train", "NSO": "hours_nso"}.get(sh.labor_group, "hours_reg")
-                setattr(st, col, getattr(st, col) + sh.hours)
-                if emp is not None and not emp.is_fixed and sh.hours <= self.cfg.pt_min_hours:
-                    st.short_pt += 1
-        return st
+            st.staff[h] += sign
+            lst = list(st.people.get(h, ()))
+            if sign > 0:
+                lst.append(eid)
+            else:
+                lst.remove(eid)
+            st.people[h] = lst
+            if counts_mod:
+                st.mod[h] += sign
+            elif counts_acting:
+                st.acting[h] += sign
+        if same_day:
+            st.n_shifts += sign
+            if self.cal.is_opener(sh.start_min):
+                st.openers += sign
+            if self.cal.is_closer(sh.start_min, sh.end_min):
+                st.closers += sign
+            hrs = sign * sh.hours
+            if sh.labor_group == "Training":
+                st.hours_train += hrs
+            elif sh.labor_group == "NSO":
+                st.hours_nso += hrs
+            else:
+                st.hours_reg += hrs
+            emp = self.emps.get(eid)
+            if emp is not None and not emp.is_fixed and sh.hours <= self.cfg.pt_min_hours:
+                st.short_pt += sign
 
     def invalidate(self) -> None:
         self._state_cache.clear()

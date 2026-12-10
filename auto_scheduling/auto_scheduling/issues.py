@@ -5,9 +5,9 @@ scheduled / the file cannot be written), WARNING, INFO.
 """
 from __future__ import annotations
 
+from collections.abc import Iterable, Iterator
 from dataclasses import asdict, dataclass
 from datetime import date
-from typing import Iterable, Iterator
 
 import pandas as pd
 

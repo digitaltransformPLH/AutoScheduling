@@ -2,8 +2,6 @@
 from datetime import timedelta
 
 import pandas as pd
-import pytest
-
 from auto_scheduling.calendar import StoreCalendar
 from auto_scheduling.demand.slots import build_slot_demand, daily_demand, week_peak_windows
 from auto_scheduling.inputs.forecast import load_store_week_forecast, read_forecast
@@ -37,7 +35,7 @@ def make_swi(cfg, employees, busy_rows=(), tc=30.0, store=None, week=WEEK) -> tu
     store = store or make_store()
     issues = IssueLog(store_id=store.store_id, week_start=week)
     cal = StoreCalendar(store)
-    hours = range(cal.first_slot, cal.last_slot + 1)
+    hours = range(cal.first_slot // 60, cal.last_slot // 60 + 1)
     fc = load_store_week_forecast(read_forecast(make_forecast(store.store_id, week, hours=hours, tc=tc)), cal, week, cfg, issues)
     demand = build_slot_demand(fc, store, cfg)
     daily = daily_demand(demand, store, issues)
@@ -85,8 +83,8 @@ def test_greedy_hard_rules_hold(cfg):
     for d in r.open_dates:
         st = r.day_state(d)
         assert st.openers >= 2 and st.closers >= 2
-        assert all(st.scheduled_manager(h) >= 1 for h in cal.operating_hours)
-        assert all(st.staff[h] >= 2 for h in cal.operating_hours)
+        assert all(st.scheduled_manager(h) >= 1 for h in cal.operating_slots)
+        assert all(st.staff[h] >= 2 for h in cal.operating_slots)
     # fixed employees: 6 working days + 1 OFF, <= 48 paid hours; AL -> 5 worked + AL, never on the OFF
     for e in r.emps.values():
         if e.is_fixed:
@@ -118,7 +116,7 @@ def test_band_first_weekly_tcph_in_band(cfg):
     # any remaining gap is explained
     for d in r.open_dates:
         st = r.day_state(d)
-        gaps = [h for h in swi.calendar.operating_hours if st.staff[h] < swi.demand[swi.demand["date"] == d].set_index("hour").loc[h, "required_staff"]]
+        gaps = [h for h in swi.calendar.operating_slots if st.staff[h] < swi.demand[swi.demand["date"] == d].set_index("slot").loc[h, "required_staff"]]
         if gaps:
             assert any(i.date == d and i.code in ("COVERAGE_SACRIFICED_FOR_TCPH_BAND", "STAFF_GAP_NO_AVAILABLE_STAFF", "STAFF_GAP_NOT_WORTH_FILLING")
                        for i in issues)
@@ -164,7 +162,7 @@ def test_manager_gap_fill_for_06_22_store(cfg):
     swi, r, issues = run(cfg, emps, tc=30.0, store=store)
     for d in r.open_dates:
         st = r.day_state(d)
-        assert st.scheduled_manager(14) >= 1, d
+        assert st.scheduled_manager(14 * 60) >= 1 and st.scheduled_manager(14 * 60 + 30) >= 1, d
     fills = [s for s in r.all_shifts() if "MOD_FILL" in s.tags]
     assert fills and all(s.is_manager for s in fills)
     assert "INVALID_MANAGER_COVERAGE" not in issues.codes("CRITICAL")

@@ -30,11 +30,19 @@ SOURCE = "udp_sharing_data.wcm_to_plh_fin.plh_bill_detail_vw"
 FILE_LABEL = "databricks:plh_bill_detail_vw"
 DEFAULT_START = date(2026, 10, 1)          # first day of the back-test data when a store was never loaded
 
+# drink cups = uom LY except sub_category 'PC - Extra' (same rule as cup_sync); food = category "Bánh (bánh kẹo, BTT, bánh tươi, sữa chua)"
+# (cakes, yogurt, pasta, flan ...) + bánh mì que (no category) [DECISION 10-Dec-2026, Thanh]. Sales bills only, like TC.
+CUPS_FOOD = """
+       SUM(CASE WHEN TRANSACTION_TYPE = 'Đơn bán hàng' AND UPPER(TRIM(uom)) = 'LY'
+                 AND COALESCE(LOWER(TRIM(sub_category)), '') <> 'pc - extra' THEN quantity ELSE 0 END) AS cups,
+       SUM(CASE WHEN TRANSACTION_TYPE = 'Đơn bán hàng' AND (LOWER(category) LIKE 'bánh (bánh kẹo%'
+                 OR (category IS NULL AND LOWER(product_name) LIKE 'bánh mì%')) THEN quantity ELSE 0 END) AS food"""
+
 TC_SQL = f"""
 SELECT store_id,
        CAST(calday AS STRING) AS calday,
        CAST(substr(lpad(CAST(CALTIME AS STRING), 6, '0'), 1, 2) AS INT) AS hour,
-       COUNT(DISTINCT transaction_id) AS bills
+       COUNT(DISTINCT transaction_id) AS bills,{CUPS_FOOD}
 FROM {SOURCE}
 WHERE TRANSACTION_TYPE = 'Đơn bán hàng' AND calday BETWEEN :d0 AND :d1 {{stores}}
 GROUP BY store_id, calday, CAST(substr(lpad(CAST(CALTIME AS STRING), 6, '0'), 1, 2) AS INT)
@@ -45,7 +53,7 @@ SELECT store_id,
        CAST(calday AS STRING) AS calday,
        COUNT(DISTINCT CASE WHEN TRANSACTION_TYPE = 'Đơn bán hàng' THEN transaction_id END) AS bills,
        ROUND(SUM(net_sale_amount))          AS net_sales,
-       ROUND(SUM(net_sale_amount_excl_vat)) AS net_sales_excl_vat
+       ROUND(SUM(net_sale_amount_excl_vat)) AS net_sales_excl_vat,{CUPS_FOOD}
 FROM {SOURCE}
 WHERE calday BETWEEN :d0 AND :d1 {{stores}}
 GROUP BY store_id, calday
@@ -110,24 +118,30 @@ def run_sql(client, wh: str, sql: str, params: dict[str, str], timeout_s: int = 
 
 
 # ---------------------------------------------------------------- frames
+def _num(raw: pd.DataFrame, col: str) -> pd.Series:
+    return pd.to_numeric(raw[col], errors="coerce") if col in raw else pd.Series(float("nan"), index=raw.index)
+
+
 def to_tc_frame(raw: pd.DataFrame) -> pd.DataFrame:
     """store_id, calday, hour, bills -> store_id, date, hour, tc (save_actual_tc layout)."""
     if raw.empty:
-        return pd.DataFrame(columns=["store_id", "date", "hour", "tc"])
+        return pd.DataFrame(columns=["store_id", "date", "hour", "tc", "cups", "food"])
     out = pd.DataFrame({"store_id": raw["store_id"].astype(str).str.strip(), "date": pd.to_datetime(raw["calday"]).dt.date,
-                        "hour": raw["hour"].astype(int), "tc": raw["bills"].astype(float)})
-    return out.groupby(["store_id", "date", "hour"], as_index=False)["tc"].sum()
+                        "hour": raw["hour"].astype(int), "tc": raw["bills"].astype(float),
+                        "cups": _num(raw, "cups"), "food": _num(raw, "food")})
+    return out.groupby(["store_id", "date", "hour"], as_index=False)[["tc", "cups", "food"]].sum(min_count=1)
 
 
 def to_sales_frame(raw: pd.DataFrame) -> pd.DataFrame:
     """Databricks columns -> save_sales layout (bills, net_sales, net_sales_excl_vat per store-day)."""
-    cols = ["store_id", "date", "bills", "net_sales", "net_sales_excl_vat"]
+    cols = ["store_id", "date", "bills", "net_sales", "net_sales_excl_vat", "cups", "food"]
     if raw.empty:
         return pd.DataFrame(columns=cols)
     return pd.DataFrame({"store_id": raw["store_id"].astype(str).str.strip(), "date": pd.to_datetime(raw["calday"]).dt.date,
                          "bills": pd.to_numeric(raw["bills"]).fillna(0).astype(int),
                          "net_sales": pd.to_numeric(raw["net_sales"]).fillna(0.0),
-                         "net_sales_excl_vat": pd.to_numeric(raw["net_sales_excl_vat"])})
+                         "net_sales_excl_vat": pd.to_numeric(raw["net_sales_excl_vat"]),
+                         "cups": _num(raw, "cups"), "food": _num(raw, "food")})
 
 
 # ---------------------------------------------------------------- sync

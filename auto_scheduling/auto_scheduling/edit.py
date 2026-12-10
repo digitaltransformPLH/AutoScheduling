@@ -6,6 +6,9 @@ SPEC H01-H17, skill, staff vs demand, TCPH) so the user sees what the edits brea
 applied and the same validation / coverage / skill / KPI / cost code as an engine run produces every Schedule* table again
 (`pipeline.evaluate_roster`) in one write. Edited days keep IsManual = 1 (an engine re-run replaces the whole week,
 edits included) and every edit goes to sched.schedule_edit_log.
+
+Spec 001: the check runs on the 30-min grid (violations "lúc 21:30–22:00") and uses the demand method stored on the
+schedule (ScheduleWeeks.DemandMethod, NULL = tcph), never the current switch (R-21).
 """
 from __future__ import annotations
 
@@ -17,6 +20,7 @@ from sqlalchemy import Engine, text
 
 from .config import DEFAULT_CONFIG, Config
 from .db import get_engine
+from .inputs import demand_method as dm
 from .issues import CRITICAL, WARNING, IssueLog
 from .optimizer.preflight import build_templates
 from .optimizer.roster import Roster
@@ -35,7 +39,7 @@ from .output.db_writer import (
 from .output.tables import build_daily_kpi, build_slot_coverage
 from .pipeline import RunResult, SqlSource, evaluate_roster, prepare_store_week
 from .settings import get_settings
-from .timeutil import fmt_hhmm, parse_hhmm
+from .timeutil import fmt_hhmm, parse_hhmm, slot_ranges
 from .validation.rules import validate_roster
 from .validation.skills import evaluate_skills
 
@@ -91,8 +95,9 @@ def _label(d: StoredDay | None) -> str:
 
 
 def load_stored(conn, store: str, week: date) -> tuple[dict, dict[tuple[str, date], StoredDay]]:
-    wk = conn.execute(text("SELECT AvailabilityWeek, RunId, CreatedAt, CreatedBy FROM sched.ScheduleWeeks WHERE StoreCode = :s AND WeekStart = :w"),
-                      {"s": store, "w": week}).mappings().first()
+    wk = conn.execute(text(
+        "SELECT AvailabilityWeek, RunId, CreatedAt, CreatedBy, DemandMethod, CpchTarget, StoreIsb, CupPerTcWindowEnd "
+        "FROM sched.ScheduleWeeks WHERE StoreCode = :s AND WeekStart = :w"), {"s": store, "w": week}).mappings().first()
     if wk is None:
         raise EditError(f"Chưa có lịch cho store {store} tuần {week:%d/%m/%Y}")
     rows = conn.execute(text(
@@ -161,8 +166,20 @@ def _day(d: date) -> str:
     return f"{WEEKDAY_VI[d.weekday()]} {d:%d/%m}"
 
 
-def _slots(hours) -> str:
-    return ", ".join(f"{h:02d}h" for h in hours)
+def _slots(slots) -> str:
+    """Slot start minutes -> '21:30–22:00, 23:00–23:30'."""
+    return slot_ranges(slots)
+
+
+def stored_config(cfg: Config, wk: dict) -> Config:
+    """Config of an edit / update: the demand method stored on the schedule (NULL = tcph, R-21); EditError when this engine
+    build cannot evaluate it."""
+    method = dm.normalise(wk.get("DemandMethod")) or dm.STORED_DEFAULT
+    try:
+        method = dm.validate(method)
+    except dm.DemandMethodError as exc:
+        raise EditError(str(exc)) from exc
+    return cfg.with_overrides(demand_method=method)
 
 
 def _issue_vi(i, r: Roster, cfg: Config) -> tuple[str, str, str]:
@@ -215,10 +232,10 @@ def _issue_vi(i, r: Roster, cfg: Config) -> tuple[str, str, str]:
             o = cal.ft_close_shift(cfg.ft_shift_hours)
             return ERR, "Đóng cửa", f"{_day(d)}: không có quản lý làm ca đóng cửa {fmt_hhmm(o[0])}-{fmt_hhmm(o[1])}"
         if c == "INVALID_MANAGER_COVERAGE":
-            hs = [h for h in cal.operating_hours if st.scheduled_manager(h) < 1]
+            hs = [h for h in cal.operating_slots if st.scheduled_manager(h) < 1]
             return ERR, "Quản lý (MOD)", f"{_day(d)}: không có quản lý lúc {_slots(hs)}"
         if c == "MIN_STORE_COVERAGE_VIOLATION":
-            hs = [h for h in cal.operating_hours if st.staff.get(h, 0) < store.min_staff_per_slot]
+            hs = [h for h in cal.operating_slots if st.staff.get(h, 0) < store.min_staff_per_slot]
             return ERR, "Số người tối thiểu", f"{_day(d)}: dưới {store.min_staff_per_slot} người lúc {_slots(hs)}"
         if c == "TRAINING_MANAGER_REGULAR_PAIR_REQUIRED":
             return ERR, "Quản lý Training", f"{at}: quản lý Training không có quản lý Regular làm cùng ca"
@@ -249,38 +266,71 @@ def check_roster(swi, r: Roster, cfg: Config) -> tuple[list[dict], dict]:
             out.append({"severity": sev, "rule": rule, "message": msg, "employeeId": i.employee_id, "workDate": i.date,
                         "key": key, "metric": 0.0})
     store = r.store
-    daily = build_daily_kpi(swi, r, build_slot_coverage(swi, r, cfg))
+    coverage = build_slot_coverage(swi, r, cfg)
+    daily = build_daily_kpi(swi, r, coverage)
+    gap_slots: dict = {}
+    for d, m, g in zip(coverage["date"], coverage["slot"], coverage["staff_gap"], strict=True):
+        if g > 0:
+            gap_slots.setdefault(d, {}).setdefault(int(g), []).append(int(m))
     for x in daily.to_dict("records"):
         d = x["date"]
         if x.get("status") != "OPEN":
             continue
         gap = _num(x.get("staff_gap_hours")) or 0.0
         if gap > 0:
+            where = "; ".join(f"thiếu {n} người lúc {_slots(ms)}" for n, ms in sorted(gap_slots.get(d, {}).items()))
             out.append({"severity": WARN, "rule": "Thiếu người theo nhu cầu", "employeeId": None, "workDate": d,
-                        "message": f"{_day(d)}: thiếu {gap:g} giờ-người so với nhu cầu theo forecast",
+                        "message": f"{_day(d)}: thiếu {gap:g} giờ-người so với nhu cầu theo forecast" + (f" ({where})" if where else ""),
                         "key": ("staff_gap", d), "metric": gap})
         tcph = _num(x.get("tcph"))
-        if tcph is not None and not x.get("tcph_in_band"):
+        if tcph is not None and store.tcph_target > 0 and not x.get("tcph_in_band"):
             hrs = _num(x.get("labor_reg")) or 0                      # TCPH hours: Regular only
-            lo, hi = _num(x.get("band_min_hours")), _num(x.get("band_max_hours"))
+            lo, hi = _num(x.get("tcph_band_min_hours")), _num(x.get("tcph_band_max_hours"))
+            if lo is None:
+                lo, hi = _num(x.get("band_min_hours")), _num(x.get("band_max_hours"))
             side = "thấp" if tcph < store.tcph_floor else "cao"
             band = f", khung {lo:.1f}–{hi:.1f}h" if lo is not None and hi is not None else ""
             out.append({"severity": WARN, "rule": "TCPH ngày", "employeeId": None, "workDate": d,
                         "message": f"{_day(d)}: TCPH {tcph:.2f} {side} hơn khung {store.tcph_floor:.2f}–{store.tcph_ceiling:.2f} "
                                    f"(giờ công {hrs:g}h{band})",
                         "key": ("tcph_day", d, side), "metric": abs(tcph - store.tcph_target)})
+        cpch = _num(x.get("cpch"))
+        if store.uses_cpch and cpch is not None and x.get("cpch_in_band") is False:
+            hrs = _num(x.get("labor_reg")) or 0
+            lo, hi = _num(x.get("band_min_hours")), _num(x.get("band_max_hours"))
+            side = "thấp" if cpch < store.prod_floor else "cao"
+            band = f", khung {lo:.1f}–{hi:.1f}h" if lo is not None and hi is not None else ""
+            out.append({"severity": WARN, "rule": "CPCH ngày", "employeeId": None, "workDate": d,
+                        "message": f"{_day(d)}: CPCH {cpch:.2f} {side} hơn khung {store.prod_floor:.2f}–{store.prod_ceiling:.2f} "
+                                   f"(giờ công {hrs:g}h{band})",
+                        "key": ("cpch_day", d, side), "metric": abs(cpch - store.prod_target)})
     tc = float(daily["adtc"].fillna(0).sum()) if "adtc" in daily else 0.0
     hours = float(daily["labor_reg"].fillna(0).sum()) if len(daily) else 0.0
     wk = tc / hours if hours > 0 else None
-    if wk is not None and not store.tcph_floor - 1e-9 <= wk <= store.tcph_ceiling + 1e-9:
+    cups = float(daily["cups"].fillna(0).sum()) if "cups" in daily.columns else None
+    wk_cpch = cups / hours if cups is not None and hours > 0 else None
+    if wk is not None and store.tcph_target > 0 and not store.tcph_floor - 1e-9 <= wk <= store.tcph_ceiling + 1e-9:
         side = "thấp" if wk < store.tcph_floor else "cao"
         out.append({"severity": WARN, "rule": "TCPH tuần", "employeeId": None, "workDate": None,
                     "message": f"TCPH tuần {wk:.2f} {side} hơn khung {store.tcph_floor:.2f}–{store.tcph_ceiling:.2f} "
                                f"(target {store.tcph_target:.2f}; giờ công {hours:g}h)",
                     "key": ("tcph_week", side), "metric": abs(wk - store.tcph_target)})
+    if store.uses_cpch and wk_cpch is not None and not store.prod_floor - 1e-9 <= wk_cpch <= store.prod_ceiling + 1e-9:
+        side = "thấp" if wk_cpch < store.prod_floor else "cao"
+        out.append({"severity": WARN, "rule": "CPCH tuần", "employeeId": None, "workDate": None,
+                    "message": f"CPCH tuần {wk_cpch:.2f} {side} hơn khung {store.prod_floor:.2f}–{store.prod_ceiling:.2f} "
+                               f"(target {store.prod_target:.2f}; giờ công {hours:g}h)",
+                    "key": ("cpch_week", side), "metric": abs(wk_cpch - store.prod_target)})
     gap_total = float(daily["staff_gap_hours"].fillna(0).sum()) if "staff_gap_hours" in daily else 0.0
     summary = {"tcph": round(wk, 2) if wk is not None else None, "laborHours": round(hours, 1), "staffGapHours": round(gap_total, 1),
-               "tcphMin": round(store.tcph_floor, 2), "tcphMax": round(store.tcph_ceiling, 2), "tcphTarget": round(store.tcph_target, 2)}
+               "tcphMin": round(store.tcph_floor, 2) if store.tcph_target > 0 else None,
+               "tcphMax": round(store.tcph_ceiling, 2) if store.tcph_target > 0 else None,
+               "tcphTarget": round(store.tcph_target, 2) if store.tcph_target > 0 else None,
+               "method": cfg.demand_method,
+               "cpch": round(wk_cpch, 2) if wk_cpch is not None else None,
+               "cpchMin": round(store.prod_floor, 2) if store.uses_cpch else None,
+               "cpchMax": round(store.prod_ceiling, 2) if store.uses_cpch else None,
+               "cpchTarget": round(store.prod_target, 2) if store.uses_cpch else None}
     return out, summary
 
 
@@ -387,6 +437,7 @@ def apply_edits(store: str, week: date, edits: list[ShiftEdit], user: str = "sys
         if stale:
             raise EditError("Lịch cũ: lịch bận / đi hỗ trợ của tuần đã đổi sau khi tạo lịch. Bấm \"Cập nhật lịch\" trước khi sửa ca")
         wk, stored = load_stored(conn, store, week)
+        cfg = stored_config(cfg, wk)
         sunday = week + timedelta(days=6)
         nxt_mon = {eid: _minutes(v) for eid, v in conn.execute(text(
             "SELECT EmployeeId, StartTime FROM sched.ScheduleRoster WHERE StoreCode = :s AND WorkDate = :d AND DayType = N'Làm'"),
@@ -394,7 +445,8 @@ def apply_edits(store: str, week: date, edits: list[ShiftEdit], user: str = "sys
 
     issues = IssueLog(store_id=store, week_start=week)
     swi, issues = prepare_store_week(store, week, cfg, SqlSource(availability_week=wk["AvailabilityWeek"]), issues=issues,
-                                     stored_schedule=True)
+                                     stored_schedule=True, stored_cpch_target=_num(wk.get("CpchTarget")),
+                                     stored_store_isb=_num(wk.get("StoreIsb")), stored_cup_window=wk.get("CupPerTcWindowEnd"))
     if swi is None or issues.has_critical():
         crit = "; ".join(i.message for i in issues if i.severity == CRITICAL)[:500]
         raise EditError(f"Không đọc được dữ liệu đầu vào của store-tuần: {crit or 'lỗi không rõ'}")

@@ -11,6 +11,7 @@ from auto_scheduling import service
 def _patch(monkeypatch):
     updates, ran = [], []
     monkeypatch.setattr(service, "_update", lambda engine, run_id, **cols: updates.append(cols))
+    monkeypatch.setattr(service.dm, "read_current", lambda engine: "tcph")       # switch table (no DB in this test)
     monkeypatch.setattr(service, "run_store_week", lambda *a, **k: ran.append(a) or (_ for _ in ()).throw(RuntimeError("stop")))
     return updates, ran
 

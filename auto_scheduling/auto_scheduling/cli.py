@@ -9,6 +9,18 @@ Back-test (so sánh lịch SM với engine trên TC thực tế):
     python -m auto_scheduling backtest-template --stores 2184,2189,2030 --weeks 2026-10-26:2026-11-23 --out tc_template.xlsx
     python -m auto_scheduling load-actuals --tc tc_thuc_te.xlsx --file2 "File2_2184_*.xlsx" --attendance cham_cong.xlsx
     python -m auto_scheduling backtest --stores 2184,2189,2030 --weeks 2026-10-26:2026-11-23
+
+Cup per TC (CPCH):
+    python -m auto_scheduling sync-cup-per-tc --stores 2019 --as-of 2026-12-09
+
+Cách tính nhu cầu (toàn chuỗi, sched.demand_method_setting; spec 001):
+    python -m auto_scheduling demand-method                 # giá trị hiện tại + lịch sử
+    python -m auto_scheduling demand-method --set tcph --user ops@phuclong.com.vn
+    run / check / schedule / backtest: --demand-method tcph (thắng env SCHED_DEMAND_METHOD và bảng)
+
+So sánh TCPH-30 với baseline TCPH-60 (spec 001 T-24, chụp bằng engine trước tag pre-30min-grid):
+    python -m auto_scheduling backtest --stores 2189,2030 --weeks 2026-10-26:2026-11-16 \
+        --compare-baseline reports/baseline_tcph60_week_20261026-20261116.parquet
 """
 from __future__ import annotations
 
@@ -17,7 +29,7 @@ import sys
 
 from .config import DEFAULT_CONFIG, REPORTS_DIR
 from .pipeline import RunResult, SqlSource, prepare_store_week, run_store_week
-from .timeutil import WEEKDAYS, to_date
+from .timeutil import WEEKDAYS, fmt_hhmm, to_date
 
 
 def _paths(args) -> SqlSource:
@@ -26,6 +38,49 @@ def _paths(args) -> SqlSource:
 
     aw = getattr(args, "availability_week", None) or get_settings().default_availability_week
     return SqlSource(availability_week=to_date(aw) if aw else None)
+
+
+def _demand_method(args) -> str:
+    """--demand-method > SCHED_DEMAND_METHOD > sched.vw_demand_method_current > cpch; SystemExit with the Vietnamese message
+    when the value is invalid or this engine build cannot schedule with it (cpch before phase P3)."""
+    from .inputs import demand_method as dm
+    from .settings import get_settings
+
+    engine = None
+    if not getattr(args, "demand_method", None) and not get_settings().demand_method:
+        from .db import get_engine
+        engine = get_engine()
+    raw, src = dm.resolve(getattr(args, "demand_method", None), get_settings().demand_method, engine)
+    try:
+        method = dm.validate(raw)
+    except dm.DemandMethodError as exc:
+        raise SystemExit(f"{exc} [nguồn: {src}]") from exc
+    print(f"cách tính nhu cầu: {method.upper()} (nguồn: {src})")
+    return method
+
+
+def _cmd_demand_method(args) -> int:
+    """Show / set the chain-wide demand method (sched.demand_method_setting, append-only)."""
+    import getpass
+
+    from .db import get_engine
+    from .inputs import demand_method as dm
+
+    eng = get_engine()
+    if args.set:
+        try:
+            new_id = dm.set_method(eng, args.set, args.user or getpass.getuser(), args.note)
+        except dm.DemandMethodError as exc:
+            print(exc)
+            return 2
+        print(f"đã ghi cách tính {dm.normalise(args.set)} (Id {new_id}); áp dụng cho lần Tạo lịch tiếp theo")
+        if dm.normalise(args.set) not in dm.READY_METHODS:
+            print(f"CẢNH BÁO: {dm.not_ready_message(dm.normalise(args.set))}")
+    cur = dm.read_current(eng)
+    print(f"hiện tại: {cur or '(bảng trống -> ' + dm.DEFAULT_METHOD + ')'}")
+    for h in dm.history(eng, 10):
+        print(f"  #{h['Id']} {h['Method']} · {h['ChangedBy']} · {h['ChangedAt']:%d/%m/%Y %H:%M}" + (f" · {h['Note']}" if h["Note"] else ""))
+    return 0
 
 
 def _cmd_load_inputs(args) -> int:
@@ -57,9 +112,14 @@ def _cmd_load_inputs(args) -> int:
 
 def _cmd_run(args) -> int:
     """Platform run: SQL inputs -> engine -> sched.Schedule* (+ sched.engine_run log), same path as the web UI."""
+    import os
+
     from .service import run_and_store
     from .settings import get_settings
 
+    if args.demand_method:                     # --demand-method wins over SCHED_DEMAND_METHOD and the table (AC-02)
+        os.environ["SCHED_DEMAND_METHOD"] = args.demand_method
+        get_settings.cache_clear()
     aw = args.availability_week or get_settings().default_availability_week
     rc = 0
     for sid in [s.strip() for s in args.stores.split(",") if s.strip()]:
@@ -72,14 +132,14 @@ def _cmd_run(args) -> int:
 
 def _cmd_check(args) -> int:
     cfg = DEFAULT_CONFIG.with_overrides(allow_past_weeks=args.allow_past_weeks or None,
-                                        forecast_quantile=args.quantile)
+                                        forecast_quantile=args.quantile, demand_method=_demand_method(args))
     week = to_date(args.week)
     swi, issues = prepare_store_week(args.store, week, cfg, _paths(args))
 
     print(f"== store {args.store} week {week} (quantile {cfg.forecast_quantile}) ==")
     if swi is not None:
         s, cal = swi.store, swi.calendar
-        print(f"hours {s.hours_label} | window {cal.window_hours:g}h | slots/day {len(cal.operating_hours)} | "
+        print(f"hours {s.hours_label} | window {cal.window_hours:g}h | 30-min slots/day {len(cal.operating_slots)} | "
               f"tcph_target {s.tcph_target:g} (band {s.band_label})")
         print(f"employees {len(swi.employees)} (manager-group {sum(e.counts_as_mod for e in swi.employees)}, "
               f"FT {sum(e.employment_type == 'FT' for e in swi.employees)}, PT {sum(e.employment_type == 'PT' for e in swi.employees)}) "
@@ -89,7 +149,7 @@ def _cmd_check(args) -> int:
         cols = ["date", "dow", "day_type", "adtc", "required_staff_hours", "band_min_hours", "band_max_hours",
                 "floor_hours", "max_achievable_tcph", "target_feasible", "peak_required"]
         print(d[cols].round(2).to_string(index=False))
-        print("peak windows:", ", ".join(f"{w.date:%a} {w.start_hour:02d}-{w.end_hour:02d}" for w in swi.peak_windows) or "none")
+        print("peak windows:", ", ".join(f"{w.date:%a} {fmt_hhmm(w.start_min)}-{fmt_hhmm(w.end_min)}" for w in swi.peak_windows) or "none")
 
         out_dir = REPORTS_DIR / f"check_{args.store}_{week:%Y%m%d}"
         out_dir.mkdir(parents=True, exist_ok=True)
@@ -125,7 +185,7 @@ def print_run_summary(res: RunResult, verbose: bool = False) -> None:
           f"coverage {k.coverage_pct:.1f}% ({k.coverage_status}) | MOD coverage {k.manager_coverage_pct:.1f}% ({k.manager_coverage_status})")
     d = res.daily_kpi[res.daily_kpi["status"] == "OPEN"]
     cols = ["date", "weekday", "adtc", "labor_reg", "labor_train", "labor_nso", "tcph", "tcph_in_band", "band_min_hours", "band_max_hours",
-            "required_hours", "scheduled_hours", "staff_gap_hours", "manager_gap_slots", "overstaff_hours"]
+            "required_hours", "scheduled_hours", "staff_gap_hours", "manager_gap_hours", "overstaff_hours"]
     print(d[cols].round(2).to_string(index=False))
     print("\nroster (hours/week):")
     print(res.grid.to_string(index=False))
@@ -154,7 +214,7 @@ def print_run_summary(res: RunResult, verbose: bool = False) -> None:
 
 def _cmd_schedule(args) -> int:
     cfg = DEFAULT_CONFIG.with_overrides(allow_past_weeks=args.allow_past_weeks or None, forecast_quantile=args.quantile,
-                                        tcph_priority=args.priority)
+                                        tcph_priority=args.priority, demand_method=_demand_method(args))
     week = to_date(args.week)
     stores = [s.strip() for s in args.stores.split(",") if s.strip()]
     rc = 0
@@ -245,8 +305,41 @@ def _cmd_load_actuals(args) -> int:
     return rc
 
 
+def _cmd_compare_baseline(args) -> int:
+    """Spec 001 T-24 / AC-31: the 30-min engine on the store-weeks of a TCPH-60 baseline -> Excel "TCPH 30 vs 60"."""
+    from pathlib import Path
+
+    from .backtest.compare_baseline import compare, read_baseline, run_current, save_snapshot, write_compare
+    from .settings import get_settings
+
+    method = _demand_method(args)
+    if method != "tcph":
+        raise SystemExit("--compare-baseline so sánh với baseline TCPH-60: chạy với --demand-method tcph")
+    base = read_baseline(args.compare_baseline)
+    wanted_stores = {s.strip() for s in args.stores.split(",") if s.strip()} - {"*"}
+    weeks = set(_weeks(args.weeks))
+    pairs = sorted({(r.store_id, r.week_start) for r in base["week"].itertuples(index=False)
+                    if (not wanted_stores or r.store_id in wanted_stores) and r.week_start in weeks}, key=lambda x: (x[1], x[0]))
+    if not pairs:
+        print("Không có store-tuần nào của baseline khớp --stores / --weeks")
+        return 1
+    aw_s = args.availability_week or get_settings().default_availability_week
+    snap = run_current(pairs, DEFAULT_CONFIG.with_overrides(demand_method=method), to_date(aw_s) if aw_s else None)
+    sheets = compare(base, snap.frames())
+    stamp = f"{pairs[0][1]:%Y%m%d}-{pairs[-1][1]:%Y%m%d}"
+    for p in save_snapshot(snap, REPORTS_DIR, "tcph30", stamp):
+        print(p)
+    out = Path(args.out) if args.out else REPORTS_DIR / f"compare_tcph30_vs_tcph60_{stamp}.xlsx"
+    print(f"báo cáo: {write_compare(sheets, out)}")
+    print(sheets["Tổng hợp"].to_string(index=False))
+    return 0
+
+
 def _cmd_backtest(args) -> int:
     from pathlib import Path
+
+    if args.compare_baseline:
+        return _cmd_compare_baseline(args)
 
     from .backtest import actuals as act
     from .backtest.report import write_report
@@ -269,9 +362,10 @@ def _cmd_backtest(args) -> int:
     aw_s = args.availability_week or get_settings().default_availability_week
     aw = to_date(aw_s) if aw_s else None
     results = []
+    bt_cfg = DEFAULT_CONFIG.with_overrides(demand_method=_demand_method(args))
     for week in _weeks(args.weeks):
         for sid in [s.strip() for s in args.stores.split(",") if s.strip()]:
-            res = run_backtest(sid, week, DEFAULT_CONFIG, aw, eng, files)
+            res = run_backtest(sid, week, bt_cfg, aw, eng, files)
             results.append(res)
             parts = [f"{SCENARIOS[k].split(' · ')[0]}: {sc.week['labor_hours']:g}h · đủ người {sc.week['coverage_pct']}% · "
                      f"TCPH {sc.week['tcph']}" for k, sc in res.cards.items()]
@@ -340,6 +434,55 @@ def _cmd_sync_actuals(args) -> int:
               + ", ".join(res.missing_last_day[:20]) + (" …" if n > 20 else ""))
         if n == res.stores:
             return 2
+    return 0
+
+
+def _cmd_sync_promotions(args) -> int:
+    """SAGE -> sched.promotion (xóa nạp lại toàn bộ). Exit 3 khi không đọc được SAGE."""
+    from .db import get_engine
+    from .promo_sync import sync_promotions
+
+    try:
+        res = sync_promotions(get_engine(), to_date(args.since), dry_run=args.dry_run)
+    except Exception as e:  # noqa: BLE001 - connection / driver errors differ
+        print(f"Không đọc được SAGE: {str(e).splitlines()[0][:200]}")
+        return 3
+    print(("[thử] " if args.dry_run else "") + f"{res.rows} chương trình x kênh"
+          + (f" · {res.first:%d/%m/%Y}–{res.last:%d/%m/%Y}" if res.first else ""))
+    return 0
+
+
+def _cmd_sync_cup_per_tc(args) -> int:
+    """Cup per TC (ly đồ uống / bill) từ Databricks -> sched.actual_cups_30min, sched.cup_per_tc, sched.cup_uplift [09-Dec-2026].
+    Exit 3 khi lỗi Databricks (không ghi gì), 4 khi có sale_type chưa ánh xạ kênh (vẫn ghi, sale_type đó bị bỏ) [PROPOSED]."""
+    import getpass
+
+    from databricks.sdk.errors import DatabricksError
+
+    from .cup_sync import format_unmapped, sync_cup_per_tc
+    from .db import get_engine
+
+    stores = [s.strip() for s in args.stores.split(",") if s.strip()] if args.stores else None
+    try:
+        res = sync_cup_per_tc(get_engine(), args.user or getpass.getuser(), stores=stores,
+                              date_from=to_date(args.date_from) if args.date_from else None,
+                              date_to=to_date(args.date_to) if args.date_to else None,
+                              as_of=to_date(args.as_of) if args.as_of else None,
+                              overlap_days=args.overlap, uplift=not args.no_uplift, dry_run=args.dry_run)
+    except (DatabricksError, ValueError, RuntimeError, TimeoutError) as e:
+        print(f"Không lấy được dữ liệu từ Databricks: {str(e).split('. Config:')[0]}")
+        print("Kiểm tra token / profile (SCHED_DATABRICKS_PROFILE hoặc DATABRICKS_HOST + DATABRICKS_TOKEN) và quyền đọc "
+              "udp_sharing_data.wcm_to_plh_fin.plh_bill_detail_vw")
+        return 3
+    print(("[thử] " if res.dry_run else "") + f"as-of {res.as_of:%d/%m/%Y} (cửa sổ tới {res.window_end:%d/%m/%Y}) · "
+          f"nạp bill {res.date_from:%d/%m/%Y}–{res.date_to:%d/%m/%Y} · {res.stores} store · {res.actual_rows} dòng 30 phút · "
+          f"cup_per_tc {res.cup_rows} dòng · uplift {res.uplift_rows} dòng · ngày đặc biệt mới {res.special_added}"
+          + (f" · run {res.run_id}" if res.run_id else ""))
+    for issue in res.issues:
+        print(f"WARNING {issue.code}: {issue.message}")
+    if res.unmapped:
+        print(f"WARNING sale_type chưa ánh xạ kênh (không tính, thêm vào sched.cup_sale_type_channel): {format_unmapped(res.unmapped)}")
+        return 4
     return 0
 
 
@@ -633,7 +776,14 @@ def main(argv: list[str] | None = None) -> int:
     ru.add_argument("--stores", required=True)
     ru.add_argument("--week", required=True, help="week_start, Monday YYYY-MM-DD")
     ru.add_argument("--availability-week", default=None, help="busy-data week reused for back-test (default SCHED_DEFAULT_AVAILABILITY_WEEK)")
+    ru.add_argument("--demand-method", default=None, help="cpch / tcph (mặc định: SCHED_DEMAND_METHOD, rồi sched.demand_method_setting)")
     ru.set_defaults(func=_cmd_run)
+
+    dmp = sub.add_parser("demand-method", help="xem / đổi cách tính nhu cầu toàn chuỗi (sched.demand_method_setting)")
+    dmp.add_argument("--set", default=None, help="cpch / tcph: ghi 1 dòng mới (áp dụng cho lần Tạo lịch tiếp theo)")
+    dmp.add_argument("--user", default=None, help="ChangedBy (email)")
+    dmp.add_argument("--note", default=None, help="ghi chú")
+    dmp.set_defaults(func=_cmd_demand_method)
 
     def common(sp):
         sp.add_argument("--week", required=True, help="week_start, Monday YYYY-MM-DD")
@@ -642,6 +792,7 @@ def main(argv: list[str] | None = None) -> int:
         sp.add_argument("--availability-week", default=None,
                         help="Monday of the busy-data week reused for the schedule week (back-test); default SCHED_DEFAULT_AVAILABILITY_WEEK")
         sp.add_argument("-v", "--verbose", action="store_true", help="also print WARNING/INFO issues")
+        sp.add_argument("--demand-method", default=None, help="cpch / tcph (mặc định: SCHED_DEMAND_METHOD, rồi sched.demand_method_setting)")
 
     c = sub.add_parser("check", help="load + validate inputs and build demand for one store-week")
     c.add_argument("--store", required=True)
@@ -675,6 +826,9 @@ def main(argv: list[str] | None = None) -> int:
     bt.add_argument("--tc-file", nargs="*", help="đọc TC thực tế từ file thay vì DB (chạy thử)")
     bt.add_argument("--file2-file", nargs="*", help="đọc File 2 SM từ file thay vì DB (chạy thử)")
     bt.add_argument("--attendance-file", nargs="*", help="đọc chấm công từ file thay vì DB (chạy thử)")
+    bt.add_argument("--demand-method", default=None, help="cpch / tcph (mặc định: SCHED_DEMAND_METHOD, rồi sched.demand_method_setting)")
+    bt.add_argument("--compare-baseline", default=None,
+                    help="file reports/baseline_tcph60_week_<kỳ>.parquet: so sánh engine 30 phút với baseline TCPH-60 (spec 001 T-24)")
     bt.set_defaults(func=_cmd_backtest)
 
     lr = sub.add_parser("labor-rates", help="đơn giá chi phí nhân sự (SAP 641170* theo tháng) -> sched.labor_cost_rate")
@@ -731,6 +885,25 @@ def main(argv: list[str] | None = None) -> int:
     sy.add_argument("--user", default=None, help="LoadedBy (email)")
     sy.add_argument("--dry-run", action="store_true", help="chỉ query Databricks và in, không ghi DB")
     sy.set_defaults(func=_cmd_sync_actuals)
+
+    sc = sub.add_parser("sync-cup-per-tc", help="cup per TC (ly đồ uống / bill) theo store x kênh x thứ x giờ + uplift ngày đặc biệt "
+                                                "từ Databricks -> sched.cup_per_tc / sched.cup_uplift (chạy thứ 2 hằng tuần)")
+    sc.add_argument("--stores", default=None, help="mặc định: tất cả store đang hoạt động")
+    sc.add_argument("--from", dest="date_from", default=None,
+                    help="ngày đầu nạp bill (mặc định: ngày đã nạp − --overlap, hoặc đầu cửa sổ 8 tuần nếu store chưa đủ dữ liệu)")
+    sc.add_argument("--to", dest="date_to", default=None, help="ngày cuối nạp bill (mặc định: --as-of − 1; không bao giờ lấy hôm nay)")
+    sc.add_argument("--as-of", dest="as_of", default=None,
+                    help="tính như ngày này (mặc định hôm nay, giờ VN): cửa sổ 8 ngày cùng thứ <= as-of − 1, snapshot WindowEnd = as-of − 1")
+    sc.add_argument("--overlap", type=int, default=3, help="lấy lại N ngày trước ngày đã nạp (bill về trễ), mặc định 3")
+    sc.add_argument("--no-uplift", action="store_true", help="không tính lại uplift ngày đặc biệt (query toàn chuỗi)")
+    sc.add_argument("--user", default=None, help="ComputedBy / LoadedBy (email)")
+    sc.add_argument("--dry-run", action="store_true", help="chỉ query Databricks và in, không ghi DB")
+    sc.set_defaults(func=_cmd_sync_cup_per_tc)
+
+    sp = sub.add_parser("sync-promotions", help="chương trình khuyến mãi từ SAGE (dbo.zlo_raw_promotion) -> sched.promotion (cần SCHED_SAGE_CONN)")
+    sp.add_argument("--since", default="2026-01-01", help="lấy chương trình kết thúc từ ngày này, mặc định 2026-01-01")
+    sp.add_argument("--dry-run", action="store_true", help="chỉ đọc SAGE và in, không ghi DB")
+    sp.set_defaults(func=_cmd_sync_promotions)
 
     we = sub.add_parser("weather", help="thời tiết theo ngày (Open-Meteo) cho tỉnh/thành của các store -> sched.weather_daily")
     we.add_argument("--stores", default=None, help="mặc định: store đã/đang xếp lịch được")

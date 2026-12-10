@@ -27,6 +27,14 @@ class StoreParams:
     open_staff: int
     close_staff: int
     min_staff_per_slot: int
+    # Active demand method of this run. prod_* is the band the optimizer uses (TCPH or CPCH).
+    # tcph_* stays the TCPH target so a CPCH roster can still show TCPH (R-16).
+    demand_method: str = "tcph"
+    cpch_target: float | None = None
+    store_isb: float | None = None
+    cup_window_end: date | None = None
+    cpch_ceiling_mult: float = 1.05
+    cpch_floor_mult: float = 0.95
 
     @property
     def tcph_ceiling(self) -> float:
@@ -37,8 +45,32 @@ class StoreParams:
         return self.tcph_target * self.tcph_floor_mult
 
     @property
+    def uses_cpch(self) -> bool:
+        return self.demand_method == "cpch" and self.cpch_target is not None and self.cpch_target > 0
+
+    @property
+    def prod_target(self) -> float:
+        return self.cpch_target if self.uses_cpch else self.tcph_target
+
+    @property
+    def prod_ceiling(self) -> float:
+        return self.cpch_target * self.cpch_ceiling_mult if self.uses_cpch else self.tcph_ceiling
+
+    @property
+    def prod_floor(self) -> float:
+        return self.cpch_target * self.cpch_floor_mult if self.uses_cpch else self.tcph_floor
+
+    @property
+    def prod_name(self) -> str:
+        return "CPCH" if self.uses_cpch else "TCPH"
+
+    @property
     def band_label(self) -> str:
         return f"{self.tcph_floor:.2f}-{self.tcph_ceiling:.2f}"
+
+    @property
+    def prod_label(self) -> str:
+        return f"{self.prod_floor:.2f}-{self.prod_ceiling:.2f}"
 
     @property
     def hours_label(self) -> str:

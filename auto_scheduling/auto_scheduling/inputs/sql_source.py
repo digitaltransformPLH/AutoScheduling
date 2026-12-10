@@ -99,7 +99,9 @@ def load_sql_inputs(engine: Engine, store_id: str, week_start: date, availabilit
                              "busy_from": _hhmm(r.busy_from), "busy_to": _hhmm(r.busy_to)})
         busy = pd.DataFrame(rows, columns=["employee_id", "store_id", "weekday", "busy_from", "busy_to"])
 
-        forecast = _df(conn, "SELECT * FROM sched.vw_engine_forecast WHERE store_id = :s AND week_start = :w", s=store_id, w=week_start)
+        # 30-min forecast for every demand method [DECISION 09-Dec-2026]; the hourly sched.vw_engine_forecast is not read
+        forecast = _df(conn, "SELECT * FROM sched.vw_engine_forecast_30min WHERE store_id = :s AND week_start = :w",
+                       s=store_id, w=week_start)
 
         sec = _df(conn, "SELECT * FROM sched.vw_engine_secondment WHERE (home_store = :s OR receiving_store = :s) "
                         "AND end_date >= :d0 AND start_date <= :d1", s=store_id, d0=week_start, d1=week_start + timedelta(days=6))
