@@ -74,6 +74,17 @@ User: Thanh (OPS, Phúc Long). Trả lời bằng tiếng Việt, giữ thuật 
   Cập nhật lịch / sửa ca chạy được cho tuần hiện tại (`prepare_store_week(stored_schedule=True)`); tạo lịch mới vẫn chỉ tuần sau.
   Điều động luôn đọc theo ngày thật của tuần (không dời theo tuần lịch bận back-test); .NET luôn set `SCHED_DEFAULT_AVAILABILITY_WEEK`
   (rỗng khi `Scheduling:DefaultAvailabilityWeek` null) để `.env` của repo không lọt vào.
+- Engine một cách tính CPCH (10/12, coverage first; TCPH chỉ tham khảo): lưới 30 phút, số người cần mỗi slot = round_half_up(ly ÷ target ÷ 0,5), tối thiểu 2,
+  target CPCH = 8 + (ISB − 1) × 1,0 (8–10); ly = TC dự báo theo kênh × cup per TC (`sched.cup_per_tc`, `sync-cup-per-tc`, migration 0023–0024;
+  spec `specs/001-cpch-demand`). Ca chỉ bắt đầu / kết thúc tại :00 và :30 (UI chọn giờ bước 30 phút, kéo thả snap 30 phút).
+- Quầy theo từng ca (migration 0025, `validation/skills.py::assign_station_per_shift`, TS `lib/stations.ts` phải giống): ưu tiên vào ca sớm theo
+  Cashier > Tea/Coffee Prep > Topping > Presenter > Bread > Lobby; luôn có Cashier + 1 người pha chế; không Lobby lúc mở cửa.
+- Baseline CPCH / giờ công (migration 0026, `inputs/baseline.py`): Σ ly ÷ Σ giờ chấm công của tối đa 3 kỳ lương (26 → 25) trước tuần, lưu `ScheduleWeeks.Baseline*`.
+- Khuyến mãi (10/12): `sync-promotions` đọc SAGE `dbo.zlo_raw_promotion` (`SCHED_SAGE_CONN` trong `.env`, chỉ đọc) → `sched.promotion` (migration 0027, cột `Detail`
+  = tặng gì / combo mấy ly / giá, 0028) → `vw_promotion_day`; popup ngày hiện theo kênh (Dine in / App-Web / Grab / Be / Zalo / Xanh / Shopee), nhóm Mua tặng /
+  Merchandise kèm nước / Combo / Giảm giá / Giảm giá món. Backtest: uplift lên cup per TC yếu, không đưa vào engine.
+- Số ly + Food thực tế (migration 0029): `sync-actuals` ghi thêm `Cups` (LY, trừ PC - Extra) và `Food` (category "Bánh (bánh kẹo…" gồm bánh / sữa chua / mì Ý / flan + bánh mì que)
+  vào `actual_tc_hourly` / `actual_sales_daily`; card "Số ly thực tế" đọc từ đó.
 - Phê duyệt (07/12, trang "Phê duyệt" + badge menu, `api/v1/approvals/*`, migration 0020):
   * Đi hỗ trợ: store gốc tạo / sửa → `Status = Pending` (chờ store nhận); store nhận (Employee.Manage + quyền store nhận) chấp nhận
     → Active, hoặc từ chối → Rejected. Luôn chờ store nhận duyệt, kể cả người tạo có quyền store nhận (AM / OM / Admin tự duyệt ở trang Phê duyệt). Engine chỉ dùng Active
@@ -106,7 +117,7 @@ User: Thanh (OPS, Phúc Long). Trả lời bằng tiếng Việt, giữ thuật 
 
 ## Commands (từ gốc repo, PowerShell)
 - Python: `.venv\Scripts\python` (3.13). Cài: `.venv\Scripts\python -m pip install -e auto_scheduling -e services/api`
-- DB: `.env` trỏ **10.235.64.126** (`AutoScheduling`, từ 30/11; .125 cũ không dùng nữa). Migrate: `.venv\Scripts\python -m alembic -c db/alembic.ini upgrade head` (head 0022)
+- DB: `.env` trỏ **10.235.64.126** (`AutoScheduling`, từ 30/11; .125 cũ không dùng nữa). Migrate: `.venv\Scripts\python -m alembic -c db/alembic.ini upgrade head` (head 0029)
 - Back-test (A lịch SM / A2 chấm công / B engine + forecast / C engine + TC thực tế, xem `auto_scheduling/BACKTEST.md`):
   `load-actuals --tc … --file2 … --attendance …` → `sched.actual_tc_hourly` / `sched.actual_roster`; `backtest --stores … --weeks 2026-10-26:2026-11-23`
   → `reports/backtest_*.xlsx` (engine chạy trong bộ nhớ, không ghi Schedule*); `backtest-template` = file mẫu điền TC thực tế.
@@ -114,7 +125,7 @@ User: Thanh (OPS, Phúc Long). Trả lời bằng tiếng Việt, giữ thuật 
   sales = net_sale_amount gồm VAT, trừ đơn trả hàng), không qua CSV: `sync-actuals` (`actuals_sync.py`, databricks-sdk Statement
   Execution) → `sched.actual_tc_hourly` / `sched.actual_sales_daily`; mặc định mọi store đang hoạt động, từ ngày đã nạp − 3 ngày tới D-1
   (không lấy hôm nay); exit 2 = chưa có D-1, 3 = lỗi Databricks. Auth: `SCHED_DATABRICKS_PROFILE` (hoặc `DATABRICKS_HOST` + `DATABRICKS_TOKEN`),
-  warehouse `SCHED_DATABRICKS_WAREHOUSE_ID` / `DATABRICKS_WAREHOUSE_ID`. Chạy hằng ngày 07:00 + 12:00: `scripts
+  warehouse `SCHED_DATABRICKS_WAREHOUSE_ID` / `DATABRICKS_WAREHOUSE_ID`. Task Windows (máy Thanh, sau chuyển server): sync-actuals 08:30 hằng ngày, weather T2 08:00, sync-cup-per-tc T2 09:00: `scripts
 egister-actuals-sync.ps1`
   (log `auto_scheduling/reports/sync`). `load-sales --file` / `load-actuals --tc` chỉ còn để dự phòng. Chi tiết: `auto_scheduling/ACTUALS_SYNC.md`.
 - Chấm công HR (COL + back-test A2): SharePoint Tài chính `BI01- Finance/Data/Labor/HR_Bang cham cong/<năm>` đồng bộ OneDrive về máy
@@ -123,7 +134,7 @@ egister-actuals-sync.ps1`
 - Nạp input: `cd auto_scheduling; ..\.venv\Scripts\python -m auto_scheduling load-inputs --stores 2189,2030 --week 2026-11-16 --tcph 2189=5.75,2184=6.08,2030=5.64`
 - Chạy engine → DB: `..\.venv\Scripts\python -m auto_scheduling run --stores 2189,2184,2030 --week 2026-11-09`
 - .NET SDK 10: `$env:USERPROFILE\.dotnet\dotnet.exe` (cài user-local, không có trong PATH). Build: `& "$env:USERPROFILE\.dotnet\dotnet.exe" build apps/api/WorkforcePlanning.Api.csproj`
-- Deploy .NET (IIS): DB đích phải ở Alembic head (0022) trước; `Scheduling:EngineRoot` = thư mục chứa
+- Deploy .NET (IIS): DB đích phải ở Alembic head (0029) trước; `Scheduling:EngineRoot` = thư mục chứa
   `auto_scheduling/auto_scheduling/service.py` (bản publish không có engine), `Scheduling:PythonExecutable` = python đã cài
   `auto_scheduling` deps; app pool phải đăng nhập được DB (engine dùng cùng connection string). Python không chạy được → run "failed" kèm lý do.
 - Web .NET: `cd apps/web; npm ci; npm run build` (ra `apps/api/wwwroot`, commit cùng code). Dev: `npm run dev`.
