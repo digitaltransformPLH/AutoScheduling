@@ -324,6 +324,10 @@ public class SchedulingController : ControllerBase
         {
             return Conflict(new { detail = ex.Message });
         }
+        catch (ArgumentException ex)
+        {
+            return BadRequest(new { detail = ex.Message });
+        }
     }
 
     private async Task<SchedulingEnvelope<T>> EnvelopeAsync<T>(T data, CancellationToken cancellationToken) =>

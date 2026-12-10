@@ -23,6 +23,7 @@ export function RunsPage() {
       onFilter: (v, r) => r.storeCode === v, defaultFilteredValue: store ? [store] : undefined },
     { title: 'Tuần', dataIndex: 'weekStart', width: 110, render: (v: string, r) => <Link to={`/scheduling/roster?store=${r.storeCode}&week=${v}`}>{ddmmyyyy(v)}</Link> },
     { title: 'Lịch bận tuần', dataIndex: 'availabilityWeek', width: 120, render: (v: string | null) => (v ? ddmmyyyy(v) : '—') },
+    { title: 'Cách tính', dataIndex: 'demandMethod', width: 100, render: (v: string | null) => (v === 'cpch' ? 'CPCH' : 'TCPH') },
     { title: 'Trạng thái', dataIndex: 'status', width: 110, render: (v: string) => <Pill tone={STATUS[v]?.[1]}>{STATUS[v]?.[0] ?? v}</Pill> },
     { title: 'Đánh giá', dataIndex: 'assessment', width: 110, render: (v: string | null) => (v ? <Pill tone={assessmentTone[v]}>{v}</Pill> : '—') },
     { title: 'Kết quả', dataIndex: 'message', ellipsis: true },

@@ -28,6 +28,8 @@ public static class PermissionCodes
     public const string EmployeeAvailabilityManage = "Action.EmployeeAvailability.Manage";
     public const string StoreConfigView = "Action.StoreConfig.View";
     public const string StoreConfigManage = "Action.StoreConfig.Manage";
+    /// <summary>Switch the chain-wide demand method (CPCH / TCPH) used by the next "Tạo lịch".</summary>
+    public const string DemandMethodManage = "Action.DemandMethod.Manage";
 
     /// <summary>Permissions shown on the Roles page, in display order, with their Vietnamese name (written to
     /// dbo.Permissions.Name at startup).</summary>
@@ -47,6 +49,7 @@ public static class PermissionCodes
         (AmOmManage, "Quản lý phân cấp AM → OM"),
         (UserManage, "Quản lý người dùng"),
         (RoleManage, "Quản lý phân quyền"),
+        (DemandMethodManage, "Đổi cách tính nhu cầu"),
     ];
 
     /// <summary>No screen uses them any more: hidden on the Roles page.</summary>
@@ -83,6 +86,7 @@ public static class PermissionCodes
         EmployeeAvailabilityView,
         EmployeeAvailabilityManage,
         StoreConfigView,
-        StoreConfigManage
+        StoreConfigManage,
+        DemandMethodManage
     ];
 }

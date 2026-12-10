@@ -32,10 +32,15 @@ public class SchedulingReadService : ISchedulingReadService
 
     private ScheduleWeekDto WithBand(ScheduleWeekDto w)
     {
-        if (w.TcphTarget is { } t)
+        if (w.TcphTarget is { } t && t > 0)
         {
             w.TcphMin = Math.Round(t * (1 - _options.TcphBandPct), 2);
             w.TcphMax = Math.Round(t * (1 + _options.TcphBandPct), 2);
+        }
+        if (w.CpchTarget is { } c && c > 0)
+        {
+            w.CpchMin = Math.Round(c * (1 - _options.CpchBandPct), 2);
+            w.CpchMax = Math.Round(c * (1 + _options.CpchBandPct), 2);
         }
         return w;
     }
@@ -180,7 +185,51 @@ public class SchedulingReadService : ISchedulingReadService
             "SELECT * FROM sched.vw_schedule_issues WHERE StoreCode = @s AND WeekStart = @w ORDER BY Id",
             p, cancellationToken: cancellationToken))).Select(MapIssue).ToList();
 
-        return new OverviewDto { Week = week, Days = days, Hourly = hourly, Roster = roster, Issues = issues };
+        var slots = (await conn.QueryAsync(new CommandDefinition(
+            "SELECT * FROM sched.vw_schedule_slot WHERE StoreCode = @s AND WeekStart = @w ORDER BY WorkDate, SlotStartMin",
+            p, cancellationToken: cancellationToken))).Select(MapSlot).ToList();
+        await FillMissingCupRatesAsync(conn, storeCode, weekStart, week.CupPerTcWindowEnd, slots, cancellationToken);
+
+        return new OverviewDto { Week = week, Days = days, Hourly = hourly, Roster = roster, Issues = issues, Slots = slots };
+    }
+
+    // TCPH weeks store null CupPerTc. Read the engine rate (store x channel x weekday x hour) from the snapshot
+    // the engine would use. The row already applied L0→L3 when bills < 30. Do not write it back onto the slot.
+    private static async Task FillMissingCupRatesAsync(
+        SqlConnection conn, string storeCode, DateOnly weekStart, string? storedWindow,
+        List<SlotCoverageDto> slots, CancellationToken cancellationToken)
+    {
+        if (slots.Count == 0 || slots.TrueForAll(s => s.CupPerTcInstore is not null && s.CupPerTcDelivery is not null))
+            return;
+        DateTime? window = null;
+        if (!string.IsNullOrWhiteSpace(storedWindow)
+            && DateOnly.TryParse(storedWindow, System.Globalization.CultureInfo.InvariantCulture, out var stored))
+            window = stored.ToDateTime(TimeOnly.MinValue);
+        else
+            window = await conn.ExecuteScalarAsync<DateTime?>(new CommandDefinition(
+                "SELECT MAX(WindowEnd) FROM sched.vw_engine_cup_per_tc WHERE StoreCode = @s AND WindowEnd < @w",
+                new { s = storeCode, w = weekStart.ToDateTime(TimeOnly.MinValue) },
+                cancellationToken: cancellationToken));
+        if (window is null)
+            return;
+        var rows = await conn.QueryAsync(new CommandDefinition(
+            "SELECT Channel, Weekday, Hour, CupPerTc FROM sched.vw_engine_cup_per_tc WHERE StoreCode = @s AND WindowEnd = @e",
+            new { s = storeCode, e = window.Value },
+            cancellationToken: cancellationToken));
+        var map = new Dictionary<(string Channel, int Weekday, int Hour), double>();
+        foreach (var r in rows)
+            map[((string)r.Channel, Convert.ToInt32(r.Weekday), Convert.ToInt32(r.Hour))] = Convert.ToDouble(r.CupPerTc);
+        foreach (var slot in slots)
+        {
+            if (!DateOnly.TryParse(slot.WorkDate, System.Globalization.CultureInfo.InvariantCulture, out var day))
+                continue;
+            var weekday = day.DayOfWeek == DayOfWeek.Sunday ? 7 : (int)day.DayOfWeek;
+            var hour = slot.SlotStartMin / 60;
+            if (slot.CupPerTcInstore is null && map.TryGetValue(("INSTORE", weekday, hour), out var cin))
+                slot.CupPerTcInstore = cin;
+            if (slot.CupPerTcDelivery is null && map.TryGetValue(("DELIVERY", weekday, hour), out var cdel))
+                slot.CupPerTcDelivery = cdel;
+        }
     }
 
     public async Task<IReadOnlyList<RosterDayDto>> GetRosterAsync(
@@ -235,6 +284,27 @@ public class SchedulingReadService : ISchedulingReadService
                 Tc = SchedulingValueFormatter.ToDouble(r.Tc) ?? 0
             }).ToList();
 
+        // actual drink cups per day (sched.actual_sales_daily.Cups, from sync-actuals); NULL = day loaded before the column existed
+        var cupsByDay = (await conn.QueryAsync(new CommandDefinition(
+            "SELECT BusinessDate, Cups FROM sched.actual_sales_daily WHERE StoreCode = @s AND BusinessDate BETWEEN @d0 AND @d1 AND Cups IS NOT NULL",
+            p, cancellationToken: cancellationToken)))
+            .ToDictionary(r => (string)SchedulingValueFormatter.DateToString(r.BusinessDate)!, r => SchedulingValueFormatter.ToDouble(r.Cups));
+
+        var promotions = (await conn.QueryAsync(new CommandDefinition(
+            "SELECT DISTINCT WorkDate, OrderType, ChannelName, ChannelGroup, Description, Kind, Detail FROM sched.vw_promotion_day "
+            + "WHERE WorkDate BETWEEN @d0 AND @d1 AND (SiteGroup = N'ALL' OR SiteGroup = @s) ORDER BY WorkDate, OrderType, Description",
+            p, cancellationToken: cancellationToken)))
+            .Select(r => new BoardPromotionDto
+            {
+                WorkDate = SchedulingValueFormatter.DateToString(r.WorkDate) ?? "",
+                OrderType = (string)r.OrderType,
+                Channel = (string)r.ChannelName,
+                ChannelGroup = (string)r.ChannelGroup,
+                Description = (string?)r.Description ?? "",
+                Kind = (string)r.Kind,
+                Detail = (string?)r.Detail ?? ""
+            }).ToList();
+
         var col = (await conn.QueryAsync(new CommandDefinition(
             "SELECT WorkDate, LaborCost, PaidHours, Workers FROM sched.vw_actual_labor_cost_daily WHERE StoreCode = @s AND WorkDate BETWEEN @d0 AND @d1",
             p, cancellationToken: cancellationToken))).ToDictionary(r => (string)SchedulingValueFormatter.DateToString(r.WorkDate)!);
@@ -265,6 +335,7 @@ public class SchedulingReadService : ISchedulingReadService
             }
             var act = actual.Where(a => a.WorkDate == d).ToList();
             day.ActualTc = act.Count == 0 ? null : act.Sum(a => a.Tc);
+            day.ActualCups = cupsByDay.TryGetValue(d, out var cu) ? cu : null;
             days.Add(day);
         }
 
@@ -317,6 +388,7 @@ public class SchedulingReadService : ISchedulingReadService
         {
             Days = days,
             ActualHourly = actual,
+            Promotions = promotions,
             Employees = employees,
             PeriodStart = pStart.ToString("yyyy-MM-dd"),
             PeriodEnd = pEnd.ToString("yyyy-MM-dd"),
@@ -1039,7 +1111,17 @@ public class SchedulingReadService : ISchedulingReadService
         EstPtCost = SchedulingValueFormatter.ToDouble(r.EstPtCost),
         EstRevenue = SchedulingValueFormatter.ToDouble(r.EstRevenue),
         EstLaborCostPct = SchedulingValueFormatter.ToDouble(r.EstLaborCostPct),
-        ManualEdits = SchedulingValueFormatter.ToInt(r.ManualEdits)
+        ManualEdits = SchedulingValueFormatter.ToInt(r.ManualEdits),
+        DemandMethod = MethodOr((object?)r.DemandMethod, "tcph"),
+        CpchTarget = SchedulingValueFormatter.ToDouble(r.CpchTarget),
+        StoreIsb = SchedulingValueFormatter.ToDouble(r.StoreIsb),
+        BaselineCpch = SchedulingValueFormatter.ToDouble(r.BaselineCpch),
+        BaselineWeeklyHours = SchedulingValueFormatter.ToDouble(r.BaselineWeeklyHours),
+        BaselinePeriods = r.BaselinePeriods is null ? null : (string)r.BaselinePeriods,
+        WeeklyCpch = SchedulingValueFormatter.ToDouble(r.WeeklyCpch),
+        CpchInTarget = r.CpchInTarget is null ? null : SchedulingValueFormatter.ToBool(r.CpchInTarget),
+        ForecastCups = SchedulingValueFormatter.ToDouble(r.ForecastCups),
+        CupPerTcWindowEnd = SchedulingValueFormatter.DateToString(r.CupPerTcWindowEnd)
     };
 
     private static DaySummaryDto MapDaySummary(dynamic r) => new()
@@ -1066,7 +1148,12 @@ public class SchedulingReadService : ISchedulingReadService
         EstFtCost = SchedulingValueFormatter.ToDouble(r.EstFtCost),
         EstPtCost = SchedulingValueFormatter.ToDouble(r.EstPtCost),
         EstRevenue = SchedulingValueFormatter.ToDouble(r.EstRevenue),
-        EstLaborCostPct = SchedulingValueFormatter.ToDouble(r.EstLaborCostPct)
+        EstLaborCostPct = SchedulingValueFormatter.ToDouble(r.EstLaborCostPct),
+        ForecastCups = SchedulingValueFormatter.ToDouble(r.ForecastCups),
+        Cpch = SchedulingValueFormatter.ToDouble(r.Cpch),
+        CpchInTarget = r.CpchInTarget is null ? null : SchedulingValueFormatter.ToBool(r.CpchInTarget),
+        CpchHoursMin = SchedulingValueFormatter.ToDouble(r.CpchHoursMin),
+        CpchHoursMax = SchedulingValueFormatter.ToDouble(r.CpchHoursMax)
     };
 
     private static HourCoverageDto MapHourCoverage(dynamic r) => new()
@@ -1107,6 +1194,7 @@ public class SchedulingReadService : ISchedulingReadService
         SupportStore = r.SupportStore,
         SkillNote = r.SkillNote,
         SkillGapSlots = r.SkillGapSlots,
+        StationPlan = r.StationPlan,
         IsManual = SchedulingValueFormatter.ToBool(r.IsManual),
         EditedBy = r.EditedBy,
         EditedAt = SchedulingValueFormatter.DateTimeToString(r.EditedAt)
@@ -1122,6 +1210,12 @@ public class SchedulingReadService : ISchedulingReadService
         IssueCode = r.IssueCode
     };
 
+    private static string MethodOr(object? value, string fallback)
+    {
+        var text = value is null or DBNull ? null : Convert.ToString(value, System.Globalization.CultureInfo.InvariantCulture);
+        return string.IsNullOrWhiteSpace(text) ? fallback : text.Trim().ToLowerInvariant();
+    }
+
     public static SchedulingRunDto MapRun(dynamic r) => new()
     {
         RunId = SchedulingValueFormatter.ToInt(r.RunId),
@@ -1134,6 +1228,28 @@ public class SchedulingReadService : ISchedulingReadService
         RequestedBy = r.RequestedBy ?? "",
         RequestedAt = SchedulingValueFormatter.DateTimeToString(r.RequestedAt) ?? "",
         StartedAt = SchedulingValueFormatter.DateTimeToString(r.StartedAt),
-        FinishedAt = SchedulingValueFormatter.DateTimeToString(r.FinishedAt)
+        FinishedAt = SchedulingValueFormatter.DateTimeToString(r.FinishedAt),
+        DemandMethod = MethodOr((object?)r.DemandMethod, "tcph")
+    };
+
+    private static SlotCoverageDto MapSlot(dynamic r) => new()
+    {
+        WorkDate = SchedulingValueFormatter.DateToString(r.WorkDate) ?? "",
+        Weekday = r.Weekday ?? "",
+        SlotStartMin = SchedulingValueFormatter.ToInt(r.SlotStartMin),
+        TimeSlot = r.TimeSlot ?? "",
+        ForecastTc = SchedulingValueFormatter.ToDouble(r.ForecastTc) ?? 0,
+        ForecastTcInstore = SchedulingValueFormatter.ToDouble(r.ForecastTcInstore),
+        ForecastTcDelivery = SchedulingValueFormatter.ToDouble(r.ForecastTcDelivery),
+        CupPerTcInstore = SchedulingValueFormatter.ToDouble(r.CupPerTcInstore),
+        CupPerTcDelivery = SchedulingValueFormatter.ToDouble(r.CupPerTcDelivery),
+        ForecastCups = SchedulingValueFormatter.ToDouble(r.ForecastCups),
+        LaborHours = SchedulingValueFormatter.ToDouble(r.LaborHours),
+        NeededStaff = SchedulingValueFormatter.ToInt(r.NeededStaff),
+        ScheduledStaff = SchedulingValueFormatter.ToInt(r.ScheduledStaff),
+        ManagersOnDuty = SchedulingValueFormatter.ToInt(r.ManagersOnDuty),
+        MissingStaff = SchedulingValueFormatter.ToInt(r.MissingStaff),
+        Status = r.Status ?? "",
+        IsPeak = SchedulingValueFormatter.ToBool(r.IsPeak)
     };
 }

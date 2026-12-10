@@ -149,11 +149,11 @@ export function ShiftEditModal({ open, onClose, row, date, weekday, opening, clo
           <>
             <div className="rb-edit-times">
               <div className="field"><label>{t('Bắt đầu')}</label>
-                <TimePicker value={start} onChange={setStart} format="HH:mm" minuteStep={15} needConfirm={false} disabled={!canEdit} allowClear={false} />
+                <TimePicker value={start} onChange={setStart} format="HH:mm" minuteStep={30} needConfirm={false} disabled={!canEdit} allowClear={false} />
               </div>
               <span className="rb-edit-dash">–</span>
               <div className="field"><label>{t('Kết thúc')}</label>
-                <TimePicker value={end} onChange={setEnd} format="HH:mm" minuteStep={15} needConfirm={false} disabled={!canEdit} allowClear={false} />
+                <TimePicker value={end} onChange={setEnd} format="HH:mm" minuteStep={30} needConfirm={false} disabled={!canEdit} allowClear={false} />
               </div>
               <div className={`rb-edit-dur ${hours > MAX_SHIFT_H ? 'warn' : ''}`}><b>{fmt(hours, 1)}h</b>
                 <span>{hours < 1 || hours > 12 ? t('ca phải 1–12h') : t('giờ công')}</span></div>

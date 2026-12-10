@@ -13,4 +13,6 @@ public class SchedulingOptions
     public string? EngineRoot { get; set; }
     /// <summary>TCPH band around the target, chain-wide (0.05 = +-5%); must match the engine Config.tcph_band_pct.</summary>
     public double TcphBandPct { get; set; } = 0.05;
+    /// <summary>CPCH band around the store target, chain-wide (0.05 = +-5%); must match the engine Config.cpch_band_pct.</summary>
+    public double CpchBandPct { get; set; } = 0.05;
 }

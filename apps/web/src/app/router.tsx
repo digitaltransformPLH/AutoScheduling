@@ -18,6 +18,7 @@ import { SchedulingShell } from '../features/scheduling/SchedulingShell'
 import { AreaPage } from '../features/scheduling/pages/AreaPage'
 import { RosterPage } from '../features/scheduling/pages/RosterPage'
 import { RunsPage } from '../features/scheduling/pages/RunsPage'
+import { SettingsPage } from '../features/settings/SettingsPage'
 
 const schedViewPerms = [PermissionCodes.PlanningOverviewView, PermissionCodes.PlanningAnalysisView]
 const basename = getPathBase() || undefined
@@ -151,6 +152,16 @@ export function AppRouter() {
               }
             />
             <Route path="/proficiency" element={<ToEmployees />} />
+            <Route
+              path="/settings"
+              element={
+                <RequirePermission permission={PermissionCodes.DemandMethodManage}>
+                  <SchedulingShell>
+                    <SettingsPage />
+                  </SchedulingShell>
+                </RequirePermission>
+              }
+            />
             <Route
               path="/scheduling/runs"
               element={

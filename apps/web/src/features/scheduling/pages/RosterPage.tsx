@@ -35,7 +35,7 @@ const dayLabel = (t: (vi: string) => string, d?: RosterDay) =>
 
 /** Saved roster day + draft edit -> what the board shows (marked isDraft). */
 function withDraft(d: RosterDay, x: ShiftEditRequest): RosterDay {
-  const base = { ...d, isManual: true, isDraft: true, note: x.note ?? null, shiftCode: null, shiftRole: null, skillNote: null, skillGapSlots: null }
+  const base = { ...d, isManual: true, isDraft: true, note: x.note ?? null, shiftCode: null, shiftRole: null, skillNote: null, skillGapSlots: null, stationPlan: null }
   return x.action === 'set'
     ? { ...base, dayType: 'Làm', startTime: x.startTime, endTime: x.endTime, hours: spanHours(x.startTime ?? null, x.endTime ?? null), offReason: null }
     : { ...base, dayType: 'OFF', startTime: null, endTime: null, hours: 0, offReason: 'Chỉnh tay' }
@@ -226,7 +226,7 @@ export function RosterPage() {
     <main className="page page-wide">
       <div className="head">
         <div>
-          <div className="kicker">{t('Lịch làm việc')}{store ? ` · Store ${store}` : ''}</div>
+          <div className="kicker">{t('Lịch làm việc')}{store ? ` · Store ${store}` : ''}{w ? ` · ${w.demandMethod === 'cpch' ? 'CPCH' : 'TCPH'}` : ''}</div>
           <div className="rb-weeknav">
             <Button type="text" icon={<LeftOutlined />} onClick={() => go(-7)} disabled={!week} aria-label={t('Tuần trước')} />
             <div className="rb-weeknav-label">
@@ -262,12 +262,15 @@ export function RosterPage() {
         <div className="card"><Empty description={t('Chưa có lịch cho store-tuần này')} /></div>
       ) : (
         <>
-          <BoardSummary week={w} days={ov.data.days} board={board.data?.days ?? []} hourly={ov.data.hourly} rows={view.rows} />
+          <BoardSummary week={w} days={ov.data.days} board={board.data?.days ?? []} hourly={ov.data.hourly} slots={ov.data.slots} rows={view.rows} />
 
           {pending && (
             <Alert type="warning" showIcon style={{ marginBottom: 10 }}
-              message={t('{n} ca sửa tay đang chờ AM duyệt (TCPH tuần sau khi sửa {a}, ngoài band {lo} – {hi})', {
-                n: pending.editCount, a: pending.tcphAfter?.toFixed(2) ?? '—', lo: pending.tcphMin?.toFixed(2) ?? '—', hi: pending.tcphMax?.toFixed(2) ?? '—' })}
+              message={pending.demandMethod === 'cpch'
+                ? t('{n} ca sửa tay đang chờ AM duyệt (CPCH tuần sau khi sửa {a}, ngoài band {lo} – {hi})', {
+                  n: pending.editCount, a: pending.cpchAfter?.toFixed(2) ?? '—', lo: pending.cpchMin?.toFixed(2) ?? '—', hi: pending.cpchMax?.toFixed(2) ?? '—' })
+                : t('{n} ca sửa tay đang chờ AM duyệt (TCPH tuần sau khi sửa {a}, ngoài band {lo} – {hi})', {
+                  n: pending.editCount, a: pending.tcphAfter?.toFixed(2) ?? '—', lo: pending.tcphMin?.toFixed(2) ?? '—', hi: pending.tcphMax?.toFixed(2) ?? '—' })}
               description={<>{t('Gửi bởi {by} lúc {at}. Lịch bên dưới chưa có các ca này.', { by: pending.requestedBy, at: pending.requestedAt })}{' '}
                 <Link to="/approvals">{t('Xem ở trang Phê duyệt')}</Link></>} />
           )}
@@ -306,7 +309,7 @@ export function RosterPage() {
           {drafts.size > 0 && (
             <div className="rb-draftbar">
               <EditOutlined />
-              <span><b>{t('{n} ca đã sửa tạm, chưa lưu.', { n: drafts.size })}</b> {t('Số người theo giờ, TCPH và giờ công trên trang được tính lại sau khi lưu.')}</span>
+              <span><b>{t('{n} ca đã sửa tạm, chưa lưu.', { n: drafts.size })}</b> {t(w?.demandMethod === 'cpch' ? 'Số người theo giờ, CPCH và giờ công trên trang được tính lại sau khi lưu.' : 'Số người theo giờ, TCPH và giờ công trên trang được tính lại sau khi lưu.')}</span>
               <span className="rb-draftbar-actions">
                 <Popconfirm title={t('Xóa {n} thay đổi chưa lưu?', { n: drafts.size })} description={t('Lịch trở về như đang lưu.')} okText={t('Xóa')}
                   cancelText={t('Không')} okButtonProps={{ danger: true }} onConfirm={clearDrafts}>
@@ -327,11 +330,18 @@ export function RosterPage() {
           </div>
 
           {tlDay && view.daySummary[tlDay] && (
-            <DayTimelineCard week={w} days={ov.data.days} day={view.daySummary[tlDay]} roster={ov.data.roster} hourly={ov.data.hourly}
-              onSelect={setTlDay} onClose={() => setTlDay(null)} />
+            <DayTimelineCard week={w} days={ov.data.days} day={view.daySummary[tlDay]} hourly={ov.data.hourly}
+              roster={view.rows.flatMap((r) => Object.values(r.days))}
+              slots={ov.data.slots ?? []} skills={board.data?.employees} promotions={board.data?.promotions} onSelect={setTlDay} onClose={() => setTlDay(null)}
+              draftCount={drafts.size} onConfirm={() => { setTlDay(null); check() }} onDiscard={clearDrafts}
+              edit={{
+                canEdit: (id, date) => { const row = view.rows.find((x) => x.id === id); return !!row && canDrag(row, date) },
+                onSet: (id, date, start, end) => putDraft({ employeeId: id, workDate: date, action: 'set', startTime: start, endTime: end, note: null }),
+                onOff: (id, date) => putDraft({ employeeId: id, workDate: date, action: 'off', note: null }),
+              }} />
           )}
 
-          <HourlyTcphTable week={w} dates={view.dates} weekdays={view.weekdays} hourly={ov.data.hourly} roster={ov.data.roster}
+          <HourlyTcphTable week={w} dates={view.dates} weekdays={view.weekdays} hourly={ov.data.hourly} slotRows={ov.data.slots ?? []} roster={ov.data.roster}
             actualHourly={board.data?.actualHourly ?? []} daySummary={view.daySummary} board={view.boardDays} today={today} />
 
           <ForecastModal open={fcOpen} onClose={() => setFcOpen(false)} dates={view.dates} weekdays={view.weekdays}
@@ -375,6 +385,13 @@ export function RosterPage() {
  * closer to the target than before -> the save becomes a request for an AM / OM. */
 function needsApproval(r: ShiftEditBatchResult | null) {
   const a = r?.after
+  if (a?.method === 'cpch') {
+    if (a.cpch == null || a.cpchMin == null || a.cpchMax == null) return false
+    if (a.cpch >= a.cpchMin && a.cpch <= a.cpchMax) return false
+    const b = r?.before?.cpch
+    if (b != null && a.cpchTarget != null) return Math.abs(a.cpch - a.cpchTarget) > Math.abs(b - a.cpchTarget) + 1e-6
+    return true
+  }
   if (a?.tcph == null || a.tcphMin == null || a.tcphMax == null) return false
   if (a.tcph >= a.tcphMin && a.tcph <= a.tcphMax) return false
   const b = r?.before?.tcph

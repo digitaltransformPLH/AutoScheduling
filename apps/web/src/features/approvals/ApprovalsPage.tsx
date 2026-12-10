@@ -80,9 +80,12 @@ export function ApprovalsPage() {
     },
     { title: 'Số ca', dataIndex: 'editCount', width: 70, align: 'center' },
     {
-      title: <Tooltip title="TCPH tuần trước → sau khi sửa; band = target × [0.95, 1.05]">TCPH tuần</Tooltip>, key: 'tcph', width: 210,
-      render: (_, r) => (
-        <span>{n2(r.tcphBefore)} → <b style={{ color: '#b23a1d' }}>{n2(r.tcphAfter)}</b>
+      title: <Tooltip title="Chỉ số của cách tính đang lưu trên lịch, trước → sau khi sửa">TCPH / CPCH</Tooltip>, key: 'tcph', width: 230,
+      render: (_, r) => r.demandMethod === 'cpch' ? (
+        <span>CPCH {n2(r.cpchBefore)} → <b style={{ color: '#b23a1d' }}>{n2(r.cpchAfter)}</b>
+          <div className="roster-emp-meta">band {n2(r.cpchMin)} – {n2(r.cpchMax)} · target {n2(r.cpchTarget)}</div></span>
+      ) : (
+        <span>TCPH {n2(r.tcphBefore)} → <b style={{ color: '#b23a1d' }}>{n2(r.tcphAfter)}</b>
           <div className="roster-emp-meta">band {n2(r.tcphMin)} – {n2(r.tcphMax)} · target {n2(r.tcphTarget)}</div></span>
       ),
     },

@@ -72,6 +72,21 @@ export type ScheduleWeek = {
   estLaborCostPct?: number | null
   /** số ngày sửa ca tay (mất khi engine tạo lại lịch) */
   manualEdits?: number
+  /** cpch hoặc tcph (null trên lịch cũ = TCPH) */
+  demandMethod?: string | null
+  cpchTarget?: number | null
+  storeIsb?: number | null
+  /** total cups / attendance hours of the latest 3 payroll periods before the week; null = no attendance */
+  baselineCpch?: number | null
+  /** the same attendance hours as a weekly average */
+  baselineWeeklyHours?: number | null
+  baselinePeriods?: string | null
+  weeklyCpch?: number | null
+  cpchInTarget?: boolean | null
+  forecastCups?: number | null
+  cupPerTcWindowEnd?: string | null
+  cpchMin?: number | null
+  cpchMax?: number | null
 }
 
 export type DaySummary = {
@@ -100,6 +115,11 @@ export type DaySummary = {
   /** TC dự báo x giá trị bill bình quân */
   estRevenue?: number | null
   estLaborCostPct?: number | null
+  forecastCups?: number | null
+  cpch?: number | null
+  cpchInTarget?: boolean | null
+  cpchHoursMin?: number | null
+  cpchHoursMax?: number | null
 }
 
 export type HourCoverage = {
@@ -116,6 +136,26 @@ export type HourCoverage = {
   status: string
   /** quầy bắt buộc chưa có level 3, vd "Cashier lv1, Topping lv2" */
   skillNote?: string | null
+}
+
+export type SlotCoverage = {
+  workDate: string
+  weekday: string
+  slotStartMin: number
+  timeSlot: string
+  forecastTc: number
+  forecastTcInstore?: number | null
+  forecastTcDelivery?: number | null
+  cupPerTcInstore?: number | null
+  cupPerTcDelivery?: number | null
+  forecastCups?: number | null
+  laborHours?: number | null
+  neededStaff: number
+  scheduledStaff: number
+  managersOnDuty: number
+  missingStaff: number
+  status: string
+  isPeak: boolean
 }
 
 export type RosterDay = {
@@ -143,6 +183,8 @@ export type RosterDay = {
   skillNote?: string | null
   /** giờ bắt đầu các slot thiếu skill, vd "8,9,10" */
   skillGapSlots?: string | null
+  /** quầy engine gán cho ca: "CASHIER" hoặc "CASHIER@07:00-11:00;TOPPING@11:00-15:00"; null = chưa có */
+  stationPlan?: string | null
   /** ngày sửa tay trên Roster tuần */
   isManual?: boolean
   editedBy?: string | null
@@ -178,6 +220,11 @@ export type ShiftCheckSummary = {
   tcphMin?: number | null
   tcphMax?: number | null
   tcphTarget?: number | null
+  method?: string | null
+  cpch?: number | null
+  cpchMin?: number | null
+  cpchMax?: number | null
+  cpchTarget?: number | null
 }
 
 export type ShiftEditBatchResult = {
@@ -222,6 +269,7 @@ export type Overview = {
   hourly: HourCoverage[]
   roster: RosterDay[]
   issues: Issue[]
+  slots?: SlotCoverage[]
 }
 
 /** Roster tuần (bố cục kiểu Palexy): thời tiết, ngày đặc biệt, TC thực tế, skill, giờ tháng */
@@ -231,6 +279,8 @@ export type BoardDay = {
   dayType?: string | null
   eventKey?: string | null
   actualTc?: number | null
+  /** số ly thực tế của ngày */
+  actualCups?: number | null
   /** WMO weather code (Open-Meteo) */
   weatherCode?: number | null
   tempMax?: number | null
@@ -256,8 +306,21 @@ export type BoardEmployee = {
   periodWeeks: number
 }
 
+export type BoardPromotion = {
+  workDate: string
+  orderType: string
+  channel: string
+  /** 1P = dine in + own channels, 3P = delivery partners */
+  channelGroup: '1P' | '3P'
+  description: string
+  kind: 'campaign' | 'standing'
+  /** what the offer gives (buy / get, combo contents, price, time window) */
+  detail?: string
+}
+
 export type RosterBoard = {
   days: BoardDay[]
+  promotions?: BoardPromotion[]
   actualHourly: { workDate: string; hour: number; tc: number }[]
   employees: BoardEmployee[]
   /** kỳ lương 26 -> 25 chứa tuần này (yyyy-MM-dd) */
@@ -413,9 +476,10 @@ export type Run = {
   requestedAt: string
   startedAt?: string | null
   finishedAt?: string | null
+  demandMethod?: string | null
 }
 
-export type RunRequest = { storeCode: string; weekStart: string; availabilityWeek?: string | null }
+export type RunRequest = { storeCode: string; weekStart: string; availabilityWeek?: string | null; demandMethod?: 'cpch' | 'tcph' }
 
 export type Params = Record<string, string | number | boolean | null | undefined>
 

@@ -104,10 +104,17 @@ export function StoreWeekPicker({ showActions = true, showWeek = true, readyOnly
   const run = () => {
     if (!store || !week) return
     const manual = current?.manualEdits ?? 0
-    if (manual > 0) {
+    const stored = current ? (current.demandMethod === 'cpch' ? 'cpch' : 'tcph') : null
+    const other = stored !== null && stored !== 'cpch'
+    if (manual > 0 || other) {
       modal.confirm({
-        title: t('Tạo lại lịch sẽ thay toàn bộ lịch tuần này'),
-        content: t('Tuần này có {n} ngày đã sửa ca bằng tay; các chỉnh sửa này sẽ mất sau khi engine tạo lại lịch.', { n: manual }),
+        title: other
+          ? t('Tạo lại lịch bằng {m} sẽ thay lịch {old}', { m: 'CPCH', old: 'TCPH' })
+          : t('Tạo lại lịch sẽ thay toàn bộ lịch tuần này'),
+        content: [
+          other ? t('Mỗi store-tuần chỉ giữ một lịch. Lịch {old} đang lưu sẽ bị thay.', { old: 'TCPH' }) : '',
+          manual > 0 ? t('Tuần này có {n} ngày đã sửa ca bằng tay; các chỉnh sửa này sẽ mất sau khi engine tạo lại lịch.', { n: manual }) : '',
+        ].filter(Boolean).join(' '),
         okText: t('Vẫn tạo lại'),
         okButtonProps: { danger: true },
         cancelText: t('Không'),
@@ -153,7 +160,7 @@ export function StoreWeekPicker({ showActions = true, showWeek = true, readyOnly
                 : t('Chạy engine cho store-tuần này (lịch cũ sẽ bị thay)')}>
                 <Button type="primary" icon={<ThunderboltOutlined />} loading={!!active || start.isPending} onClick={run}
                   disabled={!store || !week || pastWeek || missing.length > 0}>
-                  {active ? t('Đang xếp lịch…') : hasSchedule ? t('Tạo lại lịch') : t('Tạo lịch')}
+                  {active ? t('Đang xếp lịch…') : hasSchedule ? t('Tạo lại lịch {m}', { m: 'CPCH' }) : t('Tạo lịch {m}', { m: 'CPCH' })}
                 </Button>
               </Tooltip>
             )}

@@ -35,6 +35,12 @@ export type ScheduleEditRequest = {
   tcphAfter?: number | null
   laborHoursBefore?: number | null
   laborHoursAfter?: number | null
+  demandMethod?: string | null
+  cpchTarget?: number | null
+  cpchMin?: number | null
+  cpchMax?: number | null
+  cpchBefore?: number | null
+  cpchAfter?: number | null
   requestNote?: string | null
   requestedBy: string
   requestedAt: string

@@ -369,3 +369,10 @@ public interface IScheduleApprovalService
     Task<bool> DecideAsync(int id, string status, string decidedBy, string? note, CancellationToken cancellationToken = default);
     Task<int> CountPendingAsync(IReadOnlyCollection<string>? stores, string? requestedBy, CancellationToken cancellationToken = default);
 }
+
+/// <summary>Chain-wide demand method (sched.demand_method_setting). Applies to the next "Tạo lịch" only.</summary>
+public interface IDemandMethodService
+{
+    Task<DemandMethodSettingDto> GetAsync(CancellationToken cancellationToken = default);
+    Task<DemandMethodSettingDto> SetAsync(string method, string? note, string changedBy, CancellationToken cancellationToken = default);
+}

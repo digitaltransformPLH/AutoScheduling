@@ -4,7 +4,7 @@ import { Popover, Tooltip } from 'antd'
 import { type ReactNode, useState } from 'react'
 import type { BoardDay, BoardEmployee, DaySummary, HourCoverage, RosterDay, ScheduleWeek } from '../../api/client'
 import { ddmm, fmt } from '../../lib/format'
-import { dm, eventLabel, GROUPS, type GroupKey, pctChange, shiftTone, STATIONS, topLevel, weatherInfo } from '../../lib/rosterBoard'
+import { dm, eventLabel, GROUPS, type GroupKey, shiftTone, STATIONS, topLevel, weatherInfo } from '../../lib/rosterBoard'
 import { EmployeeHoverCard } from './EmployeeHoverCard'
 import { useI18n } from '../../../../shared/i18n/I18nContext'
 
@@ -57,12 +57,6 @@ const OFF_LABEL: Record<string, string> = {
   'OFF do đã đủ người': 'Đủ người',
   'Store đóng cửa': 'Đóng cửa',
   'Chưa vào làm': 'Chưa vào làm',
-}
-
-function Change({ v }: { v: number | null }) {
-  if (v === null) return null
-  const up = v >= 0
-  return <span className={`rb-delta ${up ? 'up' : 'down'}`}>{up ? '▲' : '▼'} {fmt(Math.abs(v) * 100, 1)}%</span>
 }
 
 function SkillTag({ e }: { e?: BoardEmployee }) {
@@ -143,7 +137,7 @@ function DayHead({ date, wd, s, b, week, isToday }: {
   const act = b?.actualTc ?? null
   const diff = fc && act !== null ? (act - fc) / fc : null
   const hours = s?.regularHours ?? 0                    // TCPH hours: Regular only (NSO / Training outside)
-  const inBand = s?.tcphInTarget
+  const isCpch = week.demandMethod === 'cpch'
   return (
     <div className={`rb-dayhd ${isToday ? 'today' : ''}`}>
       <div className="rb-dayhd-top">
@@ -157,16 +151,35 @@ function DayHead({ date, wd, s, b, week, isToday }: {
       </div>
       {ev && <div className="rb-ev"><span className={`rb-evchip ${ev.tone}`}>{t(ev.label)}</span></div>}
       <Tooltip title={t('TC dự báo / TC thực tế (bill) · % lệch thực tế so với dự báo')}>
-        <div className="rb-tc">
-          <u>{fmt(fc)}</u> / {act === null ? '—' : fmt(act)}
-          {diff !== null && <span className={diff >= 0 ? 'pos' : 'neg'}> {diff >= 0 ? '+' : '−'}{fmt(Math.abs(diff) * 100, 1)}%</span>}
+        <div className="rb-dm">
+          <span>{t('TC dự báo')}: <u>{fmt(fc)}</u></span>
+          <span>{t('TC thực tế')}: <b>{act === null ? '—' : fmt(act)}</b>
+            {diff !== null && <i className={diff >= 0 ? 'pos' : 'neg'}> {diff >= 0 ? '+' : '−'}{fmt(Math.abs(diff) * 100, 1)}%</i>}</span>
         </div>
       </Tooltip>
-      <Tooltip title={t('TCPH ngày · giờ công (khung {a}–{b}h; TCPH {c}–{d})',
-        { a: fmt(s?.targetHoursMin, 0), b: fmt(s?.targetHoursMax, 0), c: fmt(week.tcphMin, 2), d: fmt(week.tcphMax, 2) })}>
-        <div className="rb-tcph"><span className={inBand === false ? 'out' : ''}>{fmt(s?.tcph, 2)}</span> · {fmt(hours, 0)}h</div>
+      <Tooltip title={isCpch
+        ? t('CPCH ngày · giờ công (khung {a}–{b}h; CPCH {c}–{d})',
+          { a: fmt(s?.cpchHoursMin, 0), b: fmt(s?.cpchHoursMax, 0), c: fmt(week.cpchMin, 2), d: fmt(week.cpchMax, 2) })
+        : t('TCPH ngày · giờ công (khung {a}–{b}h; TCPH {c}–{d})',
+          { a: fmt(s?.targetHoursMin, 0), b: fmt(s?.targetHoursMax, 0), c: fmt(week.tcphMin, 2), d: fmt(week.tcphMax, 2) })}>
+        <div className="rb-dm">
+          <span>{isCpch ? 'CPCH' : 'TCPH'}: <b>{fmt(isCpch ? s?.cpch : s?.tcph, 2)}</b></span>
+          <span>{t('Giờ công')}: <b>{fmt(hours, 0)}h</b></span>
+        </div>
       </Tooltip>
     </div>
+  )
+}
+
+/** "Baseline 8,03 · +3,2%": store average of the latest 3 payroll periods and the week's change against it. */
+function Baseline({ value, base, digits, unit = '', periods }: { value?: number | null; base?: number | null; digits: number; unit?: string; periods?: string | null }) {
+  const { t } = useI18n()
+  if (base == null || !base) return <>{t('Chưa có baseline')}</>
+  const pct = value == null ? null : ((value - base) / base) * 100
+  return (
+    <Tooltip title={t('Baseline = bình quân 3 kỳ lương gần nhất (cup bán / giờ công chấm công). {p}', { p: periods ?? '' })}>
+      <span>{t('Baseline')} {fmt(base, digits)}{unit}{pct != null && <> · <b>{pct >= 0 ? '+' : ''}{fmt(pct, 1)}%</b></>}</span>
+    </Tooltip>
   )
 }
 
@@ -176,8 +189,10 @@ export function BoardTable(p: Props) {
   // drag & drop of shift blocks (HTML5): the dragged cell and the cell under the pointer
   const [drag, setDrag] = useState<Spot | null>(null)
   const [over, setOver] = useState<string | null>(null)
-  const bandMin = dates.reduce((a, d) => a + (p.daySummary[d]?.targetHoursMin ?? 0), 0)
-  const bandMax = dates.reduce((a, d) => a + (p.daySummary[d]?.targetHoursMax ?? 0), 0)
+  const isCpch = week.demandMethod === 'cpch'
+  // labor hours allowed by the band of the method in use (CPCH: cups ÷ target ±5%; TCPH: TC ÷ target ±5%)
+  const bandMin = dates.reduce((a, d) => a + ((isCpch ? p.daySummary[d]?.cpchHoursMin : p.daySummary[d]?.targetHoursMin) ?? 0), 0)
+  const bandMax = dates.reduce((a, d) => a + ((isCpch ? p.daySummary[d]?.cpchHoursMax : p.daySummary[d]?.targetHoursMax) ?? 0), 0)
   const hours = week.laborHours ?? 0
   const inBand = hours >= bandMin - 0.01 && hours <= bandMax + 0.01
   const period = p.periodStart ? `${dm(p.periodStart)}–${dm(p.periodEnd)}` : ''
@@ -261,24 +276,35 @@ export function BoardTable(p: Props) {
             <th className="rb-corner">
               <div className="rb-kpis">
                 <div>
-                  <label>{t('TCPH tuần')}</label>
+                  <label>{isCpch ? t('CPCH tuần') : t('TCPH tuần')}</label>
                   <span className="rb-kpi-v">
-                    <b className={week.tcphInTarget === false ? 'out' : ''}>{fmt(week.weeklyTcph, 2)}</b>
-                    <Change v={pctChange(week.weeklyTcph, p.prevWeek?.weeklyTcph)} />
+                    {isCpch
+                      ? <b>{fmt(week.weeklyCpch, 2)}</b>
+                      : <>
+                        <b className={week.tcphInTarget === false ? 'out' : ''}>{fmt(week.weeklyTcph, 2)}</b>
+                      </>}
+                  </span>
+                  <span className="rb-kpi-sub">
+                    {isCpch
+                      ? <Baseline value={week.weeklyCpch} base={week.baselineCpch} digits={2} periods={week.baselinePeriods} />
+                      : t('Target {v} ({a}–{b})', { v: fmt(week.tcphTarget, 2), a: fmt(week.tcphMin, 2), b: fmt(week.tcphMax, 2) })}
                   </span>
                 </div>
                 <div>
                   <label>{t('Giờ công')}</label>
                   <span className="rb-kpi-v">
                     <b>{fmt(hours, 0)}h</b>
-                    <Change v={pctChange(week.laborHours, p.prevWeek?.laborHours)} />
+                  </span>
+                  <span className="rb-kpi-sub">
+                    {isCpch
+                      ? <Baseline value={hours} base={week.baselineWeeklyHours} digits={0} unit="h" periods={week.baselinePeriods} />
+                      : <span className={`rb-band ${inBand ? 'ok' : 'warn'}`}>
+                          {inBand ? <CheckOutlined /> : <ExclamationOutlined />} {t('WH cho phép {a}–{b}h', { a: fmt(bandMin, 0), b: fmt(bandMax, 0) })}
+                        </span>}
                   </span>
                 </div>
               </div>
               <div className="rb-corner-foot">
-                <span className={`rb-band ${inBand ? 'ok' : 'warn'}`}>
-                  {inBand ? <CheckOutlined /> : <ExclamationOutlined />} {t('Khung {a}–{b}h', { a: fmt(bandMin, 0), b: fmt(bandMax, 0) })}
-                </span>
                 <button type="button" className="rb-link" onClick={p.onOpenForecast}><FundOutlined /> {t('Sự kiện & Dự báo')}</button>
               </div>
             </th>

@@ -97,18 +97,22 @@ export function staffTone(need: number, staff: number, managers: number): HeatTo
 }
 
 /** % giờ dư / thiếu người: Σ max(0, xếp − cần) / Σ xếp và Σ max(0, cần − xếp) / Σ cần. */
-export function staffingGap(hourly: HourCoverage[]) {
+/** With the 30-minute slots the gap is exact (an hour row only keeps the min staffed / max needed of its two slots, which
+ *  shows a shortage the roster does not have). Hours = slot count x 0.5. */
+export function staffingGap(hourly: HourCoverage[], slots?: { scheduledStaff: number; neededStaff: number }[]) {
+  const rows: { scheduledStaff: number; neededStaff: number }[] = slots?.length ? slots : hourly
+  const unit = slots?.length ? 0.5 : 1
   let over = 0
   let under = 0
   let sched = 0
   let need = 0
-  for (const h of hourly) {
+  for (const h of rows) {
     sched += h.scheduledStaff
     need += h.neededStaff
     over += Math.max(0, h.scheduledStaff - h.neededStaff)
     under += Math.max(0, h.neededStaff - h.scheduledStaff)
   }
-  return { overPct: sched ? over / sched : null, underPct: need ? under / need : null, overHours: over, underHours: under }
+  return { overPct: sched ? over / sched : null, underPct: need ? under / need : null, overHours: over * unit, underHours: under * unit }
 }
 
 /** Giới hạn giờ của engine (auto_scheduling Config: ft_shift_hours, ft_max_weekly_hours, pt_min/max_hours). */

@@ -17,4 +17,5 @@ export const PermissionCodes = {
   EmployeeAvailabilityManage: 'Action.EmployeeAvailability.Manage',
   StoreConfigView: 'Action.StoreConfig.View',
   StoreConfigManage: 'Action.StoreConfig.Manage',
+  DemandMethodManage: 'Action.DemandMethod.Manage',
 } as const

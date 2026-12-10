@@ -35,6 +35,13 @@ public class ScheduleEditRequestDto
     public double? TcphAfter { get; set; }
     public double? LaborHoursBefore { get; set; }
     public double? LaborHoursAfter { get; set; }
+    /// <summary>cpch or tcph. Null on requests written before CPCH = TCPH.</summary>
+    public string DemandMethod { get; set; } = "tcph";
+    public double? CpchTarget { get; set; }
+    public double? CpchMin { get; set; }
+    public double? CpchMax { get; set; }
+    public double? CpchBefore { get; set; }
+    public double? CpchAfter { get; set; }
     public string? RequestNote { get; set; }
     public string RequestedBy { get; set; } = string.Empty;
     public string RequestedAt { get; set; } = string.Empty;
@@ -52,5 +59,30 @@ public class ScheduleEditRequestItemDto
     /// <summary>Stored shift of the day when the request was listed ("06:30-14:30", "OFF", ...).</summary>
     public string OldValue { get; set; } = string.Empty;
     public string NewValue { get; set; } = string.Empty;
+    public string? Note { get; set; }
+}
+
+/// <summary>Current chain demand method plus the latest changes.</summary>
+public class DemandMethodSettingDto
+{
+    public string Method { get; set; } = "tcph";
+    public string? ChangedBy { get; set; }
+    public string? ChangedAt { get; set; }
+    public string? Note { get; set; }
+    public List<DemandMethodHistoryItemDto> History { get; set; } = new();
+}
+
+public class DemandMethodHistoryItemDto
+{
+    public int Id { get; set; }
+    public string Method { get; set; } = string.Empty;
+    public string ChangedBy { get; set; } = string.Empty;
+    public string ChangedAt { get; set; } = string.Empty;
+    public string? Note { get; set; }
+}
+
+public class SetDemandMethodRequest
+{
+    public string Method { get; set; } = string.Empty;
     public string? Note { get; set; }
 }

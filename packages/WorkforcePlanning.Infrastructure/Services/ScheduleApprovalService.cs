@@ -31,6 +31,14 @@ public class ScheduleApprovalService : IScheduleApprovalService
     /// out-of-band week back towards the target needs no approval).</summary>
     public bool NeedsApproval(ShiftCheckSummaryDto? before, ShiftCheckSummaryDto? after)
     {
+        if (string.Equals(after?.Method, "cpch", StringComparison.OrdinalIgnoreCase))
+        {
+            if (after?.Cpch is not { } c || after.CpchMin is not { } clo || after.CpchMax is not { } chi) return false;
+            if (c >= clo && c <= chi) return false;
+            if (before?.Cpch is { } cb && after.CpchTarget is { } ct)
+                return Math.Abs(c - ct) > Math.Abs(cb - ct) + 1e-6;
+            return true;
+        }
         if (after?.Tcph is not { } t || after.TcphMin is not { } lo || after.TcphMax is not { } hi) return false;
         if (t >= lo && t <= hi) return false;
         if (before?.Tcph is { } b && after.TcphTarget is { } target)
@@ -63,9 +71,11 @@ public class ScheduleApprovalService : IScheduleApprovalService
         var id = await conn.ExecuteScalarAsync<int>(new CommandDefinition(
             """
             INSERT INTO sched.schedule_edit_request (StoreCode, WeekStart, Status, EditsJson, EditCount, TcphTarget, TcphMin,
-                TcphMax, TcphBefore, TcphAfter, LaborHoursBefore, LaborHoursAfter, RequestNote, RequestedBy, RequestedAt)
+                TcphMax, TcphBefore, TcphAfter, LaborHoursBefore, LaborHoursAfter, RequestNote, RequestedBy, RequestedAt,
+                DemandMethod, CpchTarget, CpchMin, CpchMax, CpchBefore, CpchAfter)
             OUTPUT INSERTED.Id
-            VALUES (@s, @w, N'Pending', @json, @n, @target, @lo, @hi, @tb, @ta, @hb, @ha, @note, @by, @now)
+            VALUES (@s, @w, N'Pending', @json, @n, @target, @lo, @hi, @tb, @ta, @hb, @ha, @note, @by, @now,
+                @method, @ct, @clo, @chi, @cb, @ca)
             """,
             new
             {
@@ -73,7 +83,9 @@ public class ScheduleApprovalService : IScheduleApprovalService
                 n = edits.Count, target = after?.TcphTarget, lo = after?.TcphMin, hi = after?.TcphMax, tb = before?.Tcph,
                 ta = after?.Tcph, hb = before?.LaborHours, ha = after?.LaborHours,
                 note = string.IsNullOrWhiteSpace(note) ? null : note.Trim()[..Math.Min(note.Trim().Length, 500)],
-                by = requestedBy, now
+                by = requestedBy, now,
+                method = string.Equals(after?.Method, "cpch", StringComparison.OrdinalIgnoreCase) ? "cpch" : "tcph",
+                ct = after?.CpchTarget, clo = after?.CpchMin, chi = after?.CpchMax, cb = before?.Cpch, ca = after?.Cpch
             }, tx, cancellationToken: cancellationToken));
         await tx.CommitAsync(cancellationToken);
         return id;
@@ -188,6 +200,12 @@ public class ScheduleApprovalService : IScheduleApprovalService
                 TcphAfter = ToDouble(r.TcphAfter),
                 LaborHoursBefore = ToDouble(r.LaborHoursBefore),
                 LaborHoursAfter = ToDouble(r.LaborHoursAfter),
+                DemandMethod = MethodOr((object?)r.DemandMethod),
+                CpchTarget = ToDouble(r.CpchTarget),
+                CpchMin = ToDouble(r.CpchMin),
+                CpchMax = ToDouble(r.CpchMax),
+                CpchBefore = ToDouble(r.CpchBefore),
+                CpchAfter = ToDouble(r.CpchAfter),
                 RequestNote = r.RequestNote,
                 RequestedBy = r.RequestedBy,
                 RequestedAt = ((DateTime)r.RequestedAt).ToString("yyyy-MM-dd HH:mm"),
@@ -210,4 +228,10 @@ public class ScheduleApprovalService : IScheduleApprovalService
     }
 
     private static double? ToDouble(object? v) => v is null ? null : Convert.ToDouble(v, CultureInfo.InvariantCulture);
+
+    private static string MethodOr(object? v)
+    {
+        var text = v is null or DBNull ? null : Convert.ToString(v, CultureInfo.InvariantCulture);
+        return string.IsNullOrWhiteSpace(text) ? "tcph" : text.Trim().ToLowerInvariant();
+    }
 }

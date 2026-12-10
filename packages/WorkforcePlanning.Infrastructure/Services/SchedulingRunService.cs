@@ -59,6 +59,15 @@ public class SchedulingRunService : ISchedulingRunService
         if (busy.HasValue)
             throw new InvalidOperationException($"store {store} tuần {week:yyyy-MM-dd} đang được xếp lịch (run {busy.Value})");
 
+        string? demandMethod = null;
+        var rawMethod = request.DemandMethod?.Trim().ToLowerInvariant();
+        if (!string.IsNullOrEmpty(rawMethod))
+        {
+            if (rawMethod is not ("cpch" or "tcph"))
+                throw new ArgumentException("Cách tính nhu cầu không hợp lệ (chỉ nhận cpch / tcph).");
+            demandMethod = rawMethod;
+        }
+
         var now = DateTime.Now;
         var runId = await conn.QuerySingleAsync<int>(new CommandDefinition(
             """
@@ -76,7 +85,7 @@ public class SchedulingRunService : ISchedulingRunService
             },
             cancellationToken: cancellationToken));
 
-        _ = Task.Run(() => ExecutePythonRunAsync(runId, store, week, availabilityWeek, requestedByEmail));
+        _ = Task.Run(() => ExecutePythonRunAsync(runId, store, week, availabilityWeek, requestedByEmail, demandMethod));
 
         var run = await _read.GetRunAsync(runId, cancellationToken);
         return run ?? throw new InvalidOperationException($"run {runId} not found after create");
@@ -107,7 +116,8 @@ public class SchedulingRunService : ISchedulingRunService
         string store,
         DateOnly week,
         DateOnly? availabilityWeek,
-        string user)
+        string user,
+        string? demandMethod)
     {
         await GlobalEngineLock.WaitAsync();
         string? failure = null;
@@ -148,7 +158,7 @@ public class SchedulingRunService : ISchedulingRunService
                 CreateNoWindow = true,
                 WorkingDirectory = repoRoot
             };
-            SetEngineEnvironment(psi, repoRoot);
+            SetEngineEnvironment(psi, repoRoot, demandMethod);
 
             using var proc = Process.Start(psi);
             if (proc is null)
@@ -313,13 +323,32 @@ public class SchedulingRunService : ISchedulingRunService
 
     /// <summary>Settings of the Python engine come from appsettings (Scheduling:*), not from the repo .env: an environment
     /// variable wins over .env in the engine, so the deployed API decides back-test (past weeks) and the reused busy week.</summary>
-    private void SetEngineEnvironment(ProcessStartInfo psi, string repoRoot)
+    private void SetEngineEnvironment(ProcessStartInfo psi, string repoRoot, string? demandMethod = null)
     {
         psi.Environment["SCHED_SQL_CONN"] = _connectionString;
         psi.Environment["PYTHONPATH"] = Path.Combine(repoRoot, "auto_scheduling");
         psi.Environment["SCHED_ALLOW_PAST_WEEKS"] = _options.BackTest ? "true" : "false";
         // always set: empty = busy data of the schedule week itself (a value in the repo .env must not leak in)
         psi.Environment["SCHED_DEFAULT_AVAILABILITY_WEEK"] = _options.DefaultAvailabilityWeek?.Trim() ?? "";
+        // always set: a value on this run wins; otherwise the chain setting. A repo .env must not leak in.
+        psi.Environment["SCHED_DEMAND_METHOD"] = string.IsNullOrEmpty(demandMethod) ? ReadDemandMethod() : demandMethod;
+    }
+
+    /// <summary>Current chain setting (sched.vw_demand_method_current). Empty table -> cpch, the engine default.</summary>
+    private string ReadDemandMethod()
+    {
+        try
+        {
+            using var conn = new SqlConnection(_connectionString);
+            conn.Open();
+            var method = conn.ExecuteScalar<string>("SELECT TOP 1 Method FROM sched.vw_demand_method_current");
+            return string.IsNullOrWhiteSpace(method) ? "cpch" : method.Trim().ToLowerInvariant();
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Could not read the demand method; the engine default (cpch) is used");
+            return "cpch";
+        }
     }
 
     private async Task MarkFailedAsync(int runId, string message)

@@ -83,6 +83,23 @@ public class ScheduleWeekDto
     public double? EstLaborCostPct { get; set; }
     /// <summary>Days edited by hand (lost when the engine re-runs the week).</summary>
     public int ManualEdits { get; set; }
+    /// <summary>Demand method stored on this schedule: cpch or tcph (null in the DB is TCPH).</summary>
+    public string DemandMethod { get; set; } = "tcph";
+    public double? CpchTarget { get; set; }
+    public double? StoreIsb { get; set; }
+    /// <summary>Total cups / attendance hours of the latest 3 payroll periods before the week (null = no attendance).</summary>
+    public double? BaselineCpch { get; set; }
+    /// <summary>Attendance hours of those periods as a weekly average.</summary>
+    public double? BaselineWeeklyHours { get; set; }
+    public string? BaselinePeriods { get; set; }
+    public double? WeeklyCpch { get; set; }
+    public bool? CpchInTarget { get; set; }
+    public double? ForecastCups { get; set; }
+    /// <summary>yyyy-MM-dd. Last day of the cup-per-TC snapshot used when the schedule was created.</summary>
+    public string? CupPerTcWindowEnd { get; set; }
+    /// <summary>CPCH band = target x [1 - pct, 1 + pct] (Scheduling:CpchBandPct).</summary>
+    public double? CpchMin { get; set; }
+    public double? CpchMax { get; set; }
 }
 
 public class DaySummaryDto
@@ -112,6 +129,11 @@ public class DaySummaryDto
     /// <summary>Forecast TC x average ticket (VND).</summary>
     public double? EstRevenue { get; set; }
     public double? EstLaborCostPct { get; set; }
+    public double? ForecastCups { get; set; }
+    public double? Cpch { get; set; }
+    public bool? CpchInTarget { get; set; }
+    public double? CpchHoursMin { get; set; }
+    public double? CpchHoursMax { get; set; }
 }
 
 public class HourCoverageDto
@@ -129,6 +151,28 @@ public class HourCoverageDto
     public string Status { get; set; } = string.Empty;
     /// <summary>Mandatory stations without a level-3 employee this hour, e.g. "Cashier lv1, Topping lv2".</summary>
     public string? SkillNote { get; set; }
+}
+
+/// <summary>One 30-minute coverage row (sched.vw_schedule_slot).</summary>
+public class SlotCoverageDto
+{
+    public string WorkDate { get; set; } = string.Empty;
+    public string Weekday { get; set; } = string.Empty;
+    public int SlotStartMin { get; set; }
+    public string TimeSlot { get; set; } = string.Empty;
+    public double ForecastTc { get; set; }
+    public double? ForecastTcInstore { get; set; }
+    public double? ForecastTcDelivery { get; set; }
+    public double? CupPerTcInstore { get; set; }
+    public double? CupPerTcDelivery { get; set; }
+    public double? ForecastCups { get; set; }
+    public double? LaborHours { get; set; }
+    public int NeededStaff { get; set; }
+    public int ScheduledStaff { get; set; }
+    public int ManagersOnDuty { get; set; }
+    public int MissingStaff { get; set; }
+    public string Status { get; set; } = string.Empty;
+    public bool IsPeak { get; set; }
 }
 
 public class RosterDayDto
@@ -157,6 +201,8 @@ public class RosterDayDto
     public string? SkillNote { get; set; }
     /// <summary>Slot start hours of those gaps, e.g. "8,9,10" (red dots on the timeline).</summary>
     public string? SkillGapSlots { get; set; }
+    /// <summary>Station assignment for the shift bar: "CASHIER", or "CASHIER@07:00-11:00;TOPPING@11:00-15:00". Null when the store has no chart or the schedule predates the column.</summary>
+    public string? StationPlan { get; set; }
     /// <summary>Day edited by hand on the Roster tuần page (an engine re-run replaces it).</summary>
     public bool IsManual { get; set; }
     public string? EditedBy { get; set; }
@@ -241,6 +287,12 @@ public class ShiftCheckSummaryDto
     public double? TcphMin { get; set; }
     public double? TcphMax { get; set; }
     public double? TcphTarget { get; set; }
+    /// <summary>cpch or tcph — the method stored on the schedule being edited.</summary>
+    public string? Method { get; set; }
+    public double? Cpch { get; set; }
+    public double? CpchMin { get; set; }
+    public double? CpchMax { get; set; }
+    public double? CpchTarget { get; set; }
 }
 
 public class ScheduleIssueDto
@@ -260,6 +312,7 @@ public class OverviewDto
     public List<HourCoverageDto> Hourly { get; set; } = new();
     public List<RosterDayDto> Roster { get; set; } = new();
     public List<ScheduleIssueDto> Issues { get; set; } = new();
+    public List<SlotCoverageDto> Slots { get; set; } = new();
 }
 
 public class SchedulingRunDto
@@ -275,6 +328,8 @@ public class SchedulingRunDto
     public string RequestedAt { get; set; } = string.Empty;
     public string? StartedAt { get; set; }
     public string? FinishedAt { get; set; }
+    /// <summary>cpch or tcph (null in the DB is TCPH).</summary>
+    public string DemandMethod { get; set; } = "tcph";
 }
 
 public class StartSchedulingRunRequest
@@ -282,6 +337,8 @@ public class StartSchedulingRunRequest
     public string StoreCode { get; set; } = string.Empty;
     public string WeekStart { get; set; } = string.Empty;
     public string? AvailabilityWeek { get; set; }
+    /// <summary>cpch or tcph for this run only. Empty = the chain setting (sched.vw_demand_method_current).</summary>
+    public string? DemandMethod { get; set; }
 }
 
 public class File2ExportResult
@@ -335,6 +392,23 @@ public class RosterBoardDto
     public string PeriodStart { get; set; } = string.Empty;
     public string PeriodEnd { get; set; } = string.Empty;
     public BoardPrevWeekDto? PrevWeek { get; set; }
+    /// <summary>Promotions running in the week for this store (sched.vw_promotion_day, from SAGE): chain-wide (ALL) or this store only.</summary>
+    public List<BoardPromotionDto> Promotions { get; set; } = new();
+}
+
+public class BoardPromotionDto
+{
+    public string WorkDate { get; set; } = string.Empty;
+    /// <summary>POS order type: 10 Dine in, 20 Grab, 21 BeFood, 22 Zalo, 23 Xanh Ngon, 30 ShopeeFood, 60/70/80/81 own channels.</summary>
+    public string OrderType { get; set; } = string.Empty;
+    public string Channel { get; set; } = string.Empty;
+    /// <summary>1P (dine in + own channels) or 3P (delivery partners).</summary>
+    public string ChannelGroup { get; set; } = string.Empty;
+    public string Description { get; set; } = string.Empty;
+    /// <summary>campaign or standing (always-on loyalty).</summary>
+    public string Kind { get; set; } = string.Empty;
+    /// <summary>What the offer gives (buy / get, combo contents, price, time window), built from SAGE article rows.</summary>
+    public string Detail { get; set; } = string.Empty;
 }
 
 public class BoardDayDto
@@ -344,6 +418,8 @@ public class BoardDayDto
     public string? DayType { get; set; }
     public string? EventKey { get; set; }
     public double? ActualTc { get; set; }
+    /// <summary>Số ly thực tế của ngày (sched.actual_sales_daily.Cups); null = chưa nạp.</summary>
+    public double? ActualCups { get; set; }
     /// <summary>COL thực tế của ngày (chấm công x đơn giá) và giờ công hưởng lương; null = chưa nạp chấm công.</summary>
     public double? ActualLaborCost { get; set; }
     public double? ActualPaidHours { get; set; }
