@@ -99,7 +99,6 @@ function Cell({ d }: { d?: RosterDay }) {
       return (
         <Tooltip title={tip}>
           <div className={`rb-chip sh-${shiftTone(d.startTime)} ${d.isManual ? 'manual' : ''} ${d.isDraft ? 'draft' : ''}`}>
-            {d.skillNote && !d.isDraft && <i className="rb-gap" />}
             {d.isManual && <i className="rb-manual" title={d.isDraft ? t('Chưa lưu') : t('Sửa tay bởi {u}', { u: d.editedBy ?? '?' })}>✎</i>}
             {d.activityType && <i className="rb-act" title={t(ACTIVITY_LABEL[d.activityType] ?? d.activityType)}>◔</i>}
             <b>{d.startTime} - {d.endTime}</b>

@@ -271,7 +271,6 @@ export function Timeline({ week, day, roster, hourly, slots = [], skills = [], e
     ['Đi hỗ trợ', others.filter((r) => r.dayType === 'Đi hỗ trợ'), 'good'],
     ['Hoạt động ngoài quầy', others.filter((r) => r.dayType === 'Hoạt động'), 'good'],
   ]
-  const gapSlots = (r: RosterDay) => (r.skillGapSlots ?? '').split(',').filter(Boolean).map(Number)
   // drag a shift: move (both ends) or resize one end, snapped to 30 minutes, kept inside the chart; saved as a draft on release
   const startDrag = (ev: ReactPointerEvent, r: { employeeId: string; workDate: string; s: number; e: number }, mode: 'move' | 'start' | 'end') => {
     if (!edit || !laneRef.current || ev.button !== 0) return
@@ -376,7 +375,7 @@ export function Timeline({ week, day, roster, hourly, slots = [], skills = [], e
               return (
               <div key={r.employeeId} className="tl-row">
                 <div className="who">
-                  <b title={r.employeeName}>{gapSlots(r).length > 0 && <i className="skill-dot" title={t('Thiếu kỹ năng: {s}', { s: r.skillNote })} />}{r.employeeName}</b>
+                  <b title={r.employeeName}>{r.employeeName}</b>
                   <span>{r.position} · {r.employmentType}{r.laborGroup !== 'Regular' ? ` · ${r.laborGroup}` : ''}{r.homeStore ? ` · ${t('mượn {s}', { s: r.homeStore })}` : ''}</span>
                 </div>
                 <div className="lane">
@@ -408,10 +407,6 @@ export function Timeline({ week, day, roster, hourly, slots = [], skills = [], e
                       </>
                     )}
                   </div>
-                  {gapSlots(r).map((h) => (
-                    // red dot in the middle of each hour this employee stands at a mandatory station below level 3
-                    <i key={h} className="skill-dot on-bar" style={{ left: x(h * 60 + 30) }} title={`${String(h).padStart(2, '0')}h · ${r.skillNote}`} />
-                  ))}
                 </div>
               </div>
               )

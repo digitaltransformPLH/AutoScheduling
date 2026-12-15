@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { Alert, Button, Select } from 'antd'
+import { Alert, Button, Segmented, Select } from 'antd'
 import { useMemo, useRef, useState } from 'react'
 import { ApiError, getApiBase } from '../../shared/api/http'
 import { PageLoading } from '../../shared/components/PageLoading'
@@ -13,7 +13,8 @@ type WeekSum = { wh: number; gap: number; over: number; cpch: number | null; tcp
 // [Xếp (peak of the hour), Cần (null before opening), WH, CPCH, TCPH]
 type Cell = [number, number | null, number, number | null, number | null]
 type DayTot = { wh: number; cpch: number | null; tcph: number | null; gap: number; over: number; cover: number | null; people: number }
-type Day = { name: string; tc: number; cup: number; hours: { h: number; tc: number; cup: number; p: Record<string, Cell> }[]; tot: Record<string, DayTot> }
+type Row = { tc: number; cup: number; p: Record<string, Cell> }
+type Day = { name: string; tc: number; cup: number; hours: (Row & { h: number })[]; slots?: (Row & { m: number })[]; tot: Record<string, DayTot> }
 type Payload = { store: string; week: string; target: number; plans: Plan[]; week_sum: Record<string, WeekSum>; days: Day[]; notes: string[] }
 
 async function getJson<T>(path: string): Promise<T> {
@@ -52,6 +53,7 @@ export function BacktestPage() {
   const { t } = useI18n()
   const [key, setKey] = useState<string | null>(null)
   const [day, setDay] = useState(0)
+  const [half, setHalf] = useState(false)   // 30-minute rows instead of hourly
   const qc = useQueryClient()
   const stores = useStores()
   const fileRef = useRef<HTMLInputElement>(null)
@@ -174,8 +176,13 @@ export function BacktestPage() {
             <h3>{t('Chi tiết theo giờ')}</h3>
             <div className="bt-days">
               {p.days.map((d, i) => <Button key={d.name} type={i === day ? 'primary' : 'default'} onClick={() => setDay(i)}>{d.name}</Button>)}
+              <Segmented value={half ? '30' : '60'} onChange={(v) => setHalf(v === '30')} options={[{ label: t('Theo giờ'), value: '60' }, { label: t('Theo 30 phút'), value: '30' }]} style={{ marginLeft: 12 }} />
             </div>
-            <DayTable p={p} d={p.days[day]} />
+            {half && !p.days[day].slots ? (
+              <Alert type="info" showIcon message={t('Kết quả này chưa có số liệu 30 phút: chạy lại so sánh để có.')} />
+            ) : (
+              <DayTable p={p} d={p.days[day]} half={half} />
+            )}
           </div>
         </>
       )}
@@ -183,18 +190,20 @@ export function BacktestPage() {
   )
 }
 
-function DayTable({ p, d }: { p: Payload; d: Day }) {
+function DayTable({ p, d, half }: { p: Payload; d: Day; half: boolean }) {
   const { t } = useI18n()
   return (
     <table className="bt-tbl">
       <thead>
-        <tr><th rowSpan={2}>{t('Giờ')}</th><th rowSpan={2}>TC</th><th rowSpan={2}>Cup</th>{p.plans.map((pl) => <th key={pl.code} colSpan={4} className="g">{t(pl.name)}</th>)}</tr>
+        <tr><th rowSpan={2}>{half ? t('Slot') : t('Giờ')}</th><th rowSpan={2}>TC</th><th rowSpan={2}>Cup</th>{p.plans.map((pl) => <th key={pl.code} colSpan={4} className="g">{t(pl.name)}</th>)}</tr>
         <tr>{p.plans.map((pl) => (<><th key={pl.code + 'a'} className="s g">{t('Xếp/Cần')}</th><th key={pl.code + 'b'} className="s">WH</th><th key={pl.code + 'c'} className="s">CPCH</th><th key={pl.code + 'd'} className="s">TCPH</th></>))}</tr>
       </thead>
       <tbody>
-        {d.hours.filter((r) => r.tc || r.cup || p.plans.some((pl) => r.p[pl.code][0])).map((r) => (
-          <tr key={r.h}>
-            <td className="h">{String(r.h).padStart(2, '0')}:00</td><td>{r.tc || '—'}</td><td>{r.cup || '—'}</td>
+        {(half ? (d.slots ?? []).map((r) => ({ ...r, key: r.m, label: `${String(Math.floor(r.m / 60)).padStart(2, '0')}:${r.m % 60 === 0 ? '00' : '30'}` }))
+          : d.hours.map((r) => ({ ...r, key: r.h, label: `${String(r.h).padStart(2, '0')}:00` })))
+          .filter((r) => r.tc || r.cup || p.plans.some((pl) => r.p[pl.code][0])).map((r) => (
+          <tr key={r.key}>
+            <td className="h">{r.label}</td><td>{r.tc || '—'}</td><td>{r.cup || '—'}</td>
             {p.plans.map((pl) => {
               const [x, n, wh, c, tp] = r.p[pl.code]
               const cl = n == null ? '' : x > n ? 'over' : x < n ? 'under' : ''

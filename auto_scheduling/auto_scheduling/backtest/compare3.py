@@ -192,6 +192,16 @@ def compare3(store: str, week: date, palexy_file: str | Path, engine: Engine) ->
                         tot[code]["over"] += max(0, x - n) * SLOT_H
                         tot[code]["need"] += n * SLOT_H
             hours.append(row)
+        half = []                      # the same rows per 30-minute slot (the tab's "30 phút" view)
+        for m in range(FIRST_HOUR * 60, LAST_HOUR * 60 + 30, 30):
+            tc, cup = int(bills_by_slot.get(m, 0)), float(cups_by_slot.get(m, 0.0))
+            n = _need(cup, target) if OPEN_FROM_MIN <= m < LAST_HOUR * 60 else None
+            row = {"m": m, "tc": tc, "cup": round(cup), "p": {}}
+            for code, _ in PLANS:
+                x = grids[code][0].get((d, m), 0)
+                wh = x * SLOT_H
+                row["p"][code] = [x, n, wh, round(cup / wh, 2) if wh > 0 and cup > 0 else None, round(tc / wh, 2) if wh > 0 and tc > 0 else None]
+            half.append(row)
         out_tot = {}
         for code, _ in PLANS:
             t = tot[code]
@@ -199,7 +209,7 @@ def compare3(store: str, week: date, palexy_file: str | Path, engine: Engine) ->
                                  tcph=round(day_tc / t["wh"], 2) if t["wh"] else None, gap=t["gap"], over=t["over"],
                                  cover=round(100 * (1 - t["gap"] / t["need"]), 1) if t["need"] else None,
                                  people=grids[code][1].get(d, 0), need=t["need"])
-        days.append({"name": f"{WEEKDAYS[i]}, {d:%d/%m}", "tc": day_tc, "cup": round(day_cup), "hours": hours, "tot": out_tot})
+        days.append({"name": f"{WEEKDAYS[i]}, {d:%d/%m}", "tc": day_tc, "cup": round(day_cup), "hours": hours, "slots": half, "tot": out_tot})
 
     week_sum = {}
     tc_all, cup_all = sum(x["tc"] for x in days), sum(x["cup"] for x in days)
