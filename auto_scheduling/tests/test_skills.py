@@ -249,7 +249,7 @@ def test_optimizer_without_store_chart_is_unchanged(cfg):
 
 def test_station_plans_for_saved_shifts_do_not_add_people():
     """People already on the roster get one station for the shift, by arrival order. No chart -> nothing. One person -> nothing.
-    Shift times stay as given. Seven people still leave one person without a station."""
+    Shift times stay as given. Seven people: the 7th takes Tea/Coffee Prep."""
     from datetime import date
 
     from auto_scheduling.validation.skills import SHIFT_PRIORITY, station_plans_for_shifts
@@ -272,7 +272,8 @@ def test_station_plans_for_saved_shifts_do_not_add_people():
     seven = [f"E{i}" for i in range(7)]
     over = station_plans_for_shifts(
         [(i, d, 7 * 60, 15 * 60) for i in seven], {i: dict(ALL3) for i in seven}, set(seven), 7 * 60, 22 * 60)
-    assert len(over) == 6 and set(over.values()) == set(SHIFT_PRIORITY)
+    assert len(over) == 7 and set(over.values()) == set(SHIFT_PRIORITY)      # the 7th gets Tea/Coffee Prep
+    assert sorted(over.values()).count("TEA_COFFEE") == 2
 
 
 def test_skill_gain_needs_band_and_headcount(cfg):
@@ -333,3 +334,62 @@ def test_station_pre_open_arrival_takes_cashier_and_barista():
                                    {("A", d): 390, ("B", d): 390, ("C", d): 420, ("D", d): 420})
     assert {out[("A", d)], out[("B", d)]} == {"CASHIER", "TEA_COFFEE"}
     assert {out[("C", d)], out[("D", d)]} == {"TOPPING", "PRESENTER"}
+
+
+def _extra_shifts(n, a=420, b=900):
+    from datetime import date
+
+    d = date(2026, 12, 14)
+    keys = [(f"E{i:02d}", d) for i in range(n)]
+    return keys, {k: [(d, m) for m in range(a, b, 30)] for k in keys}
+
+
+def test_station_beyond_six_people_all_get_one_in_extra_order():
+    """7th person onward still get a station: Tea/Coffee, Topping, Cashier, Presenter, Bread, Lobby, then around again."""
+    from auto_scheduling.validation.skills import EXTRA_ORDER, SHIFT_PRIORITY, assign_station_per_shift
+
+    for n in (7, 8, 12, 13):
+        keys, shifts = _extra_shifts(n)
+        out = assign_station_per_shift(shifts, {k[0]: dict(ALL3) for k in keys})
+        assert set(out) == set(keys)                                    # nobody left without a station
+        assert set(out[k] for k in keys[:6]) == set(SHIFT_PRIORITY)     # first six: one each
+        extra = sorted(out[k] for k in keys[6:])
+        want = sorted(EXTRA_ORDER[i % 6] for i in range(n - 6))
+        assert extra == want
+
+
+def test_station_seventh_and_eighth_are_tea_coffee_then_topping():
+    from auto_scheduling.validation.skills import assign_station_per_shift
+
+    keys, shifts = _extra_shifts(6)
+    from datetime import date
+
+    d = date(2026, 12, 14)
+    shifts[("L1", d)] = [(d, m) for m in range(450, 900, 30)]
+    shifts[("L2", d)] = [(d, m) for m in range(480, 900, 30)]
+    out = assign_station_per_shift(shifts, {k[0]: dict(ALL3) for k in shifts}, {("L1", d): 450, ("L2", d): 480})
+    assert out[("L1", d)] == "TEA_COFFEE"
+    assert out[("L2", d)] == "TOPPING"
+
+
+def test_station_cashier_and_barista_never_left_unheld_when_a_shift_can_take_it():
+    """2019 Thu 10/12: the 14:00 FT must take Cashier (the 11:00 Cashier leaves at 15:00) so 15:00-17:30 still has a Cashier."""
+    from datetime import date
+
+    from auto_scheduling.validation.skills import assign_station_per_shift
+
+    d = date(2026, 12, 10)
+
+    def sl(a, b):
+        return [(d, m) for m in range(a, b, 30)]
+
+    spans = {"A": (390, 870), "B": (390, 630), "C": (450, 870), "D": (510, 930), "E": (540, 900), "F": (660, 900),
+             "G": (840, 1320), "H": (870, 1350), "I": (1050, 1350)}
+    shifts = {(k, d): sl(*v) for k, v in spans.items()}
+    out = assign_station_per_shift(shifts, {k: dict(ALL3) for k in spans}, {(k, d): v[0] for k, v in spans.items()})
+    for m in range(390, 1350, 30):
+        here = [k for k, v in spans.items() if v[0] <= m < v[1]]
+        if len(here) >= 2:
+            held = {out[(k, d)] for k in here}
+            assert "CASHIER" in held, m
+            assert held & {"TEA_COFFEE", "TOPPING"}, m

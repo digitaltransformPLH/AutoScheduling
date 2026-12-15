@@ -226,7 +226,7 @@ export function RosterPage() {
     <main className="page page-wide">
       <div className="head">
         <div>
-          <div className="kicker">{t('Lịch làm việc')}{store ? ` · Store ${store}` : ''}{w ? ` · ${w.demandMethod === 'cpch' ? 'CPCH' : 'TCPH'}` : ''}</div>
+          <div className="kicker">{t('Lịch làm việc')}{store ? ` · Store ${store}` : ''}{w ? ` · ${w.demandMethod === 'cpch' ? 'CPCH' : 'TCPH'}` : ''}{w?.demandMethod === 'cpch' ? ` · ${t(w.planPriority === 'target' ? 'Xếp theo target' : 'Xếp đảm bảo đủ người')}` : ''}</div>
           <div className="rb-weeknav">
             <Button type="text" icon={<LeftOutlined />} onClick={() => go(-7)} disabled={!week} aria-label={t('Tuần trước')} />
             <div className="rb-weeknav-label">

@@ -16,6 +16,7 @@ import { EmployeeAvailabilityPage } from '../features/employee-availability/Empl
 import { StoreConfigPage } from '../features/store-config/StoreConfigPage'
 import { SchedulingShell } from '../features/scheduling/SchedulingShell'
 import { AreaPage } from '../features/scheduling/pages/AreaPage'
+import { BacktestPage } from '../features/backtest/BacktestPage'
 import { RosterPage } from '../features/scheduling/pages/RosterPage'
 import { RunsPage } from '../features/scheduling/pages/RunsPage'
 import { SettingsPage } from '../features/settings/SettingsPage'
@@ -139,6 +140,16 @@ export function AppRouter() {
                     <AreaPage />
                   </SchedulingShell>
                 </RequireAnyPermission>
+              }
+            />
+            <Route
+              path="/backtest"
+              element={
+                <RequirePermission permission={PermissionCodes.BacktestView}>
+                  <SchedulingShell>
+                    <BacktestPage />
+                  </SchedulingShell>
+                </RequirePermission>
               }
             />
             <Route

@@ -25,6 +25,7 @@ from .issues import CRITICAL, WARNING, IssueLog
 from .optimizer.preflight import build_templates
 from .optimizer.roster import Roster
 from .output.db_writer import (
+    DAYTYPE_ACTIVITY,
     DAYTYPE_AL,
     DAYTYPE_AWAY,
     DAYTYPE_HOME,
@@ -96,7 +97,7 @@ def _label(d: StoredDay | None) -> str:
 
 def load_stored(conn, store: str, week: date) -> tuple[dict, dict[tuple[str, date], StoredDay]]:
     wk = conn.execute(text(
-        "SELECT AvailabilityWeek, RunId, CreatedAt, CreatedBy, DemandMethod, CpchTarget, StoreIsb, CupPerTcWindowEnd "
+        "SELECT AvailabilityWeek, RunId, CreatedAt, CreatedBy, DemandMethod, CpchTarget, StoreIsb, CupPerTcWindowEnd, PlanPriority "
         "FROM sched.ScheduleWeeks WHERE StoreCode = :s AND WeekStart = :w"), {"s": store, "w": week}).mappings().first()
     if wk is None:
         raise EditError(f"Chưa có lịch cho store {store} tuần {week:%d/%m/%Y}")
@@ -132,8 +133,9 @@ def rebuild_roster(res: RunResult, stored: dict[tuple[str, date], StoredDay], cf
         for d in r.dates:
             x = stored.get((eid, d))
             want = (DAYTYPE_AL if d in r.al.get(eid, ()) else DAYTYPE_AWAY if d in r.away.get(eid, {})
-                    else DAYTYPE_HOME if d in r.not_here.get(eid, ()) else None)
-            have = x.day_type if x and x.day_type in (DAYTYPE_AL, DAYTYPE_AWAY, DAYTYPE_HOME) else None
+                    else DAYTYPE_HOME if d in r.not_here.get(eid, ())
+                    else DAYTYPE_ACTIVITY if r.activity_all_day(eid, d) is not None else None)
+            have = x.day_type if x and x.day_type in (DAYTYPE_AL, DAYTYPE_AWAY, DAYTYPE_HOME, DAYTYPE_ACTIVITY) else None
             if want != have and x is not None:
                 skipped.append(f"{x.name} ({eid}) ngày {d:%d/%m}: lịch ghi '{x.day_type}', dữ liệu hiện tại là '{want or 'ngày làm/OFF'}'")
     return r, skipped
@@ -179,7 +181,8 @@ def stored_config(cfg: Config, wk: dict) -> Config:
         method = dm.validate(method)
     except dm.DemandMethodError as exc:
         raise EditError(str(exc)) from exc
-    return cfg.with_overrides(demand_method=method)
+    prio = {"target": "band_first", "coverage": "coverage_first"}.get(wk.get("PlanPriority") or "")
+    return cfg.with_overrides(demand_method=method, cpch_priority=prio)    # NULL priority = the engine default (coverage first)
 
 
 def _issue_vi(i, r: Roster, cfg: Config) -> tuple[str, str, str]:
@@ -384,6 +387,8 @@ def apply_one(r: Roster, stored: dict, x: ShiftEdit, next_monday_start: int | No
         raise EditError(f"{at}: store đóng cửa ngày này")
     if d in r.al.get(x.employee_id, ()):
         raise EditError(f"{at}: nhân viên nghỉ phép ngày này (sửa ở màn Availability)")
+    if (act := r.activity_all_day(x.employee_id, d)) is not None and x.action != "off":
+        raise EditError(f"{at}: nhân viên có hoạt động ngoài quầy cả ngày ({act.activity}), sửa ở tab Hoạt động")
     if d in r.away.get(x.employee_id, {}):
         raise EditError(f"{at}: nhân viên đi hỗ trợ store {r.away[x.employee_id][d]} (sửa ở màn Secondment)")
     if d in r.not_here.get(x.employee_id, ()):

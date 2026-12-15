@@ -175,7 +175,7 @@ def find_violations(r: Roster, cfg: Config, check_busy: bool = True) -> list[dic
             h = r.weekly_hours(eid)
             if h > cfg.ft_max_weekly_hours + 1e-9:
                 add(emp, None, "Quá 48 giờ/tuần", f"{h:g} giờ")
-            days = r.days_worked(eid) + len(r.al.get(eid, ())) + len(r.away.get(eid, {}))
+            days = r.days_worked(eid) + len(r.al.get(eid, ())) + len(r.away.get(eid, {})) + sum(r.activity_all_day(eid, d) is not None for d in r.dates)
             if days > cfg.ft_work_days_per_week:
                 add(emp, None, "Quá 6 ngày/tuần", f"{days} ngày")
         for s in shifts:

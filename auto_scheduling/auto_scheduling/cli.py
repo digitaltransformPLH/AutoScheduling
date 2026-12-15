@@ -13,6 +13,9 @@ Back-test (so sánh lịch SM với engine trên TC thực tế):
 Cup per TC (CPCH):
     python -m auto_scheduling sync-cup-per-tc --stores 2019 --as-of 2026-12-09
 
+So sánh 3 cách xếp (Palexy / target / đủ người) trên số ly thực tế, kết quả hiện ở tab Backtest (chỉ Administrator):
+    python -m auto_scheduling compare3 --store 2030 --week 2026-12-07 --palexy "Schedule_W50.xlsx" --user thanh
+
 Cách tính nhu cầu (toàn chuỗi, sched.demand_method_setting; spec 001):
     python -m auto_scheduling demand-method                 # giá trị hiện tại + lịch sử
     python -m auto_scheduling demand-method --set tcph --user ops@phuclong.com.vn
@@ -452,6 +455,32 @@ def _cmd_sync_promotions(args) -> int:
     return 0
 
 
+def _cmd_compare3(args) -> int:
+    """Back-test 3 cách xếp của 1 store-tuần -> sched.backtest_compare (xem ở tab Backtest, chỉ Administrator)."""
+    import getpass
+    from pathlib import Path
+
+    from .backtest.compare3 import compare3, save_compare3
+    from .db import get_engine
+
+    eng = get_engine()
+    try:
+        res = compare3(args.store, to_date(args.week), args.palexy, eng)
+    except ValueError as exc:
+        print(f"Lỗi: {exc}")
+        return 2
+    if not args.dry_run:
+        save_compare3(eng, res, args.user or getpass.getuser(), Path(args.palexy).name)
+    ws = res.payload["week_sum"]
+    for code, name in (("palexy", "Palexy"), ("target", "Theo target"), ("coverage", "Đủ người")):
+        w = ws[code]
+        print(f"{name:12s} giờ công {w['wh']:.1f} · CPCH {w['cpch']} · TCPH {w['tcph']} · thiếu {w['gap']:.1f}h · dư {w['over']:.1f}h · phủ {w['cover']}%")
+    for n in res.notes:
+        print("Lưu ý:", n)
+    print("[thử] không ghi DB" if args.dry_run else f"Đã lưu sched.backtest_compare {res.store} {res.week}")
+    return 0
+
+
 def _cmd_sync_cup_per_tc(args) -> int:
     """Cup per TC (ly đồ uống / bill) từ Databricks -> sched.actual_cups_30min, sched.cup_per_tc, sched.cup_uplift [09-Dec-2026].
     Exit 3 khi lỗi Databricks (không ghi gì), 4 khi có sale_type chưa ánh xạ kênh (vẫn ghi, sale_type đó bị bỏ) [PROPOSED]."""
@@ -885,6 +914,14 @@ def main(argv: list[str] | None = None) -> int:
     sy.add_argument("--user", default=None, help="LoadedBy (email)")
     sy.add_argument("--dry-run", action="store_true", help="chỉ query Databricks và in, không ghi DB")
     sy.set_defaults(func=_cmd_sync_actuals)
+
+    c3 = sub.add_parser("compare3", help="so sánh 3 cách xếp (Palexy / target / đủ người) trên ly thực tế -> sched.backtest_compare")
+    c3.add_argument("--store", required=True)
+    c3.add_argument("--week", required=True, help="week_start, Monday YYYY-MM-DD")
+    c3.add_argument("--palexy", required=True, help="file Excel lịch Palexy của tuần đó")
+    c3.add_argument("--user", default=None, help="CreatedBy")
+    c3.add_argument("--dry-run", action="store_true", help="chấm và in, không ghi DB")
+    c3.set_defaults(func=_cmd_compare3)
 
     sc = sub.add_parser("sync-cup-per-tc", help="cup per TC (ly đồ uống / bill) theo store x kênh x thứ x giờ + uplift ngày đặc biệt "
                                                 "từ Databricks -> sched.cup_per_tc / sched.cup_uplift (chạy thứ 2 hằng tuần)")

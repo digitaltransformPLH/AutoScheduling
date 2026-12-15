@@ -78,6 +78,8 @@ export type ScheduleWeek = {
   storeIsb?: number | null
   /** total cups / attendance hours of the latest 3 payroll periods before the week; null = no attendance */
   baselineCpch?: number | null
+  /** cách xếp của lịch đang lưu: target / coverage (null = lịch cũ, xếp đảm bảo đủ người) */
+  planPriority?: PlanPriority | null
   /** the same attendance hours as a weekly average */
   baselineWeeklyHours?: number | null
   baselinePeriods?: string | null
@@ -185,6 +187,11 @@ export type RosterDay = {
   skillGapSlots?: string | null
   /** quầy engine gán cho ca: "CASHIER" hoặc "CASHIER@07:00-11:00;TOPPING@11:00-15:00"; null = chưa có */
   stationPlan?: string | null
+  /** hoạt động ngoài quầy (TRAINING / BUSINESS_TRIP / MEETING): cả ngày (dayType 'Hoạt động') hoặc khung giờ trên ngày 'Làm' */
+  activityType?: string | null
+  activityHours?: number | null
+  activityStart?: string | null
+  activityEnd?: string | null
   /** ngày sửa tay trên Roster tuần */
   isManual?: boolean
   editedBy?: string | null
@@ -479,7 +486,43 @@ export type Run = {
   demandMethod?: string | null
 }
 
-export type RunRequest = { storeCode: string; weekStart: string; availabilityWeek?: string | null; demandMethod?: 'cpch' | 'tcph' }
+/** target = xếp theo target (band CPCH, ít giờ công hơn); coverage = xếp đảm bảo đủ người mỗi slot */
+export type PlanPriority = 'target' | 'coverage'
+export type RunRequest = { storeCode: string; weekStart: string; availabilityWeek?: string | null; demandMethod?: 'cpch' | 'tcph'; priority?: PlanPriority; keepBoth?: boolean }
+
+export type PriorityDay = { date: string; scheduledHours: number; underHours: number; overHours: number; cpch?: number | null }
+export type PriorityVariant = {
+  key: PlanPriority
+  label: string
+  scheduledHours: number
+  demandHours: number
+  weeklyCpch?: number | null
+  cpchTarget?: number | null
+  cpchBandMin?: number | null
+  cpchBandMax?: number | null
+  cpchInBand?: boolean | null
+  coveragePct: number
+  managerCoveragePct: number
+  underHours: number
+  overHours: number
+  underPct?: number | null
+  overPct?: number | null
+  errors: number
+  warnings: number
+  statusLabel: string
+  days: PriorityDay[]
+  slots?: { date: string; start: number; need: number; staff: number; cups?: number | null; tc: number }[]
+  shifts?: { date: string; start: string; end: string; group?: string | null }[]
+}
+export type PriorityCompare = { ok: boolean; message?: string | null; variants: PriorityVariant[] }
+/** 2 bản lịch đang giữ của store-tuần: bản đang dùng (số liệu thật) + bản cất (snapshot) */
+export type ScheduleVersions = {
+  activeKey: PlanPriority
+  active: PriorityVariant
+  parked?: PriorityVariant | null
+  parkedAt?: string | null
+  parkedBy?: string | null
+}
 
 export type Params = Record<string, string | number | boolean | null | undefined>
 

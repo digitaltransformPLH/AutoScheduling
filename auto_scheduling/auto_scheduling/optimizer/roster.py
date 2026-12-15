@@ -81,11 +81,18 @@ class Roster:
         self.al: dict[str, set[date]] = defaultdict(set)
         self.busy: dict[tuple[str, int], list[BusyBlock]] = defaultdict(list)
         self.away: dict[str, dict[date, str]] = defaultdict(dict)      # secondment out: date -> receiving store
+        self.activity: dict[str, dict[date, BusyBlock]] = defaultdict(dict)   # off-floor activity (spec 002): paid, not on the floor
         self.not_here: dict[str, set[date]] = defaultdict(set)         # borrowed employee: dates at the home store
         # new employee added mid-week ("Cập nhật lịch"): days up to the update day, before they start [DECISION 07-Dec-2026]
         self.not_started: dict[str, set[date]] = defaultdict(set)
         for b in busy:
-            if b.away_to:
+            if b.activity:
+                for d in self.dates:
+                    if d.weekday() == b.weekday:
+                        self.activity[b.employee_id][d] = b
+                if b.start_min is not None:                    # a window: busy for shifts, the activity hours are extra paid hours
+                    self.busy[(b.employee_id, b.weekday)].append(b)
+            elif b.away_to:
                 for d in self.dates:
                     if d.weekday() == b.weekday:
                         self.away[b.employee_id][d] = b.away_to
@@ -123,11 +130,16 @@ class Roster:
         if paid and self.emps[emp_id].is_fixed:
             h += self.cfg.al_paid_hours * len(self.al.get(emp_id, ()))
             h += self.cfg.ft_shift_hours * len(self.away.get(emp_id, {}))
+            h += sum(b.activity_hours for b in self.activity.get(emp_id, {}).values())
         return h
 
     def unavailable_all_day(self, emp_id: str, d: date) -> bool:
         return (d in self.al.get(emp_id, ()) or d in self.away.get(emp_id, {}) or d in self.not_here.get(emp_id, ())
-                or d in self.not_started.get(emp_id, ()))
+                or d in self.not_started.get(emp_id, ()) or self.activity_all_day(emp_id, d) is not None)
+
+    def activity_all_day(self, emp_id: str, d: date) -> BusyBlock | None:
+        b = self.activity.get(emp_id, {}).get(d)
+        return b if b is not None and b.start_min is None else None
 
     def days_worked(self, emp_id: str) -> int:
         return sum(1 for (e, _), s in self.shifts.items() if e == emp_id and not s.is_paid_leave)

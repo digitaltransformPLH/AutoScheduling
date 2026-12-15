@@ -31,10 +31,15 @@ COVERAGE_VI = {"OK": "Đủ người", "OVERSTAFF": "Dư người", "STAFF_GAP":
 SHIFT_ROLE_VI = {"OPEN": "Mở cửa", "CLOSE": "Đóng cửa", "MOD_FILL": "Quản lý giữa ca", "PAIR": "Kèm quản lý", "FLOOR": "Bù đủ 2 người"}
 DAYTYPE_WORK, DAYTYPE_OFF, DAYTYPE_AL, DAYTYPE_NONE = "Làm", "OFF", "Nghỉ phép", "Không xếp ca"
 DAYTYPE_AWAY, DAYTYPE_HOME = "Đi hỗ trợ", "Ở store gốc"
+# off-floor activity (spec 002): paid, not on the floor
+DAYTYPE_ACTIVITY = "Hoạt động"
+ACTIVITY_VI = {"TRAINING": "Đi training", "BUSINESS_TRIP": "Công tác", "MEETING": "Họp"}
 # why an employee has no shift [DECISION 30-Nov-2026]
 OFF_REASON_VI = {"BUSY": "OFF bận", "WEEKLY": "OFF tuần", "ENOUGH": "OFF do đã đủ người", "CLOSED": "Store đóng cửa",
                  "NOT_STARTED": "Chưa vào làm"}
 OFF_NOT_STARTED = OFF_REASON_VI["NOT_STARTED"]
+# cpch_priority of the engine config -> ScheduleWeeks.PlanPriority (migration 0030)
+PRIORITY_CODE = {"band_first": "target", "coverage_first": "coverage"}
 # issues that describe system data, not the roster: kept in validation_issues.csv only
 from ..validation.kpi import SYSTEM_DATA_CODES as HIDDEN_CODES  # noqa: E402
 
@@ -43,10 +48,11 @@ WEEK_COLS = ["StoreCode", "WeekStart", "WeekEnd", "StoreName", "OpeningTime", "C
              "EmployeeCount", "ErrorCount", "WarningCount", "AvailabilityWeek", "RunId", "Note", "CreatedAt", "CreatedBy",
              "SkillCoveragePct", "EstLaborCost", "EstFtCost", "EstPtCost", "EstRevenue", "EstLaborCostPct", "DemandMethod",
              "CpchTarget", "StoreIsb", "WeeklyCpch", "CpchInTarget", "ForecastCups", "CupPerTcWindowEnd",
-             "BaselineCpch", "BaselineWeeklyHours", "BaselinePeriods"]
+             "BaselineCpch", "BaselineWeeklyHours", "BaselinePeriods", "PlanPriority"]
 ROSTER_COLS = ["StoreCode", "WeekStart", "WorkDate", "Weekday", "EmployeeId", "EmployeeName", "Position", "EmploymentType",
                "LaborGroup", "HomeStore", "DayType", "StartTime", "EndTime", "Hours", "ShiftCode", "ShiftRole", "Note", "SortOrder",
-               "OffReason", "SupportStore", "SkillNote", "SkillGapSlots", "StationPlan"]
+               "OffReason", "SupportStore", "SkillNote", "SkillGapSlots", "StationPlan",
+               "ActivityType", "ActivityHours", "ActivityStart", "ActivityEnd"]
 DAILY_COLS = ["StoreCode", "WeekStart", "WorkDate", "Weekday", "DayStatus", "ForecastTc", "RegularHours", "TrainingHours", "NsoHours",
               "Tcph", "TcphInclNso", "TcphInTarget", "TargetHoursMin", "TargetHoursMax", "NeededStaffHours", "ScheduledStaffHours",
               "MissingStaffHours", "HoursWithoutManager", "Openers", "Closers",               "EstLaborCost", "EstFtCost", "EstPtCost", "EstRevenue",
@@ -115,6 +121,17 @@ def _weekday(d: date) -> str:
     return WEEKDAY_VI[d.weekday()]
 
 
+def _activity_note(b) -> str:
+    """'Đi training: Barista L2' (+ window and paid hours when it is not the whole day)."""
+    label = ACTIVITY_VI.get(b.activity, b.activity)
+    when = f" {_hhmm(b.start_min)}–{_hhmm(b.end_min)}" if b.start_min is not None else ""
+    return f"{label}{when}" + (f": {b.activity_note}" if b.activity_note else "")
+
+
+def _join_note(a: str | None, b: str) -> str:
+    return f"{a} · {b}" if a else b
+
+
 def shift_role(tags: set[str]) -> str | None:
     roles = [SHIFT_ROLE_VI[t] for t in ("OPEN", "CLOSE", "MOD_FILL", "PAIR", "FLOOR") if t in tags]
     return ", ".join(roles) or None
@@ -172,6 +189,7 @@ def build_payload(res, cfg, created_by: str | None = None, now: datetime | None 
         _dec(cups_total, 1),
         store.cup_window_end if store is not None else None,
         None, None, None,                                                      # Baseline*: filled by write_run (needs the DB)
+        PRIORITY_CODE.get(getattr(cfg, "cpch_priority", None)) if getattr(cfg, "demand_method", None) == "cpch" else None,
     ), strict=True))
 
     roster_rows: list[dict] = []
@@ -187,6 +205,9 @@ def build_payload(res, cfg, created_by: str | None = None, now: datetime | None 
             for d in r.dates:
                 sh = r.shift_of(eid, d)
                 note = support = None
+                act = r.activity.get(eid, {}).get(d)
+                act_cols = (act.activity, _dec(act.activity_hours), _time(act.start_min) if act.start_min is not None else None,
+                            _time(act.end_min) if act.end_min is not None else None) if act is not None else (None, None, None, None)
                 reason = OFF_REASON_VI.get(r.off_reason(eid, d) or "")
                 skill_note, skill_slots = skills.employee_note(eid, d) if skills is not None else (None, None)
                 station_plan = skills.station_plan(eid, d) if skills is not None else None
@@ -197,6 +218,8 @@ def build_payload(res, cfg, created_by: str | None = None, now: datetime | None 
                     closes[d] = closes.get(d, 0) + ("CLOSE" in sh.tags)
                     if emp.is_borrowed:
                         note = f"Mượn từ store {emp.home_store}"
+                    if act is not None:                                   # activity in a window: the shift row carries it
+                        note = _join_note(note, _activity_note(act))
                 elif d in r.al.get(eid, ()):
                     row = (DAYTYPE_AL, _time(al_s), _time(al_e), _dec(cfg.al_paid_hours), codes.lookup(al_s, al_e), None)
                 elif d in r.away.get(eid, {}):
@@ -205,6 +228,9 @@ def build_payload(res, cfg, created_by: str | None = None, now: datetime | None 
                     support = r.away[eid][d]
                     row = (DAYTYPE_AWAY, None, None, Decimal("0"), None, None)
                     note = f"Hỗ trợ store {support} (giờ công tính cho store {support})"
+                elif act is not None and act.start_min is None:
+                    row = (DAYTYPE_ACTIVITY, None, None, _dec(act.activity_hours), None, None)
+                    note = _activity_note(act)
                 elif d in r.not_here.get(eid, ()):
                     row = (DAYTYPE_HOME, None, None, Decimal("0"), None, None)
                     note = f"Nhân viên store {emp.home_store}"
@@ -212,12 +238,14 @@ def build_payload(res, cfg, created_by: str | None = None, now: datetime | None 
                     row = (DAYTYPE_OFF, None, None, Decimal("0"), None, None)
                 else:
                     row = (DAYTYPE_NONE, None, None, Decimal("0"), None, None)
+                if act is not None and act.start_min is not None and sh is None:
+                    note = _join_note(note, _activity_note(act))
                 day_type, st, en, hrs, code, role = row
                 roster_rows.append(dict(zip(ROSTER_COLS, (
                     sid, week, d, _weekday(d), eid, emp.name, emp.position_display, emp.employment_type, emp.labor_group,
-                    emp.home_store, day_type, st, en, hrs, code, role, note, order, reason, support,
+                    emp.home_store, day_type, st, en, hrs, code, role, note[:200] if note else None, order, reason, support,
                     skill_note[:300] if skill_note else None, skill_slots,
-                    station_plan[:800] if station_plan else None), strict=True)))
+                    station_plan[:800] if station_plan else None, *act_cols), strict=True)))
 
     daily_rows: list[dict] = []
     lc = getattr(res, "labor_cost", None)

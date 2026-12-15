@@ -68,6 +68,10 @@ public class SchedulingRunService : ISchedulingRunService
             demandMethod = rawMethod;
         }
 
+        var priority = request.Priority?.Trim().ToLowerInvariant();
+        if (!string.IsNullOrEmpty(priority) && priority is not ("target" or "coverage"))
+            throw new ArgumentException("Cách xếp không hợp lệ (chỉ nhận target / coverage).");
+
         var now = DateTime.Now;
         var runId = await conn.QuerySingleAsync<int>(new CommandDefinition(
             """
@@ -85,7 +89,8 @@ public class SchedulingRunService : ISchedulingRunService
             },
             cancellationToken: cancellationToken));
 
-        _ = Task.Run(() => ExecutePythonRunAsync(runId, store, week, availabilityWeek, requestedByEmail, demandMethod));
+        var keepBoth = request.KeepBoth;
+        _ = Task.Run(() => ExecutePythonRunAsync(runId, store, week, availabilityWeek, requestedByEmail, demandMethod, priority, keepBoth));
 
         var run = await _read.GetRunAsync(runId, cancellationToken);
         return run ?? throw new InvalidOperationException($"run {runId} not found after create");
@@ -117,7 +122,9 @@ public class SchedulingRunService : ISchedulingRunService
         DateOnly week,
         DateOnly? availabilityWeek,
         string user,
-        string? demandMethod)
+        string? demandMethod,
+        string? priority = null,
+        bool keepBoth = false)
     {
         await GlobalEngineLock.WaitAsync();
         string? failure = null;
@@ -158,7 +165,7 @@ public class SchedulingRunService : ISchedulingRunService
                 CreateNoWindow = true,
                 WorkingDirectory = repoRoot
             };
-            SetEngineEnvironment(psi, repoRoot, demandMethod);
+            SetEngineEnvironment(psi, repoRoot, demandMethod, priority, keepBoth);
 
             using var proc = Process.Start(psi);
             if (proc is null)
@@ -253,6 +260,158 @@ public class SchedulingRunService : ISchedulingRunService
             dryRun
         }, cancellationToken);
 
+    public Task<ShiftEditBatchResultDto> SwitchVersionAsync(
+        string storeCode,
+        DateOnly weekStart,
+        string byEmail,
+        CancellationToken cancellationToken = default) =>
+        RunEditEngineAsync(storeCode, weekStart, new
+        {
+            mode = "switch",
+            store = storeCode,
+            week = weekStart.ToString("yyyy-MM-dd"),
+            user = byEmail
+        }, cancellationToken);
+
+    private const string BacktestResultMark = "##BACKTEST_COMPARE##";
+
+    public async Task<BacktestRunResultDto> RunBacktestCompareAsync(string storeCode, DateOnly weekStart, string palexyFilePath,
+        string sourceName, string byEmail, CancellationToken cancellationToken = default)
+    {
+        var repoRoot = FindRepoRoot(_options.EngineRoot);
+        if (repoRoot is null)
+            return new BacktestRunResultDto(false, "Không tìm thấy engine Python (Scheduling:EngineRoot).");
+
+        var reqPath = Path.Combine(Path.GetTempPath(), $"sched-backtest-{Guid.NewGuid():N}.json");
+        var scriptPath = Path.ChangeExtension(reqPath, ".py");
+        await File.WriteAllTextAsync(reqPath, System.Text.Json.JsonSerializer.Serialize(new
+        {
+            store = storeCode,
+            week = weekStart.ToString("yyyy-MM-dd"),
+            file = palexyFilePath,
+            user = byEmail,
+            sourceName
+        }), cancellationToken);
+        await File.WriteAllTextAsync(scriptPath,
+            "from auto_scheduling.service import backtest_compare_from_file\n"
+            + $"print(backtest_compare_from_file(r'{reqPath}'))\n", cancellationToken);
+
+        if (!await GlobalEngineLock.WaitAsync(TimeSpan.FromMinutes(3), cancellationToken))
+            return new BacktestRunResultDto(false, "Engine đang bận xếp lịch, thử lại sau.");
+        try
+        {
+            var psi = new ProcessStartInfo
+            {
+                FileName = _options.PythonExecutable,
+                Arguments = $"\"{scriptPath}\"",
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                WorkingDirectory = repoRoot
+            };
+            SetEngineEnvironment(psi, repoRoot, "cpch");
+            psi.Environment["PYTHONIOENCODING"] = "utf-8";
+            psi.StandardOutputEncoding = System.Text.Encoding.UTF8;
+            using var proc = Process.Start(psi);
+            if (proc is null)
+                return new BacktestRunResultDto(false, $"Không chạy được Python ({_options.PythonExecutable}).");
+            var stdoutTask = proc.StandardOutput.ReadToEndAsync(cancellationToken);
+            var stderrTask = proc.StandardError.ReadToEndAsync(cancellationToken);
+            await proc.WaitForExitAsync(cancellationToken);
+            var stdout = await stdoutTask;
+            var stderr = await stderrTask;
+            var line = stdout.Split('\n').Select(l => l.Trim()).LastOrDefault(l => l.StartsWith(BacktestResultMark));
+            if (line is null)
+            {
+                _logger.LogWarning("Backtest compare {Store} {Week}: no result (exit {Code}) {Err}", storeCode, weekStart, proc.ExitCode, stderr);
+                return new BacktestRunResultDto(false, $"Engine Python lỗi: {LastLine(stderr) ?? LastLine(stdout) ?? "không có thông báo"}");
+            }
+            using var doc = System.Text.Json.JsonDocument.Parse(line[BacktestResultMark.Length..]);
+            var ok = doc.RootElement.TryGetProperty("ok", out var o) && o.GetBoolean();
+            var msg = doc.RootElement.TryGetProperty("message", out var m) && m.ValueKind == System.Text.Json.JsonValueKind.String ? m.GetString() : null;
+            return new BacktestRunResultDto(ok, msg);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogError(ex, "Backtest compare {Store} {Week} failed", storeCode, weekStart);
+            return new BacktestRunResultDto(false, $"Không chạy được engine Python: {ex.Message}");
+        }
+        finally
+        {
+            GlobalEngineLock.Release();
+            try { File.Delete(reqPath); File.Delete(scriptPath); } catch { /* ignore */ }
+        }
+    }
+
+    private const string CompareResultMark = "##PRIORITY_COMPARE##";
+
+    public async Task<PriorityCompareDto> ComparePrioritiesAsync(string storeCode, DateOnly weekStart, CancellationToken cancellationToken = default)
+    {
+        var repoRoot = FindRepoRoot(_options.EngineRoot);
+        if (repoRoot is null)
+            return new PriorityCompareDto { Message = "Không tìm thấy engine Python (Scheduling:EngineRoot)." };
+
+        var reqPath = Path.Combine(Path.GetTempPath(), $"sched-compare-{Guid.NewGuid():N}.json");
+        var scriptPath = Path.ChangeExtension(reqPath, ".py");
+        await File.WriteAllTextAsync(reqPath, System.Text.Json.JsonSerializer.Serialize(new
+        {
+            store = storeCode,
+            week = weekStart.ToString("yyyy-MM-dd"),
+            availabilityWeek = string.IsNullOrWhiteSpace(_options.DefaultAvailabilityWeek) ? null : _options.DefaultAvailabilityWeek.Trim()
+        }), cancellationToken);
+        await File.WriteAllTextAsync(scriptPath,
+            "from auto_scheduling.service import compare_priorities_from_file\n"
+            + $"print(compare_priorities_from_file(r'{reqPath}'))\n", cancellationToken);
+
+        // two plans take a while and share the one-engine lock with runs
+        if (!await GlobalEngineLock.WaitAsync(TimeSpan.FromMinutes(3), cancellationToken))
+            return new PriorityCompareDto { Message = "Engine đang bận xếp lịch, thử lại sau." };
+        try
+        {
+            var psi = new ProcessStartInfo
+            {
+                FileName = _options.PythonExecutable,
+                Arguments = $"\"{scriptPath}\"",
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                WorkingDirectory = repoRoot
+            };
+            SetEngineEnvironment(psi, repoRoot, "cpch");
+            psi.Environment["PYTHONIOENCODING"] = "utf-8";
+            psi.StandardOutputEncoding = System.Text.Encoding.UTF8;
+            using var proc = Process.Start(psi);
+            if (proc is null)
+                return new PriorityCompareDto { Message = $"Không chạy được Python ({_options.PythonExecutable})." };
+            var stdoutTask = proc.StandardOutput.ReadToEndAsync(cancellationToken);
+            var stderrTask = proc.StandardError.ReadToEndAsync(cancellationToken);
+            await proc.WaitForExitAsync(cancellationToken);
+            var stdout = await stdoutTask;
+            var stderr = await stderrTask;
+            var line = stdout.Split('\n').Select(l => l.Trim()).LastOrDefault(l => l.StartsWith(CompareResultMark));
+            if (line is null)
+            {
+                _logger.LogWarning("Priority compare {Store} {Week}: no result (exit {Code}) {Err}", storeCode, weekStart, proc.ExitCode, stderr);
+                return new PriorityCompareDto { Message = $"Engine Python lỗi: {LastLine(stderr) ?? LastLine(stdout) ?? "không có thông báo"}" };
+            }
+            return System.Text.Json.JsonSerializer.Deserialize<PriorityCompareDto>(line[CompareResultMark.Length..],
+                new System.Text.Json.JsonSerializerOptions { PropertyNameCaseInsensitive = true })
+                ?? new PriorityCompareDto { Message = "Kết quả không đọc được" };
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogError(ex, "Priority compare {Store} {Week} failed", storeCode, weekStart);
+            return new PriorityCompareDto { Message = $"Không chạy được engine Python: {ex.Message}" };
+        }
+        finally
+        {
+            GlobalEngineLock.Release();
+            try { File.Delete(reqPath); File.Delete(scriptPath); } catch { /* ignore */ }
+        }
+    }
+
     /// <summary>Runs auto_scheduling.service.edit_shift_from_file with a JSON request (manual edits or "Cập nhật lịch")
     /// and reads its one result line.</summary>
     private async Task<ShiftEditBatchResultDto> RunEditEngineAsync(
@@ -323,7 +482,7 @@ public class SchedulingRunService : ISchedulingRunService
 
     /// <summary>Settings of the Python engine come from appsettings (Scheduling:*), not from the repo .env: an environment
     /// variable wins over .env in the engine, so the deployed API decides back-test (past weeks) and the reused busy week.</summary>
-    private void SetEngineEnvironment(ProcessStartInfo psi, string repoRoot, string? demandMethod = null)
+    private void SetEngineEnvironment(ProcessStartInfo psi, string repoRoot, string? demandMethod = null, string? priority = null, bool keepBoth = false)
     {
         psi.Environment["SCHED_SQL_CONN"] = _connectionString;
         psi.Environment["PYTHONPATH"] = Path.Combine(repoRoot, "auto_scheduling");
@@ -331,6 +490,9 @@ public class SchedulingRunService : ISchedulingRunService
         // always set: empty = busy data of the schedule week itself (a value in the repo .env must not leak in)
         psi.Environment["SCHED_DEFAULT_AVAILABILITY_WEEK"] = _options.DefaultAvailabilityWeek?.Trim() ?? "";
         // always set: a value on this run wins; otherwise the chain setting. A repo .env must not leak in.
+        // always set: empty = the engine default (coverage first); a repo .env must not leak in
+        psi.Environment["SCHED_CPCH_PRIORITY"] = priority ?? "";
+        psi.Environment["SCHED_KEEP_BOTH"] = keepBoth ? "true" : "false";
         psi.Environment["SCHED_DEMAND_METHOD"] = string.IsNullOrEmpty(demandMethod) ? ReadDemandMethod() : demandMethod;
     }
 

@@ -269,6 +269,7 @@ export function Timeline({ week, day, roster, hourly, slots = [], skills = [], e
     ['Store đóng cửa', others.filter((r) => isOff(r) && offReason(r) === 'Store đóng cửa'), 'neutral'],
     ['Nghỉ phép', others.filter((r) => r.dayType === 'Nghỉ phép'), 'warn'],
     ['Đi hỗ trợ', others.filter((r) => r.dayType === 'Đi hỗ trợ'), 'good'],
+    ['Hoạt động ngoài quầy', others.filter((r) => r.dayType === 'Hoạt động'), 'good'],
   ]
   const gapSlots = (r: RosterDay) => (r.skillGapSlots ?? '').split(',').filter(Boolean).map(Number)
   // drag a shift: move (both ends) or resize one end, snapped to 30 minutes, kept inside the chart; saved as a draft on release

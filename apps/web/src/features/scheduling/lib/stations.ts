@@ -6,6 +6,7 @@ import type { BoardEmployee, RosterDay } from '../api/client'
 import { toMin } from './format'
 
 const PRIORITY = ['CASHIER', 'TEA_COFFEE', 'TOPPING', 'PRESENTER', 'BREAD', 'LOBBY'] as const
+const EXTRA_ORDER = ['TEA_COFFEE', 'TOPPING', 'CASHIER', 'PRESENTER', 'BREAD', 'LOBBY'] as const
 const WEIGHT: Record<string, number> = Object.fromEntries(PRIORITY.map((s, i) => [s, PRIORITY.length - i]))
 const DAY = 1440
 const SLOT = 30
@@ -75,6 +76,71 @@ function assignStationPerShift(
       out.set(people[k].key, s)
       for (const m of people[k].slots) covered.get(s)!.add(m)
     })
+  }
+  // Shifts still without a station (more than six people on the floor) take the station with the fewest holders at their
+  // first slot, ties in EXTRA_ORDER: 7th = Tea/Coffee Prep, 8th = Topping, 9th = Cashier, ... 13th = Tea/Coffee Prep again.
+  const holders = new Map<string, Map<string, number>>(PRIORITY.map((s) => [s, new Map<string, number>()]))
+  const bump = (s: string, slots: string[]) => {
+    const h = holders.get(s)!
+    for (const m of slots) h.set(m, (h.get(m) ?? 0) + 1)
+  }
+  for (const o of order) if (out.has(o.key)) bump(out.get(o.key)!, o.slots)
+  for (const o of order) {
+    if (out.has(o.key)) continue
+    const s = [...EXTRA_ORDER].sort(
+      (a, b) => (holders.get(a)!.get(o.slots[0]) ?? 0) - (holders.get(b)!.get(o.slots[0]) ?? 0)
+        || EXTRA_ORDER.indexOf(a) - EXTRA_ORDER.indexOf(b),
+    )[0]
+    out.set(o.key, s)
+    bump(s, o.slots)
+  }
+  // Repair, same as the Python side: "free at the start" ignores that a holder may leave soon. Move a shift to the station that
+  // leaves the least cost unheld while it strictly helps; ties go to the higher skill level, then PRIORITY order.
+  const nOn = new Map<string, number>()
+  for (const o of order) for (const m of o.slots) nOn.set(m, (nOn.get(m) ?? 0) + 1)
+  const held = (s: string, m: string) => (holders.get(s)!.get(m) ?? 0) > 0
+  // Cashier (100) and one barista (50) are always needed once two people are on the floor; the other stations of the first
+  // min(n, 6) of PRIORITY cost their weight. With two people a Topping holder is as good as Tea/Coffee.
+  const unheld = (m: string) => {
+    const n = nOn.get(m) ?? 0
+    if (n < 2) return 0
+    let pen = 0
+    if (!held('CASHIER', m)) pen += 100
+    const barista = held('TEA_COFFEE', m) || held('TOPPING', m)
+    if (!barista) pen += 50
+    for (const st of PRIORITY.slice(1, Math.min(n, PRIORITY.length))) {
+      if (!held(st, m) && !((st === 'TEA_COFFEE' || st === 'TOPPING') && n === 2 && barista)) pen += WEIGHT[st]
+    }
+    return pen
+  }
+  const shift = (slots: string[], a: string, b: string) => {
+    for (const m of slots) {
+      holders.get(a)!.set(m, (holders.get(a)!.get(m) ?? 0) - 1)
+      holders.get(b)!.set(m, (holders.get(b)!.get(m) ?? 0) + 1)
+    }
+  }
+  for (let pass = 0; pass < 10; pass++) {
+    let moved = false
+    for (const o of order) {
+      const cur = out.get(o.key)!
+      const before = o.slots.reduce((a, m) => a + unheld(m), 0)
+      let best: { gain: number; level: number; st: string } | null = null
+      for (const st of PRIORITY) {
+        if (st === cur) continue
+        shift(o.slots, cur, st)
+        const gain = before - o.slots.reduce((a, m) => a + unheld(m), 0)
+        shift(o.slots, st, cur)
+        if (gain <= 0) continue
+        const level = levels.get(o.key.split('|')[0])?.[st] ?? 1
+        if (!best || gain > best.gain || (gain === best.gain && level > best.level)) best = { gain, level, st }
+      }
+      if (best) {
+        shift(o.slots, cur, best.st)
+        out.set(o.key, best.st)
+        moved = true
+      }
+    }
+    if (!moved) break
   }
   return out
 }

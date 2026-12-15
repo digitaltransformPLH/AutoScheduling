@@ -79,6 +79,13 @@ User: Thanh (OPS, Phúc Long). Trả lời bằng tiếng Việt, giữ thuật 
   spec `specs/001-cpch-demand`). Ca chỉ bắt đầu / kết thúc tại :00 và :30 (UI chọn giờ bước 30 phút, kéo thả snap 30 phút).
 - Quầy theo từng ca (migration 0025, `validation/skills.py::assign_station_per_shift`, TS `lib/stations.ts` phải giống): ưu tiên vào ca sớm theo
   Cashier > Tea/Coffee Prep > Topping > Presenter > Bread > Lobby; luôn có Cashier + 1 người pha chế; không Lobby lúc mở cửa.
+- 2 cách xếp CPCH (11/12): `Config.cpch_priority` (`target` = band_first, `coverage` = coverage_first, mặc định coverage), lưu `ScheduleWeeks.PlanPriority` (0030; NULL = coverage). "So sánh 2 cách xếp" (`POST schedules/{store}/{week}/compare-priorities`) xếp thử trong bộ nhớ. Giữ 2 bản (0031): chạy với `keepBoth` (env `SCHED_KEEP_BOTH`) → bản kia cất ở `sched.ScheduleVariant` (Payload JSON 6 bảng Schedule* + Summary KPI/gap); lịch chính vẫn 1 bản/store-tuần. `GET schedules/{store}/{week}/versions` (gap bản đang dùng = số thật, bản cất = snapshot), `POST …/switch-version` (`edit_shift_from_file` mode "switch", hoán đổi, ca sửa tay đi theo bản cất). Chạy lại lịch không keepBoth thì xóa bản cất (đã cũ). Code: `output/versions.py`.
+- Rebalance (11/12, `GreedyScheduler.step8_rebalance`, sau bước 7): chuyển nguyên ca không khóa (FT sang khung 8h khác, PT sang mã ca khác, không dài hơn) từ slot dư sang slot thiếu khi objective giảm và vẫn giữ sàn H09/H11/H13, lặp với bước 7; không tăng giờ công. Store 2019 tuần 14/12 (target): thiếu 37→29h, dư 15,5→7,5h, giờ không đổi.
+- Hoạt động ngoài quầy (spec `specs/002-offfloor-activity`, P1 11/12, migration 0032): training / công tác / họp = có công ở store, không đứng quầy, không vào người xếp / WH của CPCH. Bảng `sched.employee_activity` (1 NV x 1 ngày, giờ NULL = cả ngày, `PaidHours`) → `vw_engine_activity` → `BusyBlock.activity` (`pipeline.activity_blocks`, `Roster.activity` / `activity_all_day`). Cả ngày = như nghỉ phép (không xếp ca, tính như ngày làm cho H08, giờ trả lương + chi phí); khung giờ = giờ bận. Roster ghi `DayType` = "Hoạt động" (cả ngày, Hours = PaidHours) hoặc dòng 'Làm' + cột `ActivityType/Hours/Start/End`; ghi chú ở `Note`. Đã xong P1 (engine + DB), P2 (API `api/v1/employee-activities` + tab "Hoạt động" ở trang Nhân viên, SM nhập, chặn trùng nghỉ phép / đi hỗ trợ), P3 (chip "Hoạt động" + dấu ◔ trên ô Làm ở BoardTable, migration 0033: thêm / đổi / xóa hoạt động sau khi tạo lịch → "Lịch cũ"); còn P4 import / File 2 / giờ công theo tháng (`vw_working_time_daily` chưa cộng 'Hoạt động').
+- Backtest 3 cách xếp (15/12, migration 0034, tab "Backtest" chỉ Administrator: quyền `Action.Backtest.View` nằm trong `PermissionCodes.All`, không có ở role mặc định): Admin gửi file lịch Palexy
+  của store-tuần → `python -m auto_scheduling compare3 --store 2030 --week 2026-12-07 --palexy <file>` (`backtest/compare3.py`) chạy engine theo target + đủ người trong bộ nhớ, dựng
+  lịch Palexy (NV lạ vẫn tính là có người), chấm cả 3 theo ly thực tế (cần đủ 7 ngày `actual_cups_30min`; cần = max(2, round_half_up(ly ÷ target ÷ 0,5))) → `sched.backtest_compare`
+  (JSON, 1 dòng/store-tuần, chạy lại thì thay). .NET chỉ đọc (`api/v1/backtest`, `BacktestService`), web `features/backtest`.
 - Baseline CPCH / giờ công (migration 0026, `inputs/baseline.py`): Σ ly ÷ Σ giờ chấm công của tối đa 3 kỳ lương (26 → 25) trước tuần, lưu `ScheduleWeeks.Baseline*`.
 - Khuyến mãi (10/12): `sync-promotions` đọc SAGE `dbo.zlo_raw_promotion` (`SCHED_SAGE_CONN` trong `.env`, chỉ đọc) → `sched.promotion` (migration 0027, cột `Detail`
   = tặng gì / combo mấy ly / giá, 0028) → `vw_promotion_day`; popup ngày hiện theo kênh (Dine in / App-Web / Grab / Be / Zalo / Xanh / Shopee), nhóm Mua tặng /
@@ -117,7 +124,7 @@ User: Thanh (OPS, Phúc Long). Trả lời bằng tiếng Việt, giữ thuật 
 
 ## Commands (từ gốc repo, PowerShell)
 - Python: `.venv\Scripts\python` (3.13). Cài: `.venv\Scripts\python -m pip install -e auto_scheduling -e services/api`
-- DB: `.env` trỏ **10.235.64.126** (`AutoScheduling`, từ 30/11; .125 cũ không dùng nữa). Migrate: `.venv\Scripts\python -m alembic -c db/alembic.ini upgrade head` (head 0029)
+- DB: `.env` trỏ **10.235.64.126** (`AutoScheduling`, từ 30/11; .125 cũ không dùng nữa). Migrate: `.venv\Scripts\python -m alembic -c db/alembic.ini upgrade head` (head 0034)
 - Back-test (A lịch SM / A2 chấm công / B engine + forecast / C engine + TC thực tế, xem `auto_scheduling/BACKTEST.md`):
   `load-actuals --tc … --file2 … --attendance …` → `sched.actual_tc_hourly` / `sched.actual_roster`; `backtest --stores … --weeks 2026-10-26:2026-11-23`
   → `reports/backtest_*.xlsx` (engine chạy trong bộ nhớ, không ghi Schedule*); `backtest-template` = file mẫu điền TC thực tế.
@@ -134,7 +141,7 @@ egister-actuals-sync.ps1`
 - Nạp input: `cd auto_scheduling; ..\.venv\Scripts\python -m auto_scheduling load-inputs --stores 2189,2030 --week 2026-11-16 --tcph 2189=5.75,2184=6.08,2030=5.64`
 - Chạy engine → DB: `..\.venv\Scripts\python -m auto_scheduling run --stores 2189,2184,2030 --week 2026-11-09`
 - .NET SDK 10: `$env:USERPROFILE\.dotnet\dotnet.exe` (cài user-local, không có trong PATH). Build: `& "$env:USERPROFILE\.dotnet\dotnet.exe" build apps/api/WorkforcePlanning.Api.csproj`
-- Deploy .NET (IIS): DB đích phải ở Alembic head (0029) trước; `Scheduling:EngineRoot` = thư mục chứa
+- Deploy .NET (IIS): DB đích phải ở Alembic head (0034) trước; `Scheduling:EngineRoot` = thư mục chứa
   `auto_scheduling/auto_scheduling/service.py` (bản publish không có engine), `Scheduling:PythonExecutable` = python đã cài
   `auto_scheduling` deps; app pool phải đăng nhập được DB (engine dùng cùng connection string). Python không chạy được → run "failed" kèm lý do.
 - Web .NET: `cd apps/web; npm ci; npm run build` (ra `apps/api/wwwroot`, commit cùng code). Dev: `npm run dev`.

@@ -30,6 +30,8 @@ public static class PermissionCodes
     public const string StoreConfigManage = "Action.StoreConfig.Manage";
     /// <summary>Switch the chain-wide demand method (CPCH / TCPH) used by the next "Tạo lịch".</summary>
     public const string DemandMethodManage = "Action.DemandMethod.Manage";
+    /// <summary>Back-test tab (so sánh 3 cách xếp: Palexy / target / đủ người). Only Administrator gets it (no default list has it).</summary>
+    public const string BacktestView = "Action.Backtest.View";
 
     /// <summary>Permissions shown on the Roles page, in display order, with their Vietnamese name (written to
     /// dbo.Permissions.Name at startup).</summary>
@@ -50,6 +52,7 @@ public static class PermissionCodes
         (UserManage, "Quản lý người dùng"),
         (RoleManage, "Quản lý phân quyền"),
         (DemandMethodManage, "Đổi cách tính nhu cầu"),
+        (BacktestView, "Xem Backtest (so sánh 3 cách xếp)"),
     ];
 
     /// <summary>No screen uses them any more: hidden on the Roles page.</summary>
@@ -87,6 +90,7 @@ public static class PermissionCodes
         EmployeeAvailabilityManage,
         StoreConfigView,
         StoreConfigManage,
-        DemandMethodManage
+        DemandMethodManage,
+        BacktestView
     ];
 }

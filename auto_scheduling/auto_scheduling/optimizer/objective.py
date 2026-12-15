@@ -16,6 +16,7 @@ people-hours / hours as before (1 person missing for 1 hour = 1, not 2) and the 
 """
 from __future__ import annotations
 
+import os
 from dataclasses import dataclass
 from datetime import date
 
@@ -32,7 +33,11 @@ COVERAGE_FIRST = {"band": 1e5, "manager_gap": 1e8, "skill_lv1": 1e5, "skill_lv2"
 
 
 def weights(priority: str) -> dict[str, float]:
-    return COVERAGE_FIRST if priority == "coverage_first" else BAND_FIRST
+    w = dict(COVERAGE_FIRST if priority == "coverage_first" else BAND_FIRST)
+    # [DECISION 14-Dec-2026, Thanh] per-slot squared excess over the required headcount, so 6 spare people in one slot cost more
+    # than 1 spare in six slots. Default 10 (back-test 26 store-weeks: spread of spare people -19%, no extra gap); env 0 = off
+    w["excess_sq"] = float(os.environ.get("SCHED_EXCESS_SQ") or 10)
+    return w
 
 
 @dataclass
@@ -52,6 +57,7 @@ class DayScore:
     total: float
     excess: float = 0.0         # people-hours above the required headcount
     skill: float = 0.0          # weighted skill term (already in total)
+    excess_sq: float = 0.0      # sum of (people above required)^2 x SLOT_H
 
 
 def day_score(dem: DayDemand, st: DayState, store, w: dict[str, float], evening_from: int,
@@ -67,6 +73,7 @@ def day_score(dem: DayDemand, st: DayState, store, w: dict[str, float], evening_
         tcph, out, center = None, ceiling, ceiling     # no labor at all: far outside the band
     mg = sg = pg = eg = excess = 0
     over = 0.0
+    esq = 0.0
     m_req = m_cov = e_req = e_cov = 0
     for h in dem.slots:
         req, lab = dem.required[h], dem.labor[h]
@@ -74,6 +81,7 @@ def day_score(dem: DayDemand, st: DayState, store, w: dict[str, float], evening_
         gap = max(0, req - sch)
         sg += gap
         excess += max(0, sch - req)
+        esq += max(0, sch - req) ** 2
         if h in dem.peak:
             pg += gap
         if h >= evening_from:
@@ -90,6 +98,7 @@ def day_score(dem: DayDemand, st: DayState, store, w: dict[str, float], evening_
     sg, pg, eg, excess, mg, over = sg * SLOT_H, pg * SLOT_H, eg * SLOT_H, excess * SLOT_H, mg * SLOT_H, over * SLOT_H
     m_ratio = m_cov / m_req if m_req else 1.0
     e_ratio = e_cov / e_req if e_req else 1.0
+    esq *= SLOT_H
     imbalance = max(0.0, (m_ratio - e_ratio - 0.05) * 100)
     open_gap = max(0, store.open_staff - st.openers) if not store.is_24h else 0
     close_gap = max(0, store.close_staff - st.closers) if not store.is_24h else 0
@@ -97,8 +106,9 @@ def day_score(dem: DayDemand, st: DayState, store, w: dict[str, float], evening_
     sk = w["skill_lv1"] * lv1 + w["skill_lv2"] * lv2
     total = (sk + w["band"] * out ** 2 + w["manager_gap"] * mg ** 2 + w["close_gap"] * (close_gap + open_gap)
              + w["center"] * center ** 2 + w["staff_gap"] * sg ** 2 + w.get("peak_gap", 0) * pg ** 2
-             + w["evening_gap"] * eg + w["overstaff"] * over + w["imbalance"] * imbalance + w["short_pt"] * st.short_pt)
-    return DayScore(tcph, out, center, mg, sg, pg, eg, over, open_gap, close_gap, imbalance, st.short_pt, total, excess, sk)
+             + w["evening_gap"] * eg + w["overstaff"] * over + w["imbalance"] * imbalance + w["short_pt"] * st.short_pt
+             + w.get("excess_sq", 0) * esq)
+    return DayScore(tcph, out, center, mg, sg, pg, eg, over, open_gap, close_gap, imbalance, st.short_pt, total, excess, sk, esq)
 
 
 class Objective:

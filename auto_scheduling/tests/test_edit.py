@@ -146,6 +146,19 @@ def test_impossible_edits_are_refused(cfg):
         apply_one(r, stored, ShiftEdit(w["EmployeeId"], WEEK + timedelta(days=9), "off"))
 
 
+def test_all_day_activity_blocks_a_manual_shift(cfg):
+    """A shift on an all-day off-floor activity day is refused (OFF is still allowed)."""
+    from auto_scheduling.models import BusyBlock
+
+    base, stored, _, r, _, _ = _draft(cfg)
+    w = next(x for x in base["ScheduleRoster"] if x["DayType"] == DAYTYPE_WORK)
+    eid, d = w["EmployeeId"], w["WorkDate"]
+    r.activity.setdefault(eid, {})[d] = BusyBlock(eid, d.weekday(), None, None, activity="TRAINING", activity_hours=8.0)
+    with pytest.raises(EditError, match="hoạt động ngoài quầy cả ngày"):
+        apply_one(r, stored, ShiftEdit(eid, d, "set", "07:00", "15:00"))
+    apply_one(r, stored, ShiftEdit(eid, d, "off"))
+
+
 def test_days_before_today_cannot_be_edited():
     """Today and later can be edited, yesterday and earlier cannot [DECISION 04-Dec-2026]."""
     today = WEEK + timedelta(days=2)

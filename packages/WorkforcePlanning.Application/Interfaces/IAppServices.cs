@@ -75,6 +75,15 @@ public interface IAmOmAssignmentService
     Task<AmOmAssignmentDto?> CreateAsync(CreateAmOmAssignmentRequest request, CancellationToken cancellationToken = default);
 }
 
+public interface IEmployeeActivityService
+{
+    Task<IReadOnlyList<EmployeeActivityDto>> ListAsync(string storeCode, DateOnly from, DateOnly to, CancellationToken cancellationToken = default);
+    Task<EmployeeActivityDto?> GetAsync(int id, CancellationToken cancellationToken = default);
+    /// <summary>Insert (id null, one row per date) or update one row. Throws ArgumentException with a Vietnamese message.</summary>
+    Task<IReadOnlyList<EmployeeActivityDto>> SaveAsync(SaveEmployeeActivityRequest request, int? id, string by, CancellationToken cancellationToken = default);
+    Task<bool> DeleteAsync(int id, CancellationToken cancellationToken = default);
+}
+
 public interface IEmployeeSecondmentService
 {
     Task<PagedResult<EmployeeSecondmentListItemDto>> ListPagedAsync(
@@ -247,6 +256,9 @@ public interface ISchedulingReadService
         DateOnly weekStart,
         CancellationToken cancellationToken = default);
 
+    /// <summary>Active + parked version KPIs of a store-week for the gap comparison. Null = no schedule.</summary>
+    Task<ScheduleVersionsDto?> GetVersionsAsync(string storeCode, DateOnly weekStart, CancellationToken cancellationToken = default);
+
     Task<OverviewDto> GetOverviewAsync(
         string storeCode,
         DateOnly weekStart,
@@ -325,6 +337,16 @@ public interface ISchedulingRunService
         bool dryRun,
         string editedByEmail,
         CancellationToken cancellationToken = default);
+
+    /// <summary>Plans the store-week twice on CPCH in memory (by target / by coverage) and returns the KPIs; nothing is saved.</summary>
+    Task<PriorityCompareDto> ComparePrioritiesAsync(string storeCode, DateOnly weekStart, CancellationToken cancellationToken = default);
+
+    /// <summary>Back-test tab: scores the uploaded Palexy roster + the two engine plans on the actual cups and saves the result
+    /// (sched.backtest_compare). Administrator only (the controller checks). Synchronous, ~20–40 s.</summary>
+    Task<BacktestRunResultDto> RunBacktestCompareAsync(string storeCode, DateOnly weekStart, string palexyFilePath, string sourceName, string byEmail, CancellationToken cancellationToken = default);
+
+    /// <summary>Swaps the active schedule with the parked version of the store-week (the active one, manual edits included, becomes the parked one).</summary>
+    Task<ShiftEditBatchResultDto> SwitchVersionAsync(string storeCode, DateOnly weekStart, string byEmail, CancellationToken cancellationToken = default);
 }
 
 public interface ISchedulingFile2ExportService
@@ -371,6 +393,18 @@ public interface IScheduleApprovalService
 }
 
 /// <summary>Chain-wide demand method (sched.demand_method_setting). Applies to the next "Tạo lịch" only.</summary>
+public record BacktestRunResultDto(bool Ok, string? Message);
+
+public record BacktestCompareItemDto(string StoreCode, DateOnly WeekStart, string? SourceFile, DateTime CreatedAt, string? CreatedBy);
+
+/// <summary>Back-test results written by `python -m auto_scheduling compare3` (sched.backtest_compare). Read only.</summary>
+public interface IBacktestService
+{
+    Task<IReadOnlyList<BacktestCompareItemDto>> ListAsync(CancellationToken cancellationToken = default);
+    /// <summary>Raw JSON payload of one store-week, null when none.</summary>
+    Task<string?> GetPayloadAsync(string storeCode, DateOnly weekStart, CancellationToken cancellationToken = default);
+}
+
 public interface IDemandMethodService
 {
     Task<DemandMethodSettingDto> GetAsync(CancellationToken cancellationToken = default);

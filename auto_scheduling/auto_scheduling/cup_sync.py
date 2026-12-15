@@ -36,6 +36,8 @@ WINDOW_DAYS = 8                   # R-08: same-weekday days in the normal-day wi
 BASELINE_DAYS = 4                 # R-10: normal same-weekday days before each event day
 MEGA_EVENTS = 4                   # R-10: most recent double days used for the MEGA uplift
 UPLIFT_MIN_STORE_BILLS = 100      # R-10: store uplift when the store has >= 100 channel bills on the event days
+BIG_ORDER_MULT = 3.0              # [DECISION 15-Dec-2026, Thanh] a 30-min slot may not exceed MULT x the channel median cups/bill ...
+BIG_ORDER_MIN_CAP = 6.0           # ... and never less than this many cups per bill (small slots with a group order stay as they are)
 SOCIAL_DELIVERY_FROM = date(2025, 1, 1)   # R-10: no Zalo delivery before 05/2025
 CHAIN = "*"
 KEEP_SNAPSHOTS = 26               # cup_per_tc snapshots kept per store (plan)
@@ -251,7 +253,10 @@ def assign_channels(raw: pd.DataFrame, mapping: dict[str, str] | None = None) ->
 def _frame(totals: dict[tuple, list]) -> pd.DataFrame:
     cols = ["store_id", "business_date", "slot_start_min", "channel", "bills", "cups"]
     rows = [
-        {"store_id": k[0], "business_date": k[1], "slot_start_min": k[2], "channel": k[3], "bills": v[0], "cups": v[1]}
+        # a slot whose lines net out below zero (returns / corrections in a late bill) counts as 0, never negative:
+        # sched.actual_cups_30min requires Bills >= 0 and Cups >= 0 (store 2171, 14/12/2026: 3 bills, -1 cup)
+        {"store_id": k[0], "business_date": k[1], "slot_start_min": k[2], "channel": k[3], "bills": max(0, v[0]),
+         "cups": max(0.0, v[1])}
         for k, v in sorted(totals.items())
     ]
     return pd.DataFrame(rows, columns=cols)
@@ -306,6 +311,22 @@ def _ratio(bills: float, cups: float) -> float:
     return round(cups / bills, 3)
 
 
+def cap_big_orders(df: pd.DataFrame) -> pd.DataFrame:
+    """Big-order rule: one huge order (e.g. 622 cups in 12 bills) must not lift the cup per TC of a whole weekday x hour cell.
+    Per channel, a 30-min slot-day keeps at most bills x cap cups, cap = max(BIG_ORDER_MIN_CAP, BIG_ORDER_MULT x the channel's
+    median cups per bill over the window). Bills are untouched; only the excess cups are dropped. Adds `cups_raw`."""
+    df = df.copy()
+    df["cups_raw"] = df["cups"]
+    ok = df["bills"] > 0
+    if not ok.any():
+        return df
+    ratio = (df["cups"] / df["bills"]).where(ok)
+    median = ratio.groupby(df["channel"]).transform("median")
+    cap = (median * BIG_ORDER_MULT).clip(lower=BIG_ORDER_MIN_CAP).fillna(BIG_ORDER_MIN_CAP)
+    df["cups"] = df["cups"].where(~ok, df["cups"].clip(upper=df["bills"] * cap))
+    return df
+
+
 def compute_cup_per_tc(actual: pd.DataFrame, store: str, as_of: date, special: set[date],
                        min_bills: int = MIN_BILLS) -> tuple[list[dict], list[Issue]]:
     """actual (business_date, slot_start_min, channel, bills, cups) of one store -> cup_per_tc rows + issues.
@@ -331,6 +352,7 @@ def compute_cup_per_tc(actual: pd.DataFrame, store: str, as_of: date, special: s
         df["hour"] = df["slot_start_min"].astype(int) // 60
         df["bills"] = df["bills"].astype(float)
         df["cups"] = df["cups"].astype(float)
+        df = cap_big_orders(df)
 
     def sums(keys: list[str]) -> dict:
         if df.empty:

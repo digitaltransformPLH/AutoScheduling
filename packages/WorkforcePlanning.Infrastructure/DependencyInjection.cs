@@ -40,6 +40,7 @@ public static class DependencyInjection
         services.AddScoped<IAmOmAssignmentService, AmOmAssignmentService>();
         services.AddScoped<IEmployeeAdminService, EmployeeAdminService>();
         services.AddScoped<IEmployeeSecondmentService, EmployeeSecondmentService>();
+        services.AddScoped<IEmployeeActivityService, EmployeeActivityService>();
         services.AddScoped<IEmployeeAvailabilityService, EmployeeAvailabilityService>();
         services.AddScoped<IStoreConfigService, StoreConfigService>();
         services.AddScoped<IZonePlanningService, ZonePlanningService>();
@@ -49,6 +50,7 @@ public static class DependencyInjection
         services.AddScoped<IProficiencyService, ProficiencyService>();
         services.AddScoped<IScheduleApprovalService, ScheduleApprovalService>();
         services.AddScoped<IDemandMethodService, DemandMethodService>();
+        services.AddScoped<IBacktestService, BacktestService>();
 
         return services;
     }

@@ -14,12 +14,13 @@ import { PermissionCodes } from '../../shared/api/types'
 import { STATIONS } from '../scheduling/api/proficiency'
 import * as storesApi from '../stores/api'
 import * as employeesApi from './api'
+import { ActivitiesTab } from './ActivitiesTab'
 import { EmployeeFormModal } from './EmployeeFormModal'
 import { EmployeeSecondmentFormModal } from './EmployeeSecondmentFormModal'
 import { SkillEditModal } from './SkillEditModal'
 import { SECONDMENT_STATUS } from '../approvals/api'
 
-type MainTab = 'employees' | 'secondments'
+type MainTab = 'employees' | 'secondments' | 'activities'
 
 function fmtDt(iso: string) {
   try {
@@ -256,7 +257,7 @@ export function EmployeesPage() {
           <h1 className="action-title">
             {mainTab === 'employees'
               ? total === undefined ? 'Danh sách nhân viên' : `${total} nhân viên${plantFilter ? '' : ' (tất cả cửa hàng)'}`
-              : 'Lịch đi hỗ trợ cửa hàng khác'}
+              : mainTab === 'activities' ? 'Hoạt động ngoài quầy (training / công tác / họp)' : 'Lịch đi hỗ trợ cửa hàng khác'}
           </h1>
           <div className="sub">
             {mainTab === 'employees'
@@ -268,9 +269,11 @@ export function EmployeesPage() {
       </div>
 
       <Tabs activeKey={mainTab} onChange={(k) => setMainTab(k as MainTab)} style={{ marginBottom: 4 }}
-        items={[{ key: 'employees', label: 'Danh sách nhân viên' }, { key: 'secondments', label: 'Đi hỗ trợ' }]} />
+        items={[{ key: 'employees', label: 'Danh sách nhân viên' }, { key: 'secondments', label: 'Đi hỗ trợ' }, { key: 'activities', label: 'Hoạt động' }]} />
 
-      {mainTab === 'employees' ? (
+      {mainTab === 'activities' ? (
+        <ActivitiesTab store={plantFilter} canManage={canManage} />
+      ) : mainTab === 'employees' ? (
         <>
           <div className="input-toolbar">
             <SearchSuggest compact value={searchInput} onChange={setSearchInput}

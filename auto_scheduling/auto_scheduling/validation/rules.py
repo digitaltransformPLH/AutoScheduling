@@ -32,6 +32,8 @@ def validate_roster(r: Roster, codes: ShiftCodeTable, cfg: Config, issues: Issue
             issues.critical("EMPLOYEE_BUSY_CONFLICT", f"H03 {who}: overlaps a busy block", **ctx)
         if sh.date in r.al.get(emp.employee_id, ()):
             issues.critical("EMPLOYEE_BUSY_CONFLICT", f"H03 {who}: shift on an AL day", **ctx)
+        if r.activity_all_day(emp.employee_id, sh.date) is not None:
+            issues.critical("EMPLOYEE_BUSY_CONFLICT", f"H03 {who}: shift on an all-day off-floor activity day", **ctx)
         if sh.date in r.away.get(emp.employee_id, {}) or sh.date in r.not_here.get(emp.employee_id, ()):
             issues.critical("EMPLOYEE_BUSY_CONFLICT", f"H03 {who}: employee is at another store that day (secondment)", **ctx)
         if emp.is_fixed and abs(sh.hours - cfg.ft_shift_hours) > 1e-9:
@@ -63,8 +65,8 @@ def validate_roster(r: Roster, codes: ShiftCodeTable, cfg: Config, issues: Issue
             if r.not_started.get(eid):
                 continue                                       # started mid-week: the days before count as the weekly OFF
             worked = {d for (e, d) in r.shifts if e == eid}
-            # AL and secondment days count as working days (never the weekly OFF)
-            al = set(r.al.get(eid, set())) | set(r.away.get(eid, {}))
+            # AL, secondment and whole-day off-floor activity days count as working days (never the weekly OFF)
+            al = set(r.al.get(eid, set())) | set(r.away.get(eid, {})) | {d for d in r.dates if r.activity_all_day(eid, d) is not None}
             if len(r.open_dates) == 7:
                 off_days = [d for d in r.dates if d not in worked and d not in al]
                 if len(off_days) != 1 or len(worked) + len(al) != 6:

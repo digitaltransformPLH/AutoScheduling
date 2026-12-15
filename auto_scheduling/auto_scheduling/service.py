@@ -29,6 +29,9 @@ from .timeutil import monday_of
 TZ = ZoneInfo("Asia/Ho_Chi_Minh")
 
 
+PRIORITY_FROM_CODE = {"target": "band_first", "coverage": "coverage_first"}
+
+
 def _now() -> datetime:
     return datetime.now(TZ).replace(tzinfo=None, microsecond=0)
 
@@ -52,7 +55,8 @@ def execute_run(run_id: int, store: str, week: date, availability_week: date | N
     """Run + store; never raises (failures are written to engine_run)."""
     engine = engine or get_engine()
     settings = get_settings()
-    cfg = cfg or DEFAULT_CONFIG.with_overrides(allow_past_weeks=settings.allow_past_weeks)   # SCHED_ALLOW_PAST_WEEKS
+    cfg = cfg or DEFAULT_CONFIG.with_overrides(allow_past_weeks=settings.allow_past_weeks,   # SCHED_ALLOW_PAST_WEEKS
+                                               cpch_priority=PRIORITY_FROM_CODE.get(settings.cpch_priority or ""))   # SCHED_CPCH_PRIORITY
     raw, _ = dm.resolve(None, settings.demand_method, engine)
     known = raw if raw in VALID_DEMAND_METHODS else None
     _update(engine, run_id, Status="running", StartedAt=_now(), DemandMethod=known)
@@ -78,6 +82,7 @@ def execute_run(run_id: int, store: str, week: date, availability_week: date | N
             _update(engine, run_id, Status="failed", FinishedAt=_now(), Message=msg)
             return {"run_id": run_id, "status": "failed", "error": msg, "code": "CUP_PER_TC_MISSING", "demand_method": method}
         replaced, counts = write_run(res, cfg, engine=engine, created_by=user, run_id=run_id)
+        _sync_parked_version(engine, res, cfg, store, week, availability_week, user, run_id, settings.keep_both)
         assessment = ASSESSMENT_VI.get(res.kpi.planning_status) if res.kpi else ASSESSMENT_VI["CRITICAL"]
         crit = sum(i.severity == "CRITICAL" for i in res.issues)
         msg = ("Không xếp được lịch: " + "; ".join(i.message for i in res.issues if i.severity == "CRITICAL")[:1500]) if res.blocked \
@@ -89,6 +94,32 @@ def execute_run(run_id: int, store: str, week: date, availability_week: date | N
         _update(engine, run_id, Status="failed", FinishedAt=_now(), Message=f"{type(exc).__name__}: {exc}"[:2000])
         traceback.print_exc()
         return {"run_id": run_id, "status": "failed", "error": str(exc)}
+
+
+def _sync_parked_version(engine: Engine, res, cfg: Config, store: str, week: date, availability_week: date | None,
+                         user: str, run_id: int, keep_both: bool) -> None:
+    """After a new schedule is stored: the old parked version is stale (drop it); with keep_both plan the other
+    priority in memory and park it. A failure here never fails the run (the main schedule is already stored)."""
+    from .inputs.baseline import store_baseline
+    from .output import versions
+    from .output.db_writer import PRIORITY_CODE, build_payload
+
+    try:
+        with engine.begin() as conn:
+            versions.clear(conn, store, week)
+        if not keep_both or cfg.demand_method != "cpch" or res.blocked:
+            return
+        other = "band_first" if cfg.cpch_priority == "coverage_first" else "coverage_first"
+        res2 = run_store_week(store, week, cfg.with_overrides(cpch_priority=other), SqlSource(availability_week=availability_week),
+                              write_outputs=False)
+        if res2.kpi is None or res2.blocked:
+            return
+        payload = build_payload(res2, cfg.with_overrides(cpch_priority=other), user, run_id=run_id)
+        payload["ScheduleWeeks"][0].update(store_baseline(engine, res2.store_id, res2.week_start))
+        with engine.begin() as conn:
+            versions.park(conn, payload, PRIORITY_CODE[other], user)
+    except Exception:  # noqa: BLE001
+        traceback.print_exc()
 
 
 RESULT_MARK = "##SHIFT_EDIT_RESULT##"
@@ -109,6 +140,10 @@ def edit_shift_from_file(path: str, engine: Engine | None = None) -> str:
 
     try:
         q = json.loads(Path(path).read_text(encoding="utf-8"))
+        if q.get("mode") == "switch":
+            from .output.versions import switch_version
+            out = switch_version(engine or get_engine(), q["store"], date.fromisoformat(q["week"]), q.get("user") or "system")
+            return RESULT_MARK + json.dumps(out, ensure_ascii=False, default=str)
         if q.get("mode") == "update":
             out = update_schedule(q["store"], date.fromisoformat(q["week"]), q.get("user") or "system",
                                   dry_run=bool(q.get("dryRun")), engine=engine)
@@ -131,3 +166,61 @@ def run_and_store(store: str, week: date, availability_week: date | None = None,
     user = user or getpass.getuser()
     run_id = create_run(engine, store, week, availability_week, user)
     return execute_run(run_id, store, week, availability_week, user, cfg, engine)
+
+
+COMPARE_MARK = "##PRIORITY_COMPARE##"
+VARIANTS = (("target", "band_first", "Xếp theo target"), ("coverage", "coverage_first", "Xếp đảm bảo đủ người"))
+
+
+BACKTEST_MARK = "##BACKTEST_COMPARE##"
+
+
+def backtest_compare_from_file(path: str, engine: Engine | None = None) -> str:
+    """Entry point for the .NET Backtest tab (Administrator): request {"store", "week", "file", "user", "sourceName"} ->
+    `auto_scheduling.backtest.compare3` (3 plans scored on actual cups) -> sched.backtest_compare.
+    One result line `BACKTEST_MARK + json` {"ok", "message"?} (never raises)."""
+    import json
+    from pathlib import Path
+
+    try:
+        q = json.loads(Path(path).read_text(encoding="utf-8"))
+        from .backtest.compare3 import compare3, save_compare3
+        from .db import get_engine
+
+        eng = engine or get_engine()
+        res = compare3(str(q["store"]), date.fromisoformat(q["week"]), q["file"], eng)
+        save_compare3(eng, res, q.get("user"), q.get("sourceName"))
+        payload = {"ok": True}
+    except Exception as exc:  # noqa: BLE001 - reported to the UI
+        traceback.print_exc()
+        payload = {"ok": False, "message": f"{exc}"[:900]}
+    return BACKTEST_MARK + json.dumps(payload, ensure_ascii=False, default=str)
+
+
+def compare_priorities_from_file(path: str, engine: Engine | None = None) -> str:
+    """Entry point for the .NET app: plan the store-week twice on CPCH, in memory (nothing is written): by target
+    (band first) and by coverage (enough people every slot). Request {"store", "week", "availabilityWeek"?};
+    one result line `COMPARE_MARK + json` {"ok", "message"?, "variants": [...]} (never raises)."""
+    import json
+    from pathlib import Path
+
+    try:
+        q = json.loads(Path(path).read_text(encoding="utf-8"))
+        store, week = str(q["store"]), date.fromisoformat(q["week"])
+        aw = date.fromisoformat(q["availabilityWeek"]) if q.get("availabilityWeek") else None
+        # nothing is written, so the planning window (current / past weeks) does not apply to a comparison [15-Dec-2026, Thanh]
+        base = DEFAULT_CONFIG.with_overrides(allow_past_weeks=True, demand_method="cpch")
+        out = []
+        for code, prio, label in VARIANTS:
+            res = run_store_week(store, week, base.with_overrides(cpch_priority=prio), SqlSource(availability_week=aw), write_outputs=False)
+            if res.kpi is None or res.blocked:
+                crit = "; ".join(i.message for i in res.issues if i.severity == "CRITICAL")[:600]
+                raise ValueError(f"Không xếp được lịch ({label}): {crit or 'thiếu dữ liệu đầu vào'}")
+            from .output.db_writer import build_payload
+            from .output.versions import summarize
+            out.append(summarize(build_payload(res, base.with_overrides(cpch_priority=prio)), code))
+        payload = {"ok": True, "variants": out}
+    except Exception as exc:  # noqa: BLE001 - reported to the UI
+        traceback.print_exc()
+        payload = {"ok": False, "message": f"{exc}"[:900]}
+    return COMPARE_MARK + json.dumps(payload, ensure_ascii=False, default=str)

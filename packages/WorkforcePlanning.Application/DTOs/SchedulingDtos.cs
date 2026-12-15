@@ -89,6 +89,8 @@ public class ScheduleWeekDto
     public double? StoreIsb { get; set; }
     /// <summary>Total cups / attendance hours of the latest 3 payroll periods before the week (null = no attendance).</summary>
     public double? BaselineCpch { get; set; }
+    /// <summary>target (band first) / coverage (enough people every slot); null = made before the choice existed (coverage).</summary>
+    public string? PlanPriority { get; set; }
     /// <summary>Attendance hours of those periods as a weekly average.</summary>
     public double? BaselineWeeklyHours { get; set; }
     public string? BaselinePeriods { get; set; }
@@ -203,6 +205,11 @@ public class RosterDayDto
     public string? SkillGapSlots { get; set; }
     /// <summary>Station assignment for the shift bar: "CASHIER", or "CASHIER@07:00-11:00;TOPPING@11:00-15:00". Null when the store has no chart or the schedule predates the column.</summary>
     public string? StationPlan { get; set; }
+    /// <summary>Off-floor activity (TRAINING / BUSINESS_TRIP / MEETING, spec 002): on a "Hoạt động" day, or a time window on a working day.</summary>
+    public string? ActivityType { get; set; }
+    public double? ActivityHours { get; set; }
+    public string? ActivityStart { get; set; }
+    public string? ActivityEnd { get; set; }
     /// <summary>Day edited by hand on the Roster tuần page (an engine re-run replaces it).</summary>
     public bool IsManual { get; set; }
     public string? EditedBy { get; set; }
@@ -339,6 +346,83 @@ public class StartSchedulingRunRequest
     public string? AvailabilityWeek { get; set; }
     /// <summary>cpch or tcph for this run only. Empty = the chain setting (sched.vw_demand_method_current).</summary>
     public string? DemandMethod { get; set; }
+    /// <summary>How a CPCH schedule is planned: "target" (band first, fewer hours) or "coverage" (enough people every slot). Empty = coverage.</summary>
+    public string? Priority { get; set; }
+    /// <summary>Also plan the other way and keep it parked, so the user can switch and compare (CPCH only).</summary>
+    public bool KeepBoth { get; set; }
+}
+
+/// <summary>Both ways of planning one store-week on CPCH, computed in memory (nothing saved) for the comparison dialog.</summary>
+public class PriorityCompareDto
+{
+    public bool Ok { get; set; }
+    public string? Message { get; set; }
+    public List<PriorityVariantDto> Variants { get; set; } = new();
+}
+
+public class PriorityVariantDto
+{
+    /// <summary>target or coverage.</summary>
+    public string Key { get; set; } = string.Empty;
+    public string Label { get; set; } = string.Empty;
+    public double ScheduledHours { get; set; }
+    public double DemandHours { get; set; }
+    public double? WeeklyCpch { get; set; }
+    public double? CpchTarget { get; set; }
+    public double? CpchBandMin { get; set; }
+    public double? CpchBandMax { get; set; }
+    public bool? CpchInBand { get; set; }
+    public double CoveragePct { get; set; }
+    public double ManagerCoveragePct { get; set; }
+    public double UnderHours { get; set; }
+    public double OverHours { get; set; }
+    public double? UnderPct { get; set; }
+    public double? OverPct { get; set; }
+    public int Errors { get; set; }
+    public int Warnings { get; set; }
+    public string StatusLabel { get; set; } = string.Empty;
+    public List<PriorityDayDto> Days { get; set; } = new();
+    /// <summary>30-minute cells (need / staffed / cups) for the hour x day comparison table.</summary>
+    public List<PrioritySlotDto> Slots { get; set; } = new();
+    /// <summary>Worked shifts (Làm) of the version, to count worked hours per hour.</summary>
+    public List<PriorityShiftDto> Shifts { get; set; } = new();
+}
+
+public class PrioritySlotDto
+{
+    public string Date { get; set; } = string.Empty;
+    public int Start { get; set; }
+    public int Need { get; set; }
+    public int Staff { get; set; }
+    public double? Cups { get; set; }
+    public double Tc { get; set; }
+}
+
+public class PriorityShiftDto
+{
+    public string Date { get; set; } = string.Empty;
+    public string Start { get; set; } = string.Empty;
+    public string End { get; set; } = string.Empty;
+    public string? Group { get; set; }
+}
+
+/// <summary>The two kept versions of a store-week: the active one (live numbers) and the parked one (snapshot). Parked null = only one version kept.</summary>
+public class ScheduleVersionsDto
+{
+    public string ActiveKey { get; set; } = string.Empty;
+    public PriorityVariantDto? Active { get; set; }
+    public PriorityVariantDto? Parked { get; set; }
+    public string? ParkedAt { get; set; }
+    public string? ParkedBy { get; set; }
+}
+
+public class PriorityDayDto
+{
+    public string Date { get; set; } = string.Empty;
+    public double ScheduledHours { get; set; }
+    public double UnderHours { get; set; }
+    public double OverHours { get; set; }
+    public double? Cpch { get; set; }
 }
 
 public class File2ExportResult

@@ -114,6 +114,14 @@ class BusyBlock:
     end_min: int | None
     is_al: bool = False
     away_to: str | None = None  # secondment: working at this other store the whole day
+    # off-floor activity (training / business trip / meeting) [spec 002]: paid, not on the floor. start/end None = whole day
+    activity: str | None = None
+    activity_hours: float = 0.0
+    activity_note: str | None = None
+
+    @property
+    def all_day_activity(self) -> bool:
+        return self.activity is not None and self.start_min is None
 
 
 @dataclass

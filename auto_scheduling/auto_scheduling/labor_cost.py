@@ -60,6 +60,9 @@ def estimate_labor_cost(r, rate: LaborRate, weights: dict[str, float] | None, tc
             for eid, emp in r.emps.items():
                 sh = r.shift_of(eid, d)
                 hours = sh.hours if sh is not None else (r.cfg.al_paid_hours if d in r.al.get(eid, ()) else 0.0)
+                act = r.activity.get(eid, {}).get(d)
+                if act is not None:
+                    hours += act.activity_hours               # off-floor activity: paid, not on the floor (spec 002)
                 if emp.is_fixed:
                     ft += hours * hourly
                 else:
@@ -67,7 +70,7 @@ def estimate_labor_cost(r, rate: LaborRate, weights: dict[str, float] | None, tc
         elif d in r.open_dates:
             for eid, emp in r.emps.items():
                 sh = r.shift_of(eid, d)
-                on_leave = d in r.al.get(eid, ())
+                on_leave = d in r.al.get(eid, ()) or r.activity_all_day(eid, d) is not None
                 if emp.is_fixed:
                     if sh is not None or on_leave:
                         ft += rate.ft_daily_cost * weights.get(emp.position_display, 1.0) / mean_w
@@ -76,7 +79,7 @@ def estimate_labor_cost(r, rate: LaborRate, weights: dict[str, float] | None, tc
                 elif sh is not None:
                     pt += sh.hours * rate.pt_hourly_rate + meal
                 elif on_leave:
-                    pt += r.cfg.al_paid_hours * rate.pt_hourly_rate
+                    pt += (r.cfg.al_paid_hours if d in r.al.get(eid, ()) else r.activity[eid][d].activity_hours) * rate.pt_hourly_rate
         revenue = tc_by_date.get(d, 0.0) * rate.avg_ticket if rate.avg_ticket else None
         out.days[d] = {"ft": round(ft), "pt": round(pt), "total": round(ft + pt), "revenue": None if revenue is None else round(revenue),
                        "pct": _pct(ft + pt, revenue)}

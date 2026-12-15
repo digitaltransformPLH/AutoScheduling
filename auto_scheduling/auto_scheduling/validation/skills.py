@@ -10,7 +10,7 @@ Stations are combined: one person covers a whole combo. Skill only chooses who c
 * n = 3: (Cashier, Bread), (Tea/Coffee, Topping), (Presenter, Lobby);
 * n = 4: Cashier, Topping, (Bread, Tea/Coffee), (Presenter, Lobby);
 * n = 5: Cashier, Topping, Bread, Tea/Coffee, (Presenter, Lobby);
-* n >= 6: one person per station; people beyond 6 are not given a station.
+* n >= 6: one person per station (the skill check); on the shift bar people beyond 6 still get a station (EXTRA_ORDER).
 A station in a combo whose person is below level 3 is a skill gap: level 1 -> WARNING, level 2 -> INFO.
 Station on the shift bar [DECISION 10-Dec-2026, Thanh]: ONE station for the whole shift, filled by arrival order. People who start
 earlier take the higher priority station first: Cashier > Tea/Coffee Prep > Topping > Presenter > Bread prep > Lobby
@@ -111,6 +111,8 @@ def assign_people(levels: list[dict[str, int]], n: int) -> dict[str, tuple[int, 
 
 # who is placed first on a shift that starts earlier [DECISION 10-Dec-2026]
 SHIFT_PRIORITY = ("CASHIER", "TEA_COFFEE", "TOPPING", "PRESENTER", "BREAD", "LOBBY")
+# stations for the 7th person onward on a shift bar [DECISION 14-Dec-2026, Thanh]
+EXTRA_ORDER = ("TEA_COFFEE", "TOPPING", "CASHIER", "PRESENTER", "BREAD", "LOBBY")
 
 
 def required_by_priority(n: int) -> tuple[str, ...]:
@@ -126,7 +128,8 @@ def assign_station_per_shift(shift_slots: dict, proficiency: dict[str, dict[str,
     a station is "free" at a shift's start when nobody already holding it is on the floor then. Shifts that start together
     share the free stations in priority order, and skill (level 3 > 2 > 1, unassessed = 1, weighted by station priority)
     decides who takes which. When every station is held at the start, a shift takes the station it would leave uncovered the
-    longest, or none when all its slots are already covered."""
+    longest. A shift still without one (more than six people on the floor) takes the station with the fewest holders at its
+    first slot, ties in EXTRA_ORDER, so every shift that shares a slot with someone gets a station."""
     from itertools import permutations
 
     weight = {s: len(SHIFT_PRIORITY) - i for i, s in enumerate(SHIFT_PRIORITY)}
@@ -166,6 +169,73 @@ def assign_station_per_shift(shift_slots: dict, proficiency: dict[str, dict[str,
             slots, key = people[k]
             out[key] = s
             covered[s].update(slots)
+    # Every shift left without a station (people beyond the six stations) joins the station with the fewest holders at its
+    # first slot, ties in EXTRA_ORDER: 7th = Tea/Coffee Prep, 8th = Topping, 9th = Cashier, ... 13th = Tea/Coffee Prep again.
+    holders: dict[str, dict] = {s: defaultdict(int) for s in SHIFT_PRIORITY}
+    for slots, key in order:
+        if key in out:
+            for m in slots:
+                holders[out[key]][m] += 1
+    for slots, key in order:
+        if key in out:
+            continue
+        s = min(EXTRA_ORDER, key=lambda st: (holders[st][slots[0]], EXTRA_ORDER.index(st)))
+        out[key] = s
+        for m in slots:
+            holders[s][m] += 1
+    # "Free at the start" ignores that a holder may leave soon. Repair: move a shift to the station that leaves the most
+    # priority-weighted required slots unheld (n people need the first min(n, 6) of SHIFT_PRIORITY), while it strictly helps.
+    # Ties on the gain go to the higher skill level on that station, then SHIFT_PRIORITY order.
+    n_on: dict = defaultdict(int)
+    for slots, _ in order:
+        for m in slots:
+            n_on[m] += 1
+    def unheld(m) -> int:
+        """Cost of the stations nobody holds at slot m. A Cashier and one barista (Tea/Coffee or Topping) are always needed
+        once two people are on the floor (100 / 50); the other required stations (n people need the first min(n, 6) of
+        SHIFT_PRIORITY) cost their priority weight."""
+        n = n_on[m]
+        if n < 2:
+            return 0
+        pen = 0
+        if holders["CASHIER"][m] == 0:
+            pen += 100
+        barista = holders["TEA_COFFEE"][m] > 0 or holders["TOPPING"][m] > 0
+        if not barista:
+            pen += 50
+        for st in SHIFT_PRIORITY[1 : min(n, len(SHIFT_PRIORITY))]:
+            if holders[st][m] == 0 and not (st in ("TEA_COFFEE", "TOPPING") and n == 2 and barista):
+                pen += weight[st]
+        return pen
+
+    def move(key, slots, a, b):
+        for m in slots:
+            holders[a][m] -= 1
+            holders[b][m] += 1
+
+    for _ in range(10):
+        moved = False
+        for slots, key in order:
+            cur = out[key]
+            before = sum(unheld(m) for m in slots)
+            best = None
+            for st in SHIFT_PRIORITY:
+                if st == cur:
+                    continue
+                move(key, slots, cur, st)
+                gain = before - sum(unheld(m) for m in slots)
+                move(key, slots, st, cur)
+                if gain <= 0:
+                    continue
+                cand = (gain, proficiency.get(key[0], {}).get(st, 1))
+                if best is None or cand > best[0]:
+                    best = (cand, st)
+            if best is not None:
+                move(key, slots, cur, best[1])
+                out[key] = best[1]
+                moved = True
+        if not moved:
+            break
     return out
 
 

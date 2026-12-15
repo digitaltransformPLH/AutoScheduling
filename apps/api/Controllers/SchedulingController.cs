@@ -161,6 +161,38 @@ public class SchedulingController : ControllerBase
         return result.Ok ? Ok(result) : Conflict(new { detail = result.Message });
     }
 
+    /// <summary>Compare the two ways of planning one store-week on CPCH (by target / by coverage), in memory; nothing is saved.</summary>
+    [HttpPost("schedules/{store}/{week}/compare-priorities")]
+    public async Task<ActionResult<PriorityCompareDto>> ComparePriorities(string store, string week, CancellationToken cancellationToken)
+    {
+        if (!await _currentUser.HasPermissionAsync(PermissionCodes.PublishSchedule, cancellationToken))
+            throw new UnauthorizedAccessException("Missing Action.Publish.Schedule.");
+        await EnsureStoreAsync(store, cancellationToken);
+        var result = await _runs.ComparePrioritiesAsync(store, ParseWeek(week), cancellationToken);
+        return result.Ok ? Ok(result) : Conflict(new { detail = result.Message });
+    }
+
+    /// <summary>The two kept versions of a store-week with their gaps (active = live numbers, parked = snapshot).</summary>
+    [HttpGet("schedules/{store}/{week}/versions")]
+    public async Task<ActionResult<SchedulingEnvelope<ScheduleVersionsDto?>>> Versions(string store, string week, CancellationToken cancellationToken)
+    {
+        await EnsureScheduleViewAsync(cancellationToken);
+        await EnsureStoreAsync(store, cancellationToken);
+        var data = await _read.GetVersionsAsync(store, ParseWeek(week), cancellationToken);
+        return Ok(await EnvelopeAsync(data, cancellationToken));
+    }
+
+    /// <summary>Swap the active schedule with the parked version (kept by "Dùng cách này &amp; giữ cả 2 bản").</summary>
+    [HttpPost("schedules/{store}/{week}/switch-version")]
+    public async Task<ActionResult<ShiftEditBatchResultDto>> SwitchVersion(string store, string week, CancellationToken cancellationToken)
+    {
+        if (!await _currentUser.HasPermissionAsync(PermissionCodes.PublishSchedule, cancellationToken))
+            throw new UnauthorizedAccessException("Missing Action.Publish.Schedule.");
+        await EnsureStoreAsync(store, cancellationToken);
+        var result = await _runs.SwitchVersionAsync(store, ParseWeek(week), _currentUser.Email, cancellationToken);
+        return result.Ok ? Ok(result) : Conflict(new { detail = result.Message });
+    }
+
     /// <summary>Weekly trend (TPLH, scheduled paid labor hours, transactions) of a store around a week.</summary>
     [HttpGet("schedules/{store}/{week}/trend")]
     public async Task<ActionResult<SchedulingEnvelope<IReadOnlyList<WeekTrendDto>>>> Trend(

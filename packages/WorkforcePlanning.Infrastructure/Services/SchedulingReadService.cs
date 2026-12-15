@@ -157,6 +157,122 @@ public class SchedulingReadService : ISchedulingReadService
         return week;
     }
 
+    private static readonly Dictionary<string, string> VersionNames = new()
+    {
+        ["target"] = "Xếp theo target",
+        ["coverage"] = "Xếp đảm bảo đủ người"
+    };
+
+    public async Task<ScheduleVersionsDto?> GetVersionsAsync(
+        string storeCode,
+        DateOnly weekStart,
+        CancellationToken cancellationToken = default)
+    {
+        await using var conn = Connect();
+        await conn.OpenAsync(cancellationToken);
+        var p = new { s = storeCode, w = weekStart.ToDateTime(TimeOnly.MinValue) };
+        var wk = await conn.QuerySingleOrDefaultAsync(new CommandDefinition(
+            "SELECT LaborHours, WeeklyCpch, CpchTarget, CpchInTarget, StaffCoveragePct, ManagerCoveragePct, ErrorCount, WarningCount, "
+            + "Assessment, PlanPriority FROM sched.ScheduleWeeks WHERE StoreCode = @s AND WeekStart = @w",
+            p, cancellationToken: cancellationToken));
+        if (wk is null) return null;
+        string key = (string?)wk.PlanPriority ?? "coverage";
+        var slots = (await conn.QueryAsync<SlotRow>(new CommandDefinition(
+            "SELECT WorkDate, SlotStartMin, ForecastTc, NeededStaff, ScheduledStaff, ForecastCups, LaborHours FROM sched.ScheduleSlotCoverage WHERE StoreCode = @s AND WeekStart = @w",
+            p, cancellationToken: cancellationToken))).ToList();
+        var regular = (await conn.QueryAsync<DayRow>(new CommandDefinition(
+            "SELECT WorkDate, RegularHours FROM sched.ScheduleDailySummary WHERE StoreCode = @s AND WeekStart = @w",
+            p, cancellationToken: cancellationToken))).ToDictionary(x => x.WorkDate.Date, x => (double)(x.RegularHours ?? 0));
+
+        const double slotH = 0.5;
+        double need = slots.Sum(x => x.NeededStaff) * slotH;
+        double under = slots.Sum(x => Math.Max(x.NeededStaff - x.ScheduledStaff, 0)) * slotH;
+        double over = slots.Sum(x => Math.Max(x.ScheduledStaff - x.NeededStaff, 0)) * slotH;
+        double? target = wk.CpchTarget is null ? null : (double?)Convert.ToDouble(wk.CpchTarget);
+        var active = new PriorityVariantDto
+        {
+            Key = key,
+            Label = VersionNames.GetValueOrDefault(key, key),
+            ScheduledHours = Math.Round(Convert.ToDouble(wk.LaborHours ?? 0m), 1),
+            DemandHours = Math.Round(slots.Sum(x => (double)(x.LaborHours ?? 0)), 1),
+            WeeklyCpch = wk.WeeklyCpch is null ? null : (double?)Convert.ToDouble(wk.WeeklyCpch),
+            CpchTarget = target,
+            CpchBandMin = target is null ? null : Math.Round(target.Value * (1 - _options.CpchBandPct), 2),
+            CpchBandMax = target is null ? null : Math.Round(target.Value * (1 + _options.CpchBandPct), 2),
+            CpchInBand = wk.CpchInTarget is null ? null : (bool?)Convert.ToBoolean(wk.CpchInTarget),
+            CoveragePct = Math.Round(Convert.ToDouble(wk.StaffCoveragePct ?? 0m), 1),
+            ManagerCoveragePct = Math.Round(Convert.ToDouble(wk.ManagerCoveragePct ?? 0m), 1),
+            UnderHours = Math.Round(under, 1),
+            OverHours = Math.Round(over, 1),
+            UnderPct = need > 0 ? Math.Round(100 * under / need, 1) : null,
+            OverPct = need > 0 ? Math.Round(100 * over / need, 1) : null,
+            Errors = Convert.ToInt32(wk.ErrorCount ?? 0),
+            Warnings = Convert.ToInt32(wk.WarningCount ?? 0),
+            StatusLabel = (string?)wk.Assessment ?? string.Empty,
+            Days = slots.GroupBy(x => x.WorkDate.Date).OrderBy(g => g.Key).Select(g =>
+            {
+                var cups = g.Sum(x => (double)(x.ForecastCups ?? 0));
+                regular.TryGetValue(g.Key, out var reg);
+                return new PriorityDayDto
+                {
+                    Date = g.Key.ToString("yyyy-MM-dd"),
+                    ScheduledHours = Math.Round(g.Sum(x => x.ScheduledStaff) * slotH, 1),
+                    UnderHours = Math.Round(g.Sum(x => Math.Max(x.NeededStaff - x.ScheduledStaff, 0)) * slotH, 1),
+                    OverHours = Math.Round(g.Sum(x => Math.Max(x.ScheduledStaff - x.NeededStaff, 0)) * slotH, 1),
+                    Cpch = reg > 0 ? Math.Round(cups / reg, 2) : null
+                };
+            }).ToList()
+        };
+        active.Slots = slots.Select(x => new PrioritySlotDto
+        {
+            Date = x.WorkDate.ToString("yyyy-MM-dd"), Start = x.SlotStartMin, Need = x.NeededStaff, Staff = x.ScheduledStaff,
+            Cups = x.ForecastCups is null ? null : (double)x.ForecastCups, Tc = (double)(x.ForecastTc ?? 0)
+        }).ToList();
+        var shifts = await conn.QueryAsync<ShiftRow>(new CommandDefinition(
+            "SELECT WorkDate, CONVERT(varchar(5), StartTime, 108) AS StartTime, CONVERT(varchar(5), EndTime, 108) AS EndTime, LaborGroup "
+            + "FROM sched.ScheduleRoster WHERE StoreCode = @s AND WeekStart = @w AND DayType = N'Làm' AND StartTime IS NOT NULL AND EndTime IS NOT NULL",
+            p, cancellationToken: cancellationToken));
+        active.Shifts = shifts.Select(x => new PriorityShiftDto
+            { Date = x.WorkDate.ToString("yyyy-MM-dd"), Start = x.StartTime, End = x.EndTime, Group = x.LaborGroup }).ToList();
+        var result = new ScheduleVersionsDto { ActiveKey = key, Active = active };
+        var parked = await conn.QuerySingleOrDefaultAsync(new CommandDefinition(
+            "SELECT Summary, ParkedAt, ParkedBy FROM sched.ScheduleVariant WHERE StoreCode = @s AND WeekStart = @w",
+            p, cancellationToken: cancellationToken));
+        if (parked is not null)
+        {
+            result.Parked = System.Text.Json.JsonSerializer.Deserialize<PriorityVariantDto>((string)parked.Summary,
+                new System.Text.Json.JsonSerializerOptions { PropertyNameCaseInsensitive = true });
+            result.ParkedAt = ((DateTime)parked.ParkedAt).ToString("yyyy-MM-dd HH:mm");
+            result.ParkedBy = (string?)parked.ParkedBy;
+        }
+        return result;
+    }
+
+    private sealed class SlotRow
+    {
+        public DateTime WorkDate { get; set; }
+        public int SlotStartMin { get; set; }
+        public decimal? ForecastTc { get; set; }
+        public int NeededStaff { get; set; }
+        public int ScheduledStaff { get; set; }
+        public decimal? ForecastCups { get; set; }
+        public decimal? LaborHours { get; set; }
+    }
+
+    private sealed class ShiftRow
+    {
+        public DateTime WorkDate { get; set; }
+        public string StartTime { get; set; } = string.Empty;
+        public string EndTime { get; set; } = string.Empty;
+        public string? LaborGroup { get; set; }
+    }
+
+    private sealed class DayRow
+    {
+        public DateTime WorkDate { get; set; }
+        public decimal? RegularHours { get; set; }
+    }
+
     public async Task<OverviewDto> GetOverviewAsync(
         string storeCode,
         DateOnly weekStart,
@@ -1116,6 +1232,7 @@ public class SchedulingReadService : ISchedulingReadService
         CpchTarget = SchedulingValueFormatter.ToDouble(r.CpchTarget),
         StoreIsb = SchedulingValueFormatter.ToDouble(r.StoreIsb),
         BaselineCpch = SchedulingValueFormatter.ToDouble(r.BaselineCpch),
+        PlanPriority = (string?)r.PlanPriority,
         BaselineWeeklyHours = SchedulingValueFormatter.ToDouble(r.BaselineWeeklyHours),
         BaselinePeriods = r.BaselinePeriods is null ? null : (string)r.BaselinePeriods,
         WeeklyCpch = SchedulingValueFormatter.ToDouble(r.WeeklyCpch),
@@ -1195,6 +1312,10 @@ public class SchedulingReadService : ISchedulingReadService
         SkillNote = r.SkillNote,
         SkillGapSlots = r.SkillGapSlots,
         StationPlan = r.StationPlan,
+        ActivityType = r.ActivityType,
+        ActivityHours = SchedulingValueFormatter.ToDouble(r.ActivityHours),
+        ActivityStart = SchedulingValueFormatter.TimeToString(r.ActivityStart),
+        ActivityEnd = SchedulingValueFormatter.TimeToString(r.ActivityEnd),
         IsManual = SchedulingValueFormatter.ToBool(r.IsManual),
         EditedBy = r.EditedBy,
         EditedAt = SchedulingValueFormatter.DateTimeToString(r.EditedAt)

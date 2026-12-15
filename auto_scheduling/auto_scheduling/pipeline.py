@@ -30,6 +30,7 @@ from .output.attendance import format_errors, write_attendance_file
 from .output.review import write_review_workbook
 from .output.tables import build_daily_kpi, build_schedule, build_slot_coverage, build_validation_issues, roster_grid
 from .planning_window import can_publish, check_planning_window
+from .timeutil import parse_hhmm
 from .validation.kpi import WeekKPI, compute_kpi
 from .validation.rules import validate_roster
 from .validation.skills import SkillResult, evaluate_skills
@@ -123,8 +124,8 @@ def check_manager_capacity(cal: StoreCalendar, week_start: date, employees: list
     n_open = len(cal.open_dates(week_start))
     span = 24.0 if cal.store.is_24h else cal.window_hours
     need = span * n_open
-    al = {b.employee_id for b in busy if b.is_al}
-    al_hours = {e: cfg.al_paid_hours * sum(1 for b in busy if b.is_al and b.employee_id == e) for e in al}
+    al = {b.employee_id for b in busy if b.is_al or b.all_day_activity}
+    al_hours = {e: cfg.al_paid_hours * sum(1 for b in busy if (b.is_al or b.all_day_activity) and b.employee_id == e) for e in al}
     mods = [e for e in employees if e.counts_as_mod]
     trainers = [e for e in employees if e.can_act_as_manager and e.labor_group != "Training"]
     cap_mod = sum(cfg.ft_max_weekly_hours - al_hours.get(e.employee_id, 0) for e in mods)
@@ -143,7 +144,7 @@ def check_fixed_labor_vs_band(daily: pd.DataFrame, employees: list[Employee], bu
     """Band-first sanity check: fixed employees (FT / manager) always work 6 x 8h. If that alone exceeds the
     weekly band max hours (TC / band floor), the band cannot be met and PT get no hours."""
     fixed = [e for e in employees if e.is_fixed]
-    away_days = {e.employee_id: sum(1 for b in busy if (b.is_al or b.away_to) and b.employee_id == e.employee_id) for e in fixed}
+    away_days = {e.employee_id: sum(1 for b in busy if (b.is_al or b.away_to or b.all_day_activity) and b.employee_id == e.employee_id) for e in fixed}
 
     def local_days(e: Employee) -> int:
         if e.is_borrowed:
@@ -237,6 +238,7 @@ def prepare_store_week(store_id: str, week_start: date, cfg: Config, paths: Inpu
         employees += borrowed_employees(sql.secondments_in, store_id, issues)
         busy = load_busy(sql.busy, employees, issues, store_id=store_id)
         busy += away_blocks(sql.secondments_out, {e.employee_id for e in employees}, issues)
+        busy += activity_blocks(sql.activities, {e.employee_id for e in employees}, issues)
         forecast_frame = read_forecast(sql.forecast) if len(sql.forecast) else None
         if forecast_frame is not None and paths.tc_override is not None:
             q = cfg.forecast_quantile
@@ -327,6 +329,25 @@ def borrowed_employees(secondments, store_id: str, issues: IssueLog) -> list[Emp
         ))
         issues.info("SECONDMENT_IN", f"{s.employee_id} {s.name} (store {s.home_store}) works here on "
                     f"{', '.join(d.strftime('%a %d/%m') for d in s.dates)}", employee_id=s.employee_id)
+    return out
+
+
+def activity_blocks(activities: list[dict], employee_ids: set[str], issues: IssueLog) -> list[BusyBlock]:
+    """Off-floor activities (sched.employee_activity) of this store's employees: busy for shifts (whole day or a window),
+    paid, never counted as people on the floor [spec 002]."""
+    out: list[BusyBlock] = []
+    for a in activities:
+        eid = str(a["employee_id"])
+        if eid not in employee_ids:
+            issues.warning("ORPHAN_ACTIVITY_RECORD", f"activity row for unknown / inactive employee {eid}", employee_id=eid)
+            continue
+        s, e = parse_hhmm(a.get("start_time")), parse_hhmm(a.get("end_time"))
+        if (s is None) != (e is None) or (s is not None and e <= s):
+            issues.warning("BAD_ACTIVITY_TIME", f"{eid}: activity time {a.get('start_time')!r}-{a.get('end_time')!r} ignored", employee_id=eid)
+            continue
+        d = a["work_date"]
+        out.append(BusyBlock(eid, d.weekday(), s, e, activity=str(a["activity_type"]), activity_hours=float(a["paid_hours"]),
+                             activity_note=a.get("note") or None))
     return out
 
 

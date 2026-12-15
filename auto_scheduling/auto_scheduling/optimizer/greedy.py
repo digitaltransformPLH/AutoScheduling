@@ -12,6 +12,8 @@ Steps (numbers follow 6.4; busy / AL / secondment days are fixed before step 1 b
     extend existing PT shifts (objective-gated => band-first)
  6-7  efficiency / balance pass on non-locked PT: shorten, remove, move, extend; accept when the objective improves,
       never below the H09 / H11 / H13 floors
+ 7b   rebalance [DECISION 11-Dec-2026]: with the PT in place, move whole non-locked shifts (FT window, PT to any coded
+      window) from people-hours above the need to slots below it, same hours; repeat with step 7 until nothing improves
  8-9  daily + weekly TCPH band report
  10 evening repair is part of the objective (S08 terms) and of steps 5 / 7
  11 weekly PT fairness swaps (S07), never one that opens a skill gap
@@ -23,6 +25,7 @@ Steps (numbers follow 6.4; busy / AL / secondment days are fixed before step 1 b
 minute; a shift covers exactly its half hours, so the 13-Nov-2026 `presence` tie-break (60-min hand-over) is gone.
 """
 from __future__ import annotations
+
 
 from collections import defaultdict
 from datetime import date
@@ -146,6 +149,7 @@ class GreedyScheduler:
         self.step4_pt_open_close()
         self.step5_pt_gap_fill()
         self.step7_efficiency_pass()
+        self.step8_rebalance()
         self.step9_band_report()
         self.step11_pt_fairness()
         self.step12_floor_repair()
@@ -164,6 +168,9 @@ class GreedyScheduler:
         band_max = {d: self.demand[d].band_max_hours for d in r.open_dates}
         n_off: dict[date, int] = defaultdict(int)
         mgr_off: dict[date, int] = defaultdict(int)
+        cap_off: dict[date, int] = defaultdict(int)         # OFF of anyone who can act as manager (Barista Trainer too)
+        # a window over 16h needs a third manager-capable shift (MOD_FILL, H11): don't take two of them OFF the same day
+        long_window = not self.store.is_24h and self.cal.clean_end - self.cal.setup_start > 16 * 60
         closed = [d for d in r.dates if d not in r.open_dates]
         # borrowed employees (secondment in) keep their weekly OFF at the home store: no OFF here
         fixed = sorted(self._emps(lambda e: e.is_fixed and not e.is_borrowed),
@@ -197,7 +204,7 @@ class GreedyScheduler:
 
                 def key(d: date) -> tuple:
                     overshoot = fixed_hours[d] - band_max[d]        # fixed labor above the band max -> OFF wanted here
-                    mgr_pen = 1e3 if emp.counts_as_mod and mgr_off[d] else 0.0
+                    mgr_pen = 1e3 if (emp.counts_as_mod and mgr_off[d]) or (long_window and (emp.counts_as_mod or emp.can_act_as_manager) and cap_off[d]) else 0.0
                     return (mgr_pen - overshoot + 0.5 * n_off[d], adtc[d], d)
 
                 chosen = min(cands, key=key)
@@ -207,6 +214,8 @@ class GreedyScheduler:
                 fixed_hours[chosen] -= h8
                 if emp.counts_as_mod:
                     mgr_off[chosen] += 1
+                if emp.counts_as_mod or emp.can_act_as_manager:
+                    cap_off[chosen] += 1
 
     # ------------------------------------------------------------------ step 2
     def step2_manager_open_close(self) -> None:
@@ -532,6 +541,46 @@ class GreedyScheduler:
                     r.remove(eid, d)
                 else:
                     r.replace(eid, d, t.start_min, t.end_min)
+
+    # ------------------------------------------------------------------ step 7b
+    def step8_rebalance(self, rounds: int = 4) -> None:
+        """After the PT are placed, earlier choices (FT windows from step 3, PT windows) may leave one part of the day over
+        its need while another is short. Move whole non-locked shifts to another coded window (FT: 8h windows, PT: any
+        shift code of its kind) while the daily objective improves and the H09 / H11 / H13 floors hold; then re-run
+        step 7 (shorten / remove what is now surplus). Hours are only moved, never added by this step alone."""
+        r = self.r
+        for _ in range(rounds):
+            before = sorted((k, s.start_min, s.end_min) for k, s in r.shifts.items())
+            self._improve_fixed_windows()
+            self._relocate_pt_shifts()
+            self.step7_efficiency_pass()
+            if sorted((k, s.start_min, s.end_min) for k, s in r.shifts.items()) == before:
+                break
+
+    def _relocate_pt_shifts(self) -> None:
+        r, obj = self.r, self.obj
+        for d in r.open_dates:
+            for _ in range(60):
+                old_st = r.day_state(d)
+                best = None
+                for sh in r.shifts_on(d):
+                    eid = sh.employee_id
+                    emp = r.emps[eid]
+                    if emp.is_fixed or emp.is_special_pt or r.is_locked(eid, d):
+                        continue
+                    for t in r.available_templates(eid, d, PT, ignore_existing=True):
+                        if (t.start_min, t.end_min) == (sh.start_min, sh.end_min) or t.hours > sh.hours + 1e-9:
+                            continue                                 # same or fewer hours: this step never adds hours
+                        extra = [r.make_shift(eid, d, t.start_min, t.end_min)]
+                        if not self._hard_ok(old_st, r.day_state(d, extra, {(eid, d)})):
+                            continue
+                        delta = obj.delta(d, extra, {(eid, d)})
+                        if delta < -1e-6 and self._better(delta, best):
+                            best = (delta, eid, t)
+                if best is None:
+                    break
+                _, eid, t = best
+                r.replace(eid, d, t.start_min, t.end_min)
 
     # ------------------------------------------------------------------ step 8-9
     def step9_band_report(self) -> None:

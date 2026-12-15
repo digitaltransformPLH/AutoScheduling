@@ -50,6 +50,7 @@ class SqlInputs:
     proficiency: dict[str, dict[str, int]] = field(default_factory=dict)   # employee_id -> {station: level 1..3}
     labor_rate: LaborRate | None = None                                  # sched.labor_cost_rate (None = not loaded)
     labor_weights: dict[str, float] = field(default_factory=dict)        # position -> weight
+    activities: list[dict] = field(default_factory=list)                 # sched.vw_engine_activity rows of the week (spec 002)
 
 
 def _df(conn, sql: str, **params) -> pd.DataFrame:
@@ -117,7 +118,26 @@ def load_sql_inputs(engine: Engine, store_id: str, week_start: date, availabilit
         (out_ if s.home_store == store_id else in_).append(s)
     rate, weights = load_sql_labor_cost(engine, store_id, week_start)
     return SqlInputs(dim_store, ops, employees, busy, forecast, aw, out_, in_,
-                     load_sql_proficiency(engine, store_id, [s.employee_id for s in in_]), rate, weights)
+                     load_sql_proficiency(engine, store_id, [s.employee_id for s in in_]), rate, weights,
+                     load_sql_activities(engine, store_id, week_start))
+
+
+def load_sql_activities(engine: Engine, store_id: str, week_start: date) -> list[dict]:
+    """Off-floor activities (training / business trip / meeting) of the schedule week itself (real dates, never shifted for a
+    back-test busy week). Tables come with migration 0032; an older schema gives []."""
+    try:
+        with engine.connect() as conn:
+            df = _df(conn, "SELECT employee_id, work_date, start_time, end_time, activity_type, paid_hours, note FROM sched.vw_engine_activity "
+                           "WHERE store_id = :s AND work_date >= :d0 AND work_date < :d1", s=store_id, d0=week_start, d1=week_start + timedelta(days=7))
+    except Exception:  # noqa: BLE001 - view missing (older schema)
+        return []
+    out = []
+    for r in df.to_dict("records"):
+        r["work_date"] = pd.Timestamp(r["work_date"]).date()
+        r["start_time"] = _hhmm(r["start_time"]) or None
+        r["end_time"] = _hhmm(r["end_time"]) or None
+        out.append(r)
+    return out
 
 
 def load_sql_labor_cost(engine: Engine, store_id: str, week_start: date) -> tuple[LaborRate | None, dict[str, float]]:

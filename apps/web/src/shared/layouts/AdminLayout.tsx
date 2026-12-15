@@ -46,6 +46,7 @@ export function AdminLayout() {
     hasPermission(PermissionCodes.PlanningOverviewView) ||
     hasPermission(PermissionCodes.PlanningAnalysisView)
   const showAreaReport = hasPermission(PermissionCodes.PlanningAnalysisView)
+  const showBacktest = hasPermission(PermissionCodes.BacktestView)   // Administrator only
   const showEmployeeAvailability =
     hasPermission(PermissionCodes.EmployeeAvailabilityView) ||
     hasPermission(PermissionCodes.EmployeeAvailabilityManage)
@@ -102,10 +103,17 @@ export function AdminLayout() {
           )}
         </AdminNavSection>
 
-        <AdminNavSection title={t('Báo cáo')} show={showAreaReport}>
-          <NavLink to="/scheduling/area" className={navClass}>
-            {t('Báo cáo khu vực')}
-          </NavLink>
+        <AdminNavSection title={t('Báo cáo')} show={showAreaReport || showBacktest}>
+          {showAreaReport && (
+            <NavLink to="/scheduling/area" className={navClass}>
+              {t('Báo cáo khu vực')}
+            </NavLink>
+          )}
+          {showBacktest && (
+            <NavLink to="/backtest" className={navClass}>
+              {t('Backtest')}
+            </NavLink>
+          )}
         </AdminNavSection>
 
         <AdminNavSection title={t('Tổ chức')} show={showOrganization}>

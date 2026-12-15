@@ -84,6 +84,8 @@ function SkillTag({ e }: { e?: BoardEmployee }) {
   )
 }
 
+const ACTIVITY_LABEL: Record<string, string> = { TRAINING: 'Đi training', BUSINESS_TRIP: 'Công tác', MEETING: 'Họp' }
+
 function Cell({ d }: { d?: RosterDay }) {
   const { t } = useI18n()
   if (!d) return <span className="rb-off">–</span>
@@ -91,6 +93,7 @@ function Cell({ d }: { d?: RosterDay }) {
     case 'Làm': {
       const tip = [`${d.startTime} – ${d.endTime} (${fmt(d.hours, 1)}h)`, d.isDraft && t('Chưa lưu: bấm "Xác nhận" để lưu xuống hệ thống'),
         d.shiftCode && t('Mã ca {c}', { c: d.shiftCode }), d.shiftRole, d.skillNote && t('Thiếu kỹ năng: {s}', { s: d.skillNote }), d.note,
+        d.activityType && `${t(ACTIVITY_LABEL[d.activityType] ?? d.activityType)} ${d.activityStart ?? ''}–${d.activityEnd ?? ''}`,
         d.isManual && !d.isDraft && t('Sửa tay bởi {u}', { u: d.editedBy ?? '?' }), t('Bấm để sửa ca')]
         .filter(Boolean).join(' · ')
       return (
@@ -98,6 +101,7 @@ function Cell({ d }: { d?: RosterDay }) {
           <div className={`rb-chip sh-${shiftTone(d.startTime)} ${d.isManual ? 'manual' : ''} ${d.isDraft ? 'draft' : ''}`}>
             {d.skillNote && !d.isDraft && <i className="rb-gap" />}
             {d.isManual && <i className="rb-manual" title={d.isDraft ? t('Chưa lưu') : t('Sửa tay bởi {u}', { u: d.editedBy ?? '?' })}>✎</i>}
+            {d.activityType && <i className="rb-act" title={t(ACTIVITY_LABEL[d.activityType] ?? d.activityType)}>◔</i>}
             <b>{d.startTime} - {d.endTime}</b>
             <small>{d.isDraft ? `${t('Chưa lưu')} · ${fmt(d.hours, 1)}h` : `${d.shiftCode ?? ''}${d.shiftRole ? ` · ${d.shiftRole}` : ''}`}</small>
           </div>
@@ -106,6 +110,12 @@ function Cell({ d }: { d?: RosterDay }) {
     }
     case 'Nghỉ phép':
       return <div className="rb-chip sh-al"><b>{t('Nghỉ phép')}</b><small>AL</small></div>
+    case 'Hoạt động':
+      return (
+        <Tooltip title={[t(ACTIVITY_LABEL[d.activityType ?? ''] ?? 'Hoạt động'), d.note, `${fmt(d.hours, 1)}h`, t('Có công ở store, không đứng quầy')].filter(Boolean).join(' · ')}>
+          <div className="rb-chip sh-act"><b>{t(ACTIVITY_LABEL[d.activityType ?? ''] ?? 'Hoạt động')}</b><small>{d.note ?? `${fmt(d.hours, 1)}h`}</small></div>
+        </Tooltip>
+      )
     case 'Đi hỗ trợ':
       return (
         <Tooltip title={`${d.note ?? ''} ${t('Giờ công tính cho store nhận.')}`}>

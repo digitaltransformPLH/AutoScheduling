@@ -31,6 +31,11 @@ class Settings(BaseSettings):
     # demand method of a new schedule (cpch / tcph); the .NET app always sets it from sched.demand_method_setting.
     # Empty = read sched.vw_demand_method_current (spec 001 R-01); an invalid value fails the run (AC-03)
     demand_method: str | None = None
+    # how a new CPCH schedule is planned: 'target' (band first) or 'coverage' (coverage first); the .NET app sets it per run.
+    # Empty = engine default (coverage first)
+    cpch_priority: str | None = None
+    # SCHED_KEEP_BOTH=true: after the run, also plan the other priority and keep it parked in sched.ScheduleVariant
+    keep_both: bool = False
 
     @property
     def back_test(self) -> bool:

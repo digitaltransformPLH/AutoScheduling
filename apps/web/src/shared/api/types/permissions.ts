@@ -18,4 +18,5 @@ export const PermissionCodes = {
   StoreConfigView: 'Action.StoreConfig.View',
   StoreConfigManage: 'Action.StoreConfig.Manage',
   DemandMethodManage: 'Action.DemandMethod.Manage',
+  BacktestView: 'Action.Backtest.View',
 } as const

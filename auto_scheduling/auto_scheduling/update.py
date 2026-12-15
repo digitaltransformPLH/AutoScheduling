@@ -39,6 +39,8 @@ from .issues import CRITICAL, IssueLog
 from .optimizer.greedy import GreedyScheduler
 from .optimizer.preflight import build_templates
 from .output.db_writer import (
+    ACTIVITY_VI,
+    DAYTYPE_ACTIVITY,
     DAYTYPE_AL,
     DAYTYPE_AWAY,
     DAYTYPE_HOME,
@@ -66,6 +68,8 @@ def conflict_reason(r, eid: str, d: date, s: int, e: int) -> str | None:
     """Why a stored shift no longer fits the current inputs (Vietnamese), None when it still fits."""
     if d in r.al.get(eid, ()):
         return "Nghỉ phép (AL)"
+    if (act := r.activity_all_day(eid, d)) is not None:
+        return ACTIVITY_VI.get(act.activity, "Hoạt động ngoài quầy")
     if d in r.away.get(eid, {}):
         return f"Đi hỗ trợ store {r.away[eid][d]}"
     if d in r.not_here.get(eid, ()):
@@ -116,7 +120,7 @@ def repair_roster(res: RunResult, stored: dict[tuple[str, date], StoredDay], cfg
             if why is not None:
                 dropped[(eid, d)] = why
                 affected.add(d)
-        elif x.day_type in (DAYTYPE_AL, DAYTYPE_AWAY, DAYTYPE_HOME) and not r.unavailable_all_day(eid, d):
+        elif x.day_type in (DAYTYPE_AL, DAYTYPE_AWAY, DAYTYPE_HOME, DAYTYPE_ACTIVITY) and not r.unavailable_all_day(eid, d):
             affected.add(d)                                   # leave / secondment cancelled: can work again
     for emp in r.emps.values():
         if emp.employee_id not in seen:
@@ -193,6 +197,8 @@ def _no_shift(r, eid: str, d: date) -> str:
         return f"Đi hỗ trợ {to}"
     if d in r.al.get(eid, ()):
         return "Nghỉ phép"
+    if (act := r.activity_all_day(eid, d)) is not None:
+        return ACTIVITY_VI.get(act.activity, "Hoạt động")
     return "OFF" if d in r.off.get(eid, ()) else "Không xếp ca"
 
 

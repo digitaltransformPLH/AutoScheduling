@@ -6,6 +6,8 @@ import type {
   ForecastWeek,
   Meta,
   Overview,
+  PriorityCompare,
+  ScheduleVersions,
   RosterBoard,
   Run,
   RunRequest,
@@ -105,6 +107,33 @@ export function useStartRun() {
   return useMutation({
     mutationFn: (req: RunRequest) => sendJson<Envelope<Run>>('/runs', req),
     onSuccess: () => qc.invalidateQueries({ queryKey: ['sched', 'runs'] }),
+  })
+}
+
+/** So sánh 2 cách xếp CPCH (theo target / đảm bảo đủ người) của store-tuần; tính trong bộ nhớ, không ghi lịch. */
+export function useComparePriorities(store: string | null, week: string | null) {
+  return useMutation({
+    mutationFn: () => sendJson<PriorityCompare>(`/schedules/${store}/${week}/compare-priorities`, {}),
+  })
+}
+
+/** 2 bản lịch đang giữ (đang dùng + bản cất) của store-tuần, kèm gap để so sánh. */
+export function useVersions(store: string | null, week: string | null, enabled = true) {
+  const v = useDataVersion()
+  return useQuery({
+    queryKey: ['sched', 'versions', store, week, v],
+    queryFn: () => getJson<Envelope<ScheduleVersions | null>>(`/schedules/${store}/${week}/versions`),
+    select: (r) => r.data,
+    enabled: enabled && !!store && !!week,
+  })
+}
+
+/** Chuyển sang bản lịch đang cất (bản đang dùng, kể cả ca sửa tay, thành bản cất). */
+export function useSwitchVersion(store: string | null, week: string | null) {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: () => sendJson<ShiftEditBatchResult>(`/schedules/${store}/${week}/switch-version`, {}),
+    onSuccess: (r) => { if (r.saved) void qc.invalidateQueries({ queryKey: ['sched'] }) },
   })
 }
 

@@ -36,6 +36,7 @@ type Props = {
 
 const LOCKED: Record<string, string> = {
   'Nghỉ phép': 'Nhân viên nghỉ phép ngày này: sửa ở màn Availability (đăng ký nghỉ phép).',
+  'Hoạt động': 'Nhân viên có hoạt động ngoài quầy (training / công tác / họp) cả ngày: sửa ở trang Nhân viên → tab Hoạt động.',
   'Đi hỗ trợ': 'Nhân viên đi hỗ trợ store khác ngày này: sửa ở màn Secondment.',
   'Ở store gốc': 'Nhân viên mượn làm ở store gốc ngày này.',
 }

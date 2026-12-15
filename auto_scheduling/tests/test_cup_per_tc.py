@@ -264,3 +264,29 @@ def test_t11_load_range_first_time_and_incremental():
     assert load_window(ranges, ["2019"], need, TODAY, 3, None, TODAY, we)[1] == we              # never today
     assert load_window(ranges, ["2019"], need, TODAY, 3, date(2026, 11, 1), date(2026, 11, 7), we) == (
         date(2026, 11, 1), date(2026, 11, 7))
+
+
+def test_big_order_slot_is_capped_so_it_does_not_lift_the_cell():
+    """622 cups in 12 bills in one slot (20/10 Women's Day order) is cut to the cap; normal slots are unchanged."""
+    import pandas as pd
+    from auto_scheduling.cup_sync import cap_big_orders
+
+    rows = [{"business_date": f"2026-11-{d:02d}", "slot_start_min": 600, "channel": "INSTORE", "bills": 20.0, "cups": 28.0}
+            for d in range(1, 8)]
+    rows.append({"business_date": "2026-10-20", "slot_start_min": 600, "channel": "INSTORE", "bills": 12.0, "cups": 622.0})
+    out = cap_big_orders(pd.DataFrame(rows))
+    assert (out["cups"].iloc[:7] == 28.0).all()                       # normal slots untouched
+    assert out["cups"].iloc[7] == 12.0 * 6.0                          # cap = max(6.0, 3 x median 1.4)
+    assert out["cups_raw"].iloc[7] == 622.0
+
+
+def test_negative_cups_in_a_slot_are_stored_as_zero():
+    """A slot whose cups net below zero (return lines) must not break the CHECK Cups >= 0 of sched.actual_cups_30min."""
+    import pandas as pd
+    from auto_scheduling.cup_sync import assign_channels
+
+    raw = pd.DataFrame([{"store_id": "2171", "calday": "2026-12-14", "slot_start_min": 1140, "sale_type": "To Have In",
+                         "is_ahm": False, "bills": 3, "cups": -1.0}])
+    out, _ = assign_channels(raw, None)
+    assert (out["cups"] >= 0).all() and (out["bills"] >= 0).all()
+    assert out["cups"].iloc[0] == 0.0 and out["bills"].iloc[0] == 3

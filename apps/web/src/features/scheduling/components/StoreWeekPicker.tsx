@@ -1,8 +1,9 @@
 // Store + week selectors shared by the pages (state on the URL), plus "Tạo lịch" (engine run) and File 2 export.
-import { DownloadOutlined, ThunderboltOutlined } from '@ant-design/icons'
+import { DownloadOutlined, SwapOutlined, ThunderboltOutlined } from '@ant-design/icons'
 import { Alert, App, Button, Progress, Select, Space, Spin, Tooltip } from 'antd'
 import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react'
-import { fileUrl } from '../api/client'
+import { fileUrl, type PlanPriority } from '../api/client'
+import { PriorityCompareModal } from './PriorityCompareModal'
 import { useAuth } from '../../auth/AuthContext'
 import { PermissionCodes } from '../../../shared/api/types'
 import { useI18n } from '../../../shared/i18n/I18nContext'
@@ -36,6 +37,7 @@ export function StoreWeekPicker({ showActions = true, showWeek = true, readyOnly
   const fweeks = useForecastWeeks()
   const runs = useRuns(store, showActions && canRun)
   const start = useStartRun()
+  const [compareOpen, setCompareOpen] = useState(false)
   const backTest = useMeta().data?.backTest ?? false
 
   // default store / week: first ready store the user may see (also when the URL names a store outside their list),
@@ -118,15 +120,29 @@ export function StoreWeekPicker({ showActions = true, showWeek = true, readyOnly
         okText: t('Vẫn tạo lại'),
         okButtonProps: { danger: true },
         cancelText: t('Không'),
-        onOk: startRun,
+        onOk: () => startRun(),
       })
       return
     }
     startRun()
   }
-  const startRun = () => {
+  // from the comparison dialog: plan with the chosen way (replaces the stored schedule)
+  const useWay = (p: PlanPriority, keepBoth = true) => {
+    const manual = current?.manualEdits ?? 0
+    const go = () => { setCompareOpen(false); startRun(p, keepBoth) }
+    if (manual > 0) {
+      modal.confirm({
+        title: t('Tạo lại lịch sẽ thay toàn bộ lịch tuần này'),
+        content: t('Tuần này có {n} ngày đã sửa ca bằng tay; các chỉnh sửa này sẽ mất sau khi engine tạo lại lịch.', { n: manual }),
+        okText: t('Vẫn tạo lại'), okButtonProps: { danger: true }, cancelText: t('Không'), onOk: go,
+      })
+      return
+    }
+    go()
+  }
+  const startRun = (priority?: PlanPriority, keepBoth?: boolean) => {
     if (!store || !week) return
-    start.mutate({ storeCode: store, weekStart: week }, {
+    start.mutate({ storeCode: store, weekStart: week, priority, keepBoth }, {
       onSuccess: (r) => { lastRunId.current = r.data.runId; message.info(t('Đang xếp lịch store {store}…', { store })) },
       onError: (e) => message.error(String((e as Error).message)),
     })
@@ -164,6 +180,12 @@ export function StoreWeekPicker({ showActions = true, showWeek = true, readyOnly
                 </Button>
               </Tooltip>
             )}
+            {canRun && (
+              <Tooltip title={t('Xếp thử 2 cách (theo target / đảm bảo đủ người) trong bộ nhớ và so sánh giờ công, CPCH, thiếu / dư người')}>
+                <Button icon={<SwapOutlined />} disabled={!store || !week || missing.length > 0 || !!active || start.isPending}
+                  onClick={() => setCompareOpen(true)}>{t('So sánh 2 cách xếp')}</Button>
+              </Tooltip>
+            )}
             {/* a <button> (not href/<a>) so it lines up with "Tạo lại lịch" */}
             <Button icon={<DownloadOutlined />} disabled={!hasSchedule}
               onClick={() => { window.location.href = fileUrl(`/schedules/${store}/${week}/file2`) }}>
@@ -188,6 +210,12 @@ export function StoreWeekPicker({ showActions = true, showWeek = true, readyOnly
           </>
         }
       />
+    )}
+    {showActions && canRun && (
+      <PriorityCompareModal open={compareOpen} store={store ?? null} week={week ?? null} hasSchedule={hasSchedule}
+        current={current?.demandMethod === 'cpch' ? (current.planPriority ?? 'coverage') : null}
+        manualEdits={current?.manualEdits ?? 0}
+        busy={start.isPending} onClose={() => setCompareOpen(false)} onUse={useWay} />
     )}
     </>
   )

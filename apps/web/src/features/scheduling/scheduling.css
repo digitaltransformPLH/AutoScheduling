@@ -250,6 +250,8 @@ td.rb-cell.today { background: #F7FAEF; }
 .rb-chip.sh-mid { background: #E1F5EE; color: #085041; border-color: #A9DCC8; }
 .rb-chip.sh-pm { background: #E8EBF8; color: #2B3A7A; border-color: #C5CCEC; }
 .rb-chip.sh-al { background: #E8DAEF; color: #5B3A6B; }
+.rb-chip.sh-act { background: #DCE6F7; color: #26457A; }
+.rb-act { font-style: normal; font-size: 11px; margin-right: 3px; color: #26457A; }
 .rb-chip.sh-away { background: #DDE9F0; color: #1F4B63; border: 1px dashed #1F4B63; }
 .rb-gap { position: absolute; top: 4px; right: 4px; width: 8px; height: 8px; border-radius: 50%; background: #C0392B; box-shadow: 0 0 0 2px #fff; }
 .rb-gap.static { position: static; display: inline-block; margin-right: 4px; vertical-align: -1px; }
@@ -580,3 +582,30 @@ td.rp-cur-col { background: #F4F9EC; }
 .tl-pm-item td:first-child { padding-left: 30px; }
 
 .rb-sum small { display: block; font-size: 11.5px; color: var(--muted); font-weight: 600; margin-top: 1px; }
+
+.pc-loading { display: flex; align-items: center; gap: 10px; padding: 24px 4px; color: var(--muted); }
+.pc-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+.pc-col { border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; background: #fff; display: flex; flex-direction: column; gap: 12px; }
+.pc-head b { font-size: 15px; }
+.pc-hint { font-size: 12.5px; color: var(--muted); margin-top: 4px; line-height: 1.4; }
+.pc-kpi { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+.pc-kpi td { padding: 5px 0; border-bottom: 1px solid var(--line); }
+.pc-kpi td:last-child { text-align: right; font-weight: 700; }
+.pc-kpi td.ok { color: var(--brand); }
+.pc-kpi td.bad { color: var(--rust); }
+.pc-days-title { margin: 16px 0 6px; font-weight: 800; font-size: 13px; }
+
+/* so sánh 2 bản theo giờ */
+.pch-scroll { overflow-x: auto; }
+.pch { border-collapse: collapse; font-size: 11px; font-variant-numeric: tabular-nums; width: 100%; }
+.pch th, .pch td { padding: 3px 5px; text-align: center; border-bottom: 1px solid #ece7d8; white-space: nowrap; }
+.pch thead th { background: #1e4620; color: #fff; font-weight: 700; }
+.pch thead th.pch-va { background: #2f6b32; }
+.pch thead th.pch-vb { background: #6b5a2f; }
+.pch thead th.pch-day { border-left: 2px solid #fff; }
+.pch tbody th, .pch tfoot th { background: #f6f1df; }
+.pch tbody tr td:nth-child(4n+2) { border-left: 2px solid #ddd4b8; }
+.pch .pch-n { font-weight: 700; }
+.pch .pch-n.short { color: #C0392B; }
+.pch .pch-n.over { color: #2B6CB0; }
+.pch tfoot td, .pch tfoot th { background: #eef4e0; font-weight: 800; }
