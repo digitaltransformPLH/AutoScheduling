@@ -64,6 +64,10 @@ class Config:
     cpch_base: float = 8.0
     cpch_step: float = 1.0
     cpch_band_pct: float = 0.05
+    # coverage first still keeps the daily / weekly CPCH inside [cpch_min, cpch_max] for every store
+    # [DECISION 18-Dec-2026, Thanh]: above the coverage terms, below the MOD every slot. .NET web shows the same 8-10.
+    cpch_min: float = 8.0
+    cpch_max: float = 10.0
     cup_min_bills: int = 30                     # cell below this falls back inside the same store (R-09)
     max_manager_gap_fill_shifts: int = 2        # SPEC 4.4
 

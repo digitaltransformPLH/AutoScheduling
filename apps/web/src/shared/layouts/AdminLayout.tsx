@@ -57,6 +57,7 @@ export function AdminLayout() {
   const showOrganization = showStores || showAmOm
   // "Lịch sử xếp lịch" = admin page (users / roles managers); SM / OM / AM see the active run on the schedule page
   const showSystem = showUsers || showRoles
+  const showPilot = showBacktest   // "Báo cáo pilot": Administrator only, same permission as Backtest
   // "Phê duyệt": receiving store (đi hỗ trợ), AM / OM (sửa ca ngoài band TCPH), SM (yêu cầu của mình)
   const showApprovals = hasPermission(PermissionCodes.EmployeeManage) || showAreaReport ||
     hasPermission(PermissionCodes.PublishSchedule)
@@ -74,6 +75,9 @@ export function AdminLayout() {
         <AdminNavSection title={t('Xếp lịch')} show={showSchedView}>
           <NavLink to="/scheduling/roster" className={navClass}>
             {t('Lịch làm việc')}
+          </NavLink>
+          <NavLink to="/scheduling/report" className={navClass}>
+            {t('Báo cáo')}
           </NavLink>
           {showApprovals && (
             <NavLink to="/approvals" className={navClass}>
@@ -129,7 +133,7 @@ export function AdminLayout() {
           )}
         </AdminNavSection>
 
-        <AdminNavSection title={t('Quản trị hệ thống')} show={showSystem}>
+        <AdminNavSection title={t('Quản trị hệ thống')} show={showSystem || showPilot}>
           {showUsers && (
             <NavLink to="/users" className={navClass}>
               {t('Người dùng')}
@@ -143,6 +147,11 @@ export function AdminLayout() {
           {showSystem && (
             <NavLink to="/scheduling/runs" className={navClass}>
               {t('Lịch sử xếp lịch')}
+            </NavLink>
+          )}
+          {showPilot && (
+            <NavLink to="/pilot" className={navClass}>
+              {t('Báo cáo pilot')}
             </NavLink>
           )}
         </AdminNavSection>

@@ -1,10 +1,10 @@
 // Roster tuần, laid out like Palexy "Lịch làm việc": week navigation, sticky per-day KPI header (TC dự báo / thực tế, TCPH,
 // giờ công, thời tiết, sự kiện), employees grouped Manager / FT / PT / NSO Training / Hỗ trợ, then hour x day TCPH.
-import { BarChartOutlined, CheckOutlined, DeleteOutlined, DownOutlined, EditOutlined, LeftOutlined, RightOutlined, SyncOutlined, WarningOutlined } from '@ant-design/icons'
-import { Alert, App, Button, Dropdown, Empty, Popconfirm, Tooltip } from 'antd'
+import { CheckOutlined, DeleteOutlined, EditOutlined, InfoCircleOutlined, LeftOutlined, RightOutlined, SyncOutlined, WarningOutlined } from '@ant-design/icons'
+import { Alert, App, Button, Empty, Popconfirm, Tooltip } from 'antd'
 import { useEffect, useMemo, useState } from 'react'
 import type { BoardDay, DaySummary, RosterDay, ShiftEditBatchResult, ShiftEditRequest } from '../api/client'
-import { useEditShifts, useOverview, useRosterBoard, useUpdateSchedule } from '../api/hooks'
+import { useEditReasons, useEditShifts, useOverview, useRosterBoard, useUpdateSchedule } from '../api/hooks'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from 'react-router-dom'
 import { listScheduleEdits } from '../../approvals/api'
@@ -17,7 +17,6 @@ import { ForecastModal } from '../components/roster/ForecastModal'
 import { HourlyTcphTable } from '../components/roster/HourlyTcphTable'
 import { UpdateScheduleModal } from '../components/roster/UpdateScheduleModal'
 import { ShiftEditModal } from '../components/roster/ShiftEditModal'
-import { type ReportKey, ReportsModal } from '../components/reports/ReportsModal'
 import { StoreWeekPicker } from '../components/StoreWeekPicker'
 import { addDays, ddmm, isoWeek } from '../lib/format'
 import { groupOf, spanHours } from '../lib/rosterBoard'
@@ -62,11 +61,12 @@ export function RosterPage() {
   const [drawerId, setDrawerId] = useState<string | null>(null)
   const [editTarget, setEditTarget] = useState<{ id: string; date: string } | null>(null)
   const [tlDay, setTlDay] = useState<string | null>(null)
-  const [report, setReport] = useState<ReportKey | null>(null)
   // draft shift edits (not in the DB yet), sent together on "Xác nhận"
   const [drafts, setDrafts] = useState<Map<string, ShiftEditRequest>>(new Map())
   const [confirm, setConfirm] = useState<{ result: ShiftEditBatchResult | null; error: string | null } | null>(null)
   const edits = useEditShifts(store, week)
+  const reasonsQ = useEditReasons()
+  const reasons = reasonsQ.data ?? []
   const updater = useUpdateSchedule(store, week)
   const [updateOpen, setUpdateOpen] = useState(false)
   useEffect(() => { setTlDay(null); setDrafts(new Map()); setConfirm(null) }, [store, week])
@@ -134,7 +134,9 @@ export function RosterPage() {
   }
   const w = ov.data?.week
   // "Cập nhật lịch": a schedule of this week or later, user who may edit shifts
-  const canUpdate = canEditShift && !!w && !!view && addDays(w.weekStart, 6) >= today
+  // week without a schedule: everything but the shifts is shown, nothing can be edited until "Tạo lịch"
+  const preview = !!w?.isPreview
+  const canUpdate = canEditShift && !!w && !preview && !!view && addDays(w.weekStart, 6) >= today
   const openUpdate = () => {
     if (drafts.size) {
       message.warning(t('Lưu hoặc xóa {n} ca sửa tạm trước khi cập nhật lịch.', { n: drafts.size }))
@@ -156,7 +158,7 @@ export function RosterPage() {
   // not leave / secondment / home store / store closed
   const canDrag = (r: BoardRow, d: string) => {
     const day = r.days[d]
-    return canEditShift && !!w && !w.isStale && d >= today && !!day && ['Làm', 'OFF', 'Không xếp ca'].includes(day.dayType)
+    return canEditShift && !!w && !preview && !w.isStale && d >= today && !!day && ['Làm', 'OFF', 'Không xếp ca'].includes(day.dayType)
       && day.offReason !== 'Store đóng cửa'
   }
   // drop a shift block on another cell: target has a shift -> swap the two shifts; else move (source becomes OFF)
@@ -167,10 +169,11 @@ export function RosterPage() {
     const b = dst?.days[to.date]
     if (!src || !dst || !a || !b || a.dayType !== 'Làm') return
     const swap = b.dayType === 'Làm'
-    putDraft({ employeeId: to.id, workDate: to.date, action: 'set', startTime: a.startTime, endTime: a.endTime, note: null })
+    const group = `${draftKey(from.id, from.date)}>${draftKey(to.id, to.date)}`   // one reason for both days
+    putDraft({ employeeId: to.id, workDate: to.date, action: 'set', startTime: a.startTime, endTime: a.endTime, note: null, group })
     putDraft(swap
-      ? { employeeId: from.id, workDate: from.date, action: 'set', startTime: b.startTime, endTime: b.endTime, note: null }
-      : { employeeId: from.id, workDate: from.date, action: 'off', note: null })
+      ? { employeeId: from.id, workDate: from.date, action: 'set', startTime: b.startTime, endTime: b.endTime, note: null, group }
+      : { employeeId: from.id, workDate: from.date, action: 'off', note: null, group })
     const at = (n: string, d: string) => `${n} ${t(view?.weekdays[d] ?? '')} ${ddmm(d)}`
     message.info(swap
       ? t('Đã đổi ca (tạm): {a} ⇄ {b}', { a: at(src.name, from.date), b: at(dst.name, to.date) })
@@ -185,7 +188,8 @@ export function RosterPage() {
   const changes: DraftChange[] = [...drafts.entries()].map(([k, x]) => {
     const s = view?.saved.get(k)
     return { key: k, name: s?.employeeName ?? x.employeeId, date: x.workDate, weekday: view?.weekdays[x.workDate] ? t(view.weekdays[x.workDate]) : undefined,
-      from: dayLabel(t, s), to: x.action === 'set' ? `${x.startTime} - ${x.endTime}` : t('OFF (Chỉnh tay)') }
+      from: dayLabel(t, s), to: x.action === 'set' ? `${x.startTime} - ${x.endTime}` : t('OFF (Chỉnh tay)'),
+      reasonCode: x.reasonCode, note: x.note, group: x.group }
   }).sort((a, b) => a.date.localeCompare(b.date) || a.name.localeCompare(b.name))
 
   const check = (list: ShiftEditRequest[] = [...drafts.values()]) => {
@@ -201,13 +205,23 @@ export function RosterPage() {
     message.info(t('Đã xóa các thay đổi chưa lưu'))
   }
   // remove one change inside the confirm dialog: the rest is checked again (or the dialog closes when nothing is left)
-  const removeChange = (k: string) => {
+  const removeChange = (keys: string[]) => {
     const next = new Map(drafts)
-    next.delete(k)
+    for (const k of keys) next.delete(k)
     setDrafts(next)
     if (next.size) check([...next.values()])
     else setConfirm(null)
   }
+  // reason of one change, or of both days of a drag & drop (same group): does not change the rules, so no new check
+  const setReason = (k: string, reasonCode: string, note?: string | null) => setDrafts((prev) => {
+    const x = prev.get(k)
+    if (!x) return prev
+    const next = new Map(prev)
+    for (const [key, y] of prev) {
+      if (key === k || (x.group && y.group === x.group)) next.set(key, { ...y, reasonCode, note: note ?? y.note ?? null })
+    }
+    return next
+  })
   const save = () => {
     edits.mutate({ edits: [...drafts.values()], dryRun: false }, {
       onSuccess: (r) => {
@@ -226,7 +240,7 @@ export function RosterPage() {
     <main className="page page-wide">
       <div className="head">
         <div>
-          <div className="kicker">{t('Lịch làm việc')}{store ? ` · Store ${store}` : ''}{w ? ` · ${w.demandMethod === 'cpch' ? 'CPCH' : 'TCPH'}` : ''}{w?.demandMethod === 'cpch' ? ` · ${t(w.planPriority === 'target' ? 'Xếp theo target' : 'Xếp đảm bảo đủ người')}` : ''}</div>
+          <div className="kicker">{t('Lịch làm việc')}{store ? ` · Store ${store}` : ''}{w && w.demandMethod !== 'cpch' ? ' · TCPH' : ''}</div>
           <div className="rb-weeknav">
             <Button type="text" icon={<LeftOutlined />} onClick={() => go(-7)} disabled={!week} aria-label={t('Tuần trước')} />
             <div className="rb-weeknav-label">
@@ -244,16 +258,6 @@ export function RosterPage() {
               <Button icon={<SyncOutlined />} onClick={openUpdate}>{t('Cập nhật lịch')}</Button>
             </Tooltip>
           )}
-          <Dropdown disabled={!view || !w || w.status !== 'Nháp'} trigger={['click']} menu={{
-            onClick: ({ key }) => setReport(key as ReportKey),
-            items: [
-              { key: 'payroll', label: t('Báo cáo lịch làm việc theo kỳ lương') },
-              { key: 'budget', label: t('Báo cáo đánh giá ngân sách') },
-              { key: 'trend', label: t('Báo cáo xu hướng chung') },
-            ],
-          }}>
-            <Button icon={<BarChartOutlined />}>{t('Báo cáo')} <DownOutlined /></Button>
-          </Dropdown>
           </>
         } />
       </div>
@@ -275,6 +279,13 @@ export function RosterPage() {
                 <Link to="/approvals">{t('Xem ở trang Phê duyệt')}</Link></>} />
           )}
           <div className={`rb-banner ${w.isStale ? 'warn' : 'plain'}`}>
+            {preview && (
+              <span className="rb-preview">
+                <InfoCircleOutlined />
+                <b>{t('Chưa có lịch')}</b>
+                <span>{t('forecast, số người cần, target và nhân viên đã có sẵn, bấm "Tạo lịch" để xếp ca')}</span>
+              </span>
+            )}
             {w.isStale && <WarningOutlined />}
             {w.isStale && <span>{t('Lịch cũ, cần cập nhật: lịch không còn khớp lịch bận / đi hỗ trợ / nhân viên.')}</span>}
             {w.isStale && !!w.staleReasons?.length && (
@@ -291,7 +302,7 @@ export function RosterPage() {
               <span className="rb-chip sh-pm mini">{t('Ca tối (từ 14h)')}</span>
               <span className="rb-chip sh-away mini">{t('Đi hỗ trợ')}</span>
               <Tooltip title={t('Thiếu nhân viên mức 3 ở quầy bắt buộc (bảng kỹ năng)')}><span><i className="rb-gap static" />{t('Thiếu kỹ năng')}</span></Tooltip>
-              {canEditShift && !w.isStale && (
+              {canEditShift && !preview && !w.isStale && (
                 <Tooltip title={t('Kéo block ca sang ô trống / OFF để chuyển ca, sang ô có ca để đổi ca cho nhau. Thay đổi được lưu tạm, bấm Xác nhận để kiểm tra và lưu.')}>
                   <span className="rb-dnd-hint">⇄ {t('Kéo thả để đổi ca')}</span>
                 </Tooltip>
@@ -324,7 +335,7 @@ export function RosterPage() {
             <BoardTable store={store!} week={w} dates={view.dates} weekdays={view.weekdays} daySummary={view.daySummary}
               board={view.boardDays} hourly={ov.data.hourly} rows={view.rows} periodStart={board.data?.periodStart}
               periodEnd={board.data?.periodEnd} prevWeek={board.data?.prevWeek} today={today} onOpenForecast={() => setFcOpen(true)}
-              onEmployeeClick={(r) => setDrawerId(r.id)} onCellClick={(r, d) => setEditTarget({ id: r.id, date: d })}
+              onEmployeeClick={(r) => setDrawerId(r.id)} onCellClick={(r, d) => { if (!preview) setEditTarget({ id: r.id, date: d }) }}
               canDrag={canDrag} onShiftDrop={moveShift}
               onDayClick={setTlDay} selectedDay={tlDay} />
           </div>
@@ -357,12 +368,9 @@ export function RosterPage() {
             presets={view.presets} canEdit={canEditShift && !w.isStale} stale={canEditShift && !!w.isStale} onDraft={putDraft}
             onDiscard={() => editTarget && dropDraft(editTarget.id, editTarget.date)}
             hasDraft={!!editTarget && drafts.has(draftKey(editTarget.id, editTarget.date))}
+            reasons={reasons} draft={editTarget ? drafts.get(draftKey(editTarget.id, editTarget.date)) : undefined}
             lockedReason={editTarget && editTarget.date < today
               ? t('Không sửa ca của ngày đã qua. Chỉ sửa từ hôm nay ({d}) trở đi.', { d: ddmm(today) }) : null} />
-
-          {report && (
-            <ReportsModal open tab={report} onTab={setReport} onClose={() => setReport(null)} store={store!} ov={ov.data} />
-          )}
 
           <UpdateScheduleModal open={updateOpen} onClose={() => setUpdateOpen(false)} weekdays={view.weekdays} stale={!!w.isStale}
             checking={updater.isPending && !updater.data} saving={updater.isPending && !!updater.data}
@@ -373,7 +381,7 @@ export function RosterPage() {
 
           <ConfirmEditsModal open={!!confirm} onClose={() => setConfirm(null)} checking={!!confirm && !confirm.result && !confirm.error}
             saving={edits.isPending && !!confirm?.result} result={confirm?.result ?? null} error={confirm?.error} changes={changes}
-            onSave={save} onRemove={removeChange} onClear={clearDrafts}
+            onSave={save} onRemove={removeChange} onClear={clearDrafts} reasons={reasons} onReason={setReason}
             needsApproval={!isEditApprover && needsApproval(confirm?.result ?? null)} />
         </>
       )}

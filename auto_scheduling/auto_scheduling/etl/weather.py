@@ -156,7 +156,12 @@ def parse_daily(payload: dict, city: str, lat: float, lon: float, source: str) -
     return out
 
 
-def fetch_json(url: str, retries: int = 3, timeout: float = 30.0) -> dict:
+# the Monday task runs right after logon / wake: the network (VPN, Wi-Fi) may need a few minutes, so wait up to ~5 min
+# (weather 14-Dec-2026 failed with WinError 10060 after 3 quick tries)
+RETRY_WAIT_S = (5, 15, 30, 60, 90, 120)
+
+
+def fetch_json(url: str, retries: int = len(RETRY_WAIT_S) + 1, timeout: float = 30.0, sleep=time.sleep) -> dict:
     last: Exception | None = None
     for i in range(retries):
         try:
@@ -165,7 +170,8 @@ def fetch_json(url: str, retries: int = 3, timeout: float = 30.0) -> dict:
                 return json.loads(r.read().decode("utf-8"))
         except Exception as e:  # network / HTTP error: retry with backoff
             last = e
-            time.sleep(1.5 * (i + 1))
+            if i < retries - 1:
+                sleep(RETRY_WAIT_S[min(i, len(RETRY_WAIT_S) - 1)])
     raise RuntimeError(f"Open-Meteo không phản hồi: {last}")
 
 

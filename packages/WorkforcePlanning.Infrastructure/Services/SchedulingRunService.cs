@@ -240,7 +240,8 @@ public class SchedulingRunService : ISchedulingRunService
                 action = e.Action,
                 startTime = e.StartTime,
                 endTime = e.EndTime,
-                note = e.Note
+                note = e.Note,
+                reasonCode = e.ReasonCode
             })
         }, cancellationToken);
     }

@@ -2,7 +2,7 @@
 from auto_scheduling.issues import IssueLog
 from auto_scheduling.optimizer.greedy import optimise
 from auto_scheduling.optimizer.preflight import build_templates
-from auto_scheduling.validation.skills import STATIONS, assign, evaluate_skills, required_stations
+from auto_scheduling.validation.skills import MOD, STATIONS, assign, evaluate_skills, required_stations
 from test_optimizer import make_swi, team_a
 
 ALL3 = {s: 3 for s in STATIONS}
@@ -13,7 +13,7 @@ def test_combos_by_headcount_skill_picks_the_person():
     Seven people still cover the six stations and nobody gets a seventh. No extra headcount."""
     from auto_scheduling.validation.skills import assign_people, combos_for
 
-    assert combos_for(0) == () and combos_for(1) == ()
+    assert combos_for(0) == () and combos_for(1) == (("CASHIER",),)       # 1 FT / PT + the MOD manager [18-Dec-2026]
     assert combos_for(2) == (("CASHIER", "BREAD"), ("TEA_COFFEE", "TOPPING", "PRESENTER", "LOBBY"))
     assert combos_for(3) == (("CASHIER", "BREAD"), ("TEA_COFFEE", "TOPPING"), ("PRESENTER", "LOBBY"))
     assert combos_for(4) == (("CASHIER",), ("TOPPING",), ("BREAD", "TEA_COFFEE"), ("PRESENTER", "LOBBY"))
@@ -37,14 +37,15 @@ def test_combos_by_headcount_skill_picks_the_person():
     assert placed["CASHIER"][1] == placed["BREAD"][1] == 1
     assert placed["CASHIER"][0] == 3
     assert placed["TOPPING"][1] != 1
-    assert all(v is None for v in assign_people([dict(ALL3)], 1).values())
+    one = assign_people([dict(ALL3)], 1)
+    assert one["CASHIER"] == (3, 0) and all(v is None for s, v in one.items() if s != "CASHIER")
     placed = assign_people([dict(ALL3) for _ in range(7)], 7)
     who = {p[1] for p in placed.values() if p}
     assert len(who) == 6 and all(placed[s] for s in STATIONS)
 
 
 def test_required_stations_by_headcount():
-    assert required_stations(1) == ()
+    assert required_stations(0) == () and required_stations(1) == ("CASHIER",)
     assert set(required_stations(2)) == set(STATIONS)
     assert required_stations(2)[:2] == ("CASHIER", "BREAD")
     assert set(required_stations(5)) == set(STATIONS)
@@ -59,8 +60,8 @@ def test_assign_prefers_level3_in_priority_order():
     # one strong person, Cashier wins over Topping
     placed = assign([{"CASHIER": 3, "TOPPING": 3}, {"CASHIER": 1, "TOPPING": 1}], 2)
     assert placed["CASHIER"] == 3 and placed["TOPPING"] == 1
-    # one person: no combo, so no station
-    assert assign([{}], 1)["CASHIER"] is None
+    # one FT / PT person (next to the MOD manager): Cashier
+    assert assign([{}], 1)["CASHIER"] == 1 and assign([{}], 1)["TOPPING"] is None
 
 
 def _roster(cfg):
@@ -123,21 +124,25 @@ def test_evaluate_skills_assigns_one_station_without_adding_people(cfg):
     for (eid, d), slots in res.assignments.items():
         for minute, station in slots.items():
             parts = station.split(",")
-            assert parts and all(p in STATIONS for p in parts) and eid in present[(d, minute)]
+            assert eid in present[(d, minute)]
+            # managers stand at MOD only, FT / PT at the six stations only [DECISION 18-Dec-2026]
+            assert parts == [MOD] if r.emps[eid].counts_as_mod else (parts and all(p in STATIONS for p in parts))
             by_slot[(d, minute)].append((eid, station))
         # one combo for the whole shift
         assert len(set(slots.values())) == 1
         plan = res.station_plan(eid, d)
-        assert plan and ";" not in plan and all(p in STATIONS for p in plan.split(","))
+        assert plan and ";" not in plan and all(p in STATIONS or p == MOD for p in plan.split(","))
     assert by_slot
+    mods = {e for e, emp in r.emps.items() if emp.counts_as_mod}
     for key, rows in by_slot.items():
-        on_floor = present[key]
+        on_floor = present[key] - mods
         n = len(on_floor)
+        rows = [x for x in rows if x[0] not in mods]
         owners = [e for e, _ in rows]
         codes = [p for _, station in rows for p in station.split(",")]
         assert len(owners) == len(set(owners))
         assert len(owners) <= n
-        if n < 2:
+        if n < 1:
             assert rows == []
         else:
             assert len(owners) <= min(6, n)
@@ -314,7 +319,8 @@ def test_station_per_shift_arrival_order_and_priority():
     prof = {k: dict(ALL3) for k in ("E1", "E2", "E3", "E4")}
     out = assign_station_per_shift(shifts, prof)
     assert set(out[(e, d)] for e in ("E1", "E2", "E3")) == set(SHIFT_PRIORITY[:3])        # opening team: no Lobby
-    assert out[("E4", d)] == "BREAD" or out[("E4", d)] in SHIFT_PRIORITY[3:]            # a later arrival takes a free station
+    # a later arrival alone on the floor after 15:00 (next to the MOD) must hold Cashier [18-Dec-2026]
+    assert out[("E4", d)] == "CASHIER"
     # the strongest Cashier takes Cashier among people starting together
     prof2 = {"E1": {"CASHIER": 1}, "E2": {"CASHIER": 3}, "E3": {"CASHIER": 1}}
     out2 = assign_station_per_shift({k: slots(420, 900) for k in (("E1", d), ("E2", d), ("E3", d))}, prof2)
@@ -393,3 +399,17 @@ def test_station_cashier_and_barista_never_left_unheld_when_a_shift_can_take_it(
             held = {out[(k, d)] for k in here}
             assert "CASHIER" in held, m
             assert held & {"TEA_COFFEE", "TOPPING"}, m
+
+
+def test_station_plans_for_shifts_manager_is_mod():
+    """[DECISION 18-Dec-2026] A manager gets MOD for the whole shift; the FT / PT next to them take the six stations."""
+    from datetime import date
+
+    from auto_scheduling.validation.skills import SHIFT_PRIORITY, station_plans_for_shifts
+
+    d = date(2026, 12, 14)
+    shifts = [("M1", d, 420, 900), ("E1", d, 420, 900), ("E2", d, 420, 900)]
+    ids = {"M1", "E1", "E2"}
+    plans = station_plans_for_shifts(shifts, {i: dict(ALL3) for i in ids}, ids, 7 * 60, 22 * 60, mod_ids={"M1"})
+    assert plans[("M1", d)] == MOD
+    assert {plans[("E1", d)], plans[("E2", d)]} == set(SHIFT_PRIORITY[:2])

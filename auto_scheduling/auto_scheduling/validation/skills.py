@@ -2,10 +2,12 @@
 Since 03-Dec-2026 the optimizer also uses the same rules while scheduling (optimizer.skill: step 4 + objective term);
 this module stays the final check.
 
-Six stations. For every operating 30-min slot, n = people on the floor (managers / MOD included).
+Six stations + MOD [DECISION 18-Dec-2026, Thanh]: managers (counts_as_mod) stand at the MOD station only, for their whole shift;
+the six stations below go to FT / PT staff only. For every operating 30-min slot, n = FT / PT people on the floor (managers
+excluded). Managers still count in the required headcount (the slot needs n_required = MOD + n_required - 1 on the floor).
 Stations are combined: one person covers a whole combo. Skill only chooses who covers which combo
 (level 3 > 2 > 1, unassessed = 1). A combo is never split so someone can take a single station.
-* n < 2: no station (one person cannot cover a combo);
+* n = 0: no station; n = 1: Cashier (the MOD manager is the other one on the floor);
 * n = 2: (Cashier, Bread) and (Tea/Coffee, Topping, Presenter, Lobby);
 * n = 3: (Cashier, Bread), (Tea/Coffee, Topping), (Presenter, Lobby);
 * n = 4: Cashier, Topping, (Bread, Tea/Coffee), (Presenter, Lobby);
@@ -29,14 +31,16 @@ from ..issues import IssueLog
 from ..timeutil import DAY_MINUTES, WEEKDAYS, slot_ranges
 
 # codes stay as stored; combo order below is the order shown on the shift bar
+MOD = "MOD"                                  # station of managers only [DECISION 18-Dec-2026]
 STATIONS = ("CASHIER", "TOPPING", "PRESENTER", "TEA_COFFEE", "BREAD", "LOBBY")
 STATION_VI = {"CASHIER": "Cashier", "TOPPING": "Topping", "PRESENTER": "Presenter", "TEA_COFFEE": "Tea/Coffee Prep",
-              "BREAD": "Bread prep", "LOBBY": "Lobby"}
+              "BREAD": "Bread prep", "LOBBY": "Lobby", MOD: "MOD"}
 FULL_TEAM = 6
 TARGET_LEVEL = 3
 _PRIORITY_W = {s: len(STATIONS) - i for i, s in enumerate(STATIONS)}   # 6, 5, 4, 3, 2, 1
 # headcount -> combos. Each tuple is one person's stations. n < 2 has none. n >= 6 is one station each.
 _COMBOS: dict[int, tuple[tuple[str, ...], ...]] = {
+    1: (("CASHIER",),),
     2: (("CASHIER", "BREAD"), ("TEA_COFFEE", "TOPPING", "PRESENTER", "LOBBY")),
     3: (("CASHIER", "BREAD"), ("TEA_COFFEE", "TOPPING"), ("PRESENTER", "LOBBY")),
     4: (("CASHIER",), ("TOPPING",), ("BREAD", "TEA_COFFEE"), ("PRESENTER", "LOBBY")),
@@ -46,7 +50,7 @@ _SINGLES: tuple[tuple[str, ...], ...] = tuple((s,) for s in ("CASHIER", "TOPPING
 
 
 def combos_for(n: int) -> tuple[tuple[str, ...], ...]:
-    """Fixed station groups for n people on the floor. Empty when n < 2. Six singletons when n >= 6."""
+    """Fixed station groups for n FT / PT people on the floor. Empty when n < 1, Cashier alone for 1. Six singletons when n >= 6."""
     if n >= FULL_TEAM:
         return _SINGLES
     return _COMBOS.get(n, ())
@@ -116,8 +120,9 @@ EXTRA_ORDER = ("TEA_COFFEE", "TOPPING", "CASHIER", "PRESENTER", "BREAD", "LOBBY"
 
 
 def required_by_priority(n: int) -> tuple[str, ...]:
-    """Stations that must be held when n people are on the floor: the first min(n, 6) of SHIFT_PRIORITY. Empty when n < 2."""
-    return SHIFT_PRIORITY[: min(n, len(SHIFT_PRIORITY))] if n >= 2 else ()
+    """Stations that must be held when n FT / PT people are on the floor: the first min(n, 6) of SHIFT_PRIORITY
+    (n = 1 -> Cashier, the MOD manager is the other one). Empty when n < 1."""
+    return SHIFT_PRIORITY[: min(n, len(SHIFT_PRIORITY))] if n >= 1 else ()
 
 
 def assign_station_per_shift(shift_slots: dict, proficiency: dict[str, dict[str, int]], starts: dict | None = None) -> dict:
@@ -195,11 +200,13 @@ def assign_station_per_shift(shift_slots: dict, proficiency: dict[str, dict[str,
         once two people are on the floor (100 / 50); the other required stations (n people need the first min(n, 6) of
         SHIFT_PRIORITY) cost their priority weight."""
         n = n_on[m]
-        if n < 2:
+        if n < 1:
             return 0
         pen = 0
         if holders["CASHIER"][m] == 0:
             pen += 100
+        if n < 2:
+            return pen
         barista = holders["TEA_COFFEE"][m] > 0 or holders["TOPPING"][m] > 0
         if not barista:
             pen += 50
@@ -237,6 +244,14 @@ def assign_station_per_shift(shift_slots: dict, proficiency: dict[str, dict[str,
         if not moved:
             break
     return out
+
+
+def mod_split(people, mod_ids: set[str] | frozenset[str]):
+    """-> (FT / PT people, MOD managers) of a list of (employee_id, shift date) or employee ids."""
+    floor, mods = [], []
+    for k in people:
+        (mods if (k[0] if isinstance(k, tuple) else k) in mod_ids else floor).append(k)
+    return floor, mods
 
 
 def combo_codes(placed: dict[str, tuple[int, int] | None], n: int) -> dict[int, str]:
@@ -350,6 +365,7 @@ def evaluate_skills(roster, proficiency: dict[str, dict[str, int]] | None, issue
         issues.info("SKILL_NOT_ASSESSED", f"{len(unassessed)} nhân viên chưa có điểm Proficiency (tính level 1): {', '.join(unassessed)}")
 
     ops = roster.cal.operating_slots
+    mods = {eid for eid, e in emps.items() if e.counts_as_mod}                   # MOD station only (managers)
     present: dict[tuple[date, int], list[tuple[str, date]]] = defaultdict(list)     # -> (employee, shift date)
     for sh in roster.all_shifts():
         if sh.is_paid_leave:
@@ -359,27 +375,33 @@ def evaluate_skills(roster, proficiency: dict[str, dict[str, int]] | None, issue
 
     # one station per shift, arrival order (SHIFT_PRIORITY)
     shift_slots: dict[tuple[str, date], list[tuple[date, int]]] = defaultdict(list)
+    mod_keys: set[tuple[str, date]] = set()
     for (d, h), people in present.items():
         if d in roster.open_dates and h in ops:
             for key in people:
-                shift_slots[key].append((d, h))
+                if key[0] in mods:
+                    mod_keys.add(key)
+                else:
+                    shift_slots[key].append((d, h))
     starts = {(sh.employee_id, sh.date): sh.start_min for sh in roster.all_shifts() if not sh.is_paid_leave}
     fixed = assign_station_per_shift(shift_slots, proficiency, starts)
+    fixed.update({k: MOD for k in mod_keys})
 
     ok = total = 0
     gaps: dict[tuple[date, str], dict[int, int]] = defaultdict(dict)       # (date, station) -> {slot: level}
     who: dict[tuple[date, str], set[str]] = defaultdict(set)              # (date, station) -> employees placed there
     for d in roster.open_dates:
         for h in ops:
-            people = sorted(present.get((d, h), []), key=lambda k: k[0])
+            everyone = sorted(present.get((d, h), []), key=lambda k: k[0])
+            for eid, sd in everyone:
+                code = fixed.get((eid, sd))
+                if code:
+                    res.assignments.setdefault((eid, sd), {})[h + (d - sd).days * 1440] = code
+            people, _ = mod_split(everyone, mods)
             req = required_by_priority(len(people))
             if not req:
                 res.notes[(d, h)] = None
                 continue
-            for eid, sd in people:
-                code = fixed.get((eid, sd))
-                if code:
-                    res.assignments.setdefault((eid, sd), {})[h + (d - sd).days * 1440] = code
             miss = []
             for s in req:
                 holders = [(proficiency.get(k[0], {}).get(s, 1), k) for k in people if fixed.get(k) == s]
@@ -421,10 +443,12 @@ def station_plans_for_shifts(
     opening_min: int,
     closing_min: int,
     closed_weekdays: set[int] | None = None,
+    mod_ids: set[str] | None = None,
 ) -> dict[tuple[str, date], str]:
     """StationPlan for people already on a saved roster: one station for the whole shift (assign_station_per_shift).
     Does not add headcount and does not change shift times. No proficiency chart for the store's own staff -> {}.
-    closed_weekdays uses date.weekday() (0 = Monday). A closing at or before opening is a 24h day."""
+    closed_weekdays uses date.weekday() (0 = Monday). A closing at or before opening is a 24h day.
+    mod_ids: managers -> MOD for their whole shift; the six stations go to the others (a slot needs one of them)."""
 
     class _Own:
         def __init__(self, employee_id: str) -> None:
@@ -455,10 +479,16 @@ def station_plans_for_shifts(
                 continue
             present[(cal, mod)].append((eid, sd))
 
+    mods = mod_ids or set()
     shift_slots: dict[tuple[str, date], list[tuple[date, int]]] = defaultdict(list)
+    mod_keys: set[tuple[str, date]] = set()
     for (d, h), raw in present.items():
+        floor, managers = mod_split(raw, mods)
+        mod_keys.update(managers)
         if len(raw) >= 2:
-            for key in raw:
+            for key in floor:
                 shift_slots[key].append((d, h))
     starts = {(eid, sd): int(start) for eid, sd, start, _ in shifts}
-    return assign_station_per_shift(shift_slots, proficiency, starts)
+    out = assign_station_per_shift(shift_slots, proficiency, starts)
+    out.update({k: MOD for k in mod_keys})
+    return out

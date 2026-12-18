@@ -25,7 +25,7 @@ const STATION_CODE: Record<(typeof STATIONS)[number]['key'], string> = {
   lobby: 'LOBBY',
   presenter: 'PRESENTER',
 }
-const STATION_LABEL: Record<string, string> = Object.fromEntries(STATIONS.map((s) => [STATION_CODE[s.key], s.label]))
+const STATION_LABEL: Record<string, string> = { ...Object.fromEntries(STATIONS.map((s) => [STATION_CODE[s.key], s.label])), MOD: 'MOD' }
 
 type ChannelHour = { tcIn: number | null; tcDel: number | null; cupsIn: number | null; cupsDel: number | null }
 

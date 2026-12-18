@@ -14,7 +14,10 @@ import type {
   ScheduleWeek,
   ShiftEditBatchResult,
   ShiftEditRequest,
+  EditReason,
+  PilotReport,
   StoreItem,
+  StoreReport,
   WeekTrend,
   WorkingTimeReport,
 } from './client'
@@ -148,6 +151,27 @@ export function useEditShifts(store: string | null, week: string | null) {
   })
 }
 
+/** "Báo cáo pilot" (Quản trị hệ thống, Administrator only). */
+export function usePilotReport(stores: string[], from: string, to: string) {
+  const v = useDataVersion()
+  return useQuery({
+    queryKey: ['sched', 'pilot', { stores, from, to }, v],
+    queryFn: () => getJson<Envelope<PilotReport>>('/pilot', { stores: stores.join(','), from, to }),
+    select: (r) => r.data,
+    enabled: stores.length > 0 && !!from && !!to && from <= to,
+    placeholderData: keepPreviousData,
+  })
+}
+
+/** Reasons a manual shift edit can carry (sched.edit_reason). */
+export function useEditReasons() {
+  return useQuery({
+    queryKey: ['sched', 'edit-reasons'],
+    queryFn: () => getJson<EditReason[]>('/edit-reasons'),
+    staleTime: 60 * 60_000,
+  })
+}
+
 /** "Cập nhật lịch": keep the stored roster, re-plan only the days changed busy / secondment data break (dryRun = preview). */
 export function useUpdateSchedule(store: string | null, week: string | null) {
   const qc = useQueryClient()
@@ -178,6 +202,18 @@ export function useAreaReport(week: string | null, om: string | null, am: string
     queryFn: () => getJson<Envelope<AreaReport>>('/area', { week, om, am }),
     select: (r) => r.data,
     enabled: !!week,
+    placeholderData: keepPreviousData,
+  })
+}
+
+/** Trang "Báo cáo": daily forecast / actual / hours of a store (payroll year start -> end of W+2). */
+export function useStoreReport(store: string | null, week: string | null) {
+  const v = useDataVersion()
+  return useQuery({
+    queryKey: ['sched', 'store-report', { store, week }, v],
+    queryFn: () => getJson<Envelope<StoreReport>>(`/report/${store}/${week}`),
+    select: (r) => r.data,
+    enabled: !!store && !!week,
     placeholderData: keepPreviousData,
   })
 }

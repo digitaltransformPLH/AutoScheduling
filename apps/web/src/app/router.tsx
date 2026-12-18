@@ -17,6 +17,8 @@ import { StoreConfigPage } from '../features/store-config/StoreConfigPage'
 import { SchedulingShell } from '../features/scheduling/SchedulingShell'
 import { AreaPage } from '../features/scheduling/pages/AreaPage'
 import { BacktestPage } from '../features/backtest/BacktestPage'
+import { PilotPage } from '../features/scheduling/pages/PilotPage'
+import { ReportPage } from '../features/scheduling/pages/ReportPage'
 import { RosterPage } from '../features/scheduling/pages/RosterPage'
 import { RunsPage } from '../features/scheduling/pages/RunsPage'
 import { SettingsPage } from '../features/settings/SettingsPage'
@@ -30,7 +32,7 @@ function ToEmployees() {
   return <Navigate to={`/employees${search}`} replace />
 }
 
-/** Old "Tổng quan" URL (/scheduling?store=&week=): merged into Lịch làm việc (button Báo cáo), keep store / week. */
+/** Old "Tổng quan" URL (/scheduling?store=&week=): merged into Lịch làm việc (reports: page Báo cáo), keep store / week. */
 function ToRoster() {
   const { search } = useLocation()
   return <Navigate to={`/scheduling/roster${search}`} replace />
@@ -143,6 +145,16 @@ export function AppRouter() {
               }
             />
             <Route
+              path="/pilot"
+              element={
+                <RequirePermission permission={PermissionCodes.BacktestView}>
+                  <SchedulingShell>
+                    <PilotPage />
+                  </SchedulingShell>
+                </RequirePermission>
+              }
+            />
+            <Route
               path="/backtest"
               element={
                 <RequirePermission permission={PermissionCodes.BacktestView}>
@@ -158,6 +170,16 @@ export function AppRouter() {
                 <RequireAnyPermission permissions={schedViewPerms}>
                   <SchedulingShell>
                     <RosterPage />
+                  </SchedulingShell>
+                </RequireAnyPermission>
+              }
+            />
+            <Route
+              path="/scheduling/report"
+              element={
+                <RequireAnyPermission permissions={schedViewPerms}>
+                  <SchedulingShell>
+                    <ReportPage />
                   </SchedulingShell>
                 </RequireAnyPermission>
               }

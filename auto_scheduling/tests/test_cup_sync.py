@@ -158,7 +158,11 @@ def _patch_db(monkeypatch, calls, raw_slot, raw_day=None, fail=False):
     def run_sql(client, wh, sql, params):
         if fail:
             raise RuntimeError("Databricks query failed: boom")
-        return raw_day if "calday IN" in sql else raw_slot
+        if "calday IN" in sql:
+            return raw_day
+        # the slot query runs one week at a time: return only the rows of that chunk, as Databricks does
+        day = pd.to_datetime(raw_slot["calday"]).dt.date.astype(str)
+        return raw_slot[(day >= params["d0"]) & (day <= params["d1"])]
     monkeypatch.setattr(cs, "run_sql", run_sql)
 
 
@@ -209,3 +213,30 @@ def test_ac15_cli_exit_4_on_unmapped_and_3_on_databricks_error(monkeypatch, caps
         raise RuntimeError("Databricks query failed")
     monkeypatch.setattr(cs, "sync_cup_per_tc", boom)
     assert cli.main(["sync-cup-per-tc", "--stores", "2019"]) == 3
+
+
+def test_date_chunks_cover_range_one_week_each():
+    from datetime import date
+
+    from auto_scheduling.cup_sync import date_chunks
+    got = date_chunks(date(2026, 10, 1), date(2026, 10, 16))
+    assert got == [(date(2026, 10, 1), date(2026, 10, 7)), (date(2026, 10, 8), date(2026, 10, 14)),
+                   (date(2026, 10, 15), date(2026, 10, 16))]
+    assert date_chunks(date(2026, 10, 2), date(2026, 10, 2)) == [(date(2026, 10, 2), date(2026, 10, 2))]
+
+
+def test_weather_fetch_retries_then_raises(monkeypatch):
+    import urllib.request
+
+    import pytest
+    from auto_scheduling.etl import weather
+    calls, waits = [], []
+
+    def boom(*a, **k):
+        calls.append(1)
+        raise OSError("timeout")
+    monkeypatch.setattr(urllib.request, "urlopen", boom)
+    with pytest.raises(RuntimeError):
+        weather.fetch_json("http://x", sleep=waits.append)
+    assert len(calls) == len(weather.RETRY_WAIT_S) + 1
+    assert waits == list(weather.RETRY_WAIT_S)

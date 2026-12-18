@@ -60,6 +60,8 @@ export type ScheduleWeek = {
   tcphMax?: number | null
   /** điều động của store-tuần đã đổi sau khi tạo lịch -> cần chạy lại */
   isStale?: boolean
+  /** no schedule yet: forecast / target / needed staff / employees only, roster days have an empty dayType */
+  isPreview?: boolean
   staleChangedAt?: string | null
   /** lý do "Lịch cũ": "Nguyễn A · Lịch bận 09/12: bận 07:00–12:00" (mới nhất trước) */
   staleReasons?: string[]
@@ -70,6 +72,9 @@ export type ScheduleWeek = {
   /** TC dự báo x giá trị bill bình quân */
   estRevenue?: number | null
   estLaborCostPct?: number | null
+  /** đơn giá COL (VND / giờ công, sched.labor_cost_rate.HourlyCost) áp dụng cho tuần; null = chưa có */
+  laborHourlyCost?: number | null
+  laborRateFrom?: string | null
   /** số ngày sửa ca tay (mất khi engine tạo lại lịch) */
   manualEdits?: number
   /** cpch hoặc tcph (null trên lịch cũ = TCPH) */
@@ -207,7 +212,14 @@ export type ShiftEditRequest = {
   startTime?: string | null
   endTime?: string | null
   note?: string | null
+  /** sched.edit_reason.Code: required before "Lưu xuống hệ thống" (pilot) */
+  reasonCode?: string | null
+  /** client only: the 2 days of one drag & drop (swap / move) share this id and get one reason */
+  group?: string | null
 }
+
+/** Reason a manual shift edit can carry; needsNote = a note is required too (Khác, Lịch xếp sai quy định). */
+export type EditReason = { code: string; label: string; needsNote: boolean }
 
 export type ShiftViolation = {
   /** Lỗi / Cảnh báo */
@@ -288,6 +300,8 @@ export type BoardDay = {
   actualTc?: number | null
   /** số ly thực tế của ngày */
   actualCups?: number | null
+  /** sales thực tế của ngày (VND, net sau giảm giá, gồm VAT) */
+  actualSales?: number | null
   /** WMO weather code (Open-Meteo) */
   weatherCode?: number | null
   tempMax?: number | null
@@ -324,6 +338,72 @@ export type BoardPromotion = {
   /** what the offer gives (buy / get, combo contents, price, time window) */
   detail?: string
 }
+
+/** Trang "Báo cáo": daily facts of one store, payroll year start (26/12) -> end of W+2 (GET /report/{store}/{week}). */
+export type StoreReportDay = {
+  date: string
+  forecastTc: number | null
+  forecastCups: number | null
+  forecastSales: number | null
+  actualTc: number | null
+  actualCups: number | null
+  actualSales: number | null
+  /** stored schedule: Regular hours (CPCH), all hours (Regular + Training + NSO), estimated cost */
+  scheduleRegularHours: number | null
+  scheduleHours: number | null
+  scheduleCost: number | null
+  /** chấm công: worked hours, labor cost */
+  attendanceHours: number | null
+  attendanceCost: number | null
+  /** SAP labor cost (641170*) of past months, spread over the days by hours (as FIN) */
+  sapCost: number | null
+}
+export type StoreReport = {
+  storeCode: string
+  storeName: string | null
+  weekStart: string
+  rangeStart: string
+  rangeEnd: string
+  cpchTarget: number | null
+  hourlyCost: number | null
+  avgTicket: number | null
+  days: StoreReportDay[]
+}
+
+/** "Báo cáo pilot": stores x weeks [from, to] (GET /pilot, Administrator only). */
+export type PilotReasonCount = { code: string; shifts: number; hoursDelta: number }
+export type PilotWeek = {
+  weekStart: string
+  hasSchedule: boolean
+  createdAt?: string | null
+  createdBy?: string | null
+  /** ca "Làm" của lịch đang lưu */
+  workShifts: number
+  /** NV-ngày SM sửa tay (set / off) / do "Cập nhật lịch" */
+  editedShifts: number
+  updatedShifts: number
+  /** giờ ca sau lần sửa cuối − trước lần sửa đầu */
+  editHoursDelta: number
+  editHoursAdded: number
+  editHoursRemoved: number
+  /** sửa trong / sau ngày làm */
+  sameDayEdits: number
+  reasons: PilotReasonCount[]
+  pendingRequests: number
+  requests: number
+}
+export type PilotStore = {
+  storeCode: string
+  storeName?: string | null
+  cpchTarget?: number | null
+  days: StoreReportDay[]
+  weeks: PilotWeek[]
+  /** COL % SAP 12 tháng trước pilot */
+  baselineColPct?: number | null
+  baselineFrom?: string | null
+  baselineTo?: string | null
+}
+export type PilotReport = { from: string; to: string; reasons: EditReason[]; stores: PilotStore[] }
 
 export type RosterBoard = {
   days: BoardDay[]
@@ -458,6 +538,8 @@ export type WorkingTimeRow = {
   employeeName?: string | null
   position?: string | null
   employmentType?: string | null
+  laborGroup?: string | null
+  homeStore?: string | null
   /** null = store chưa có lịch / chấm công trong kỳ */
   plan?: WorkingTimeCells | null
   actual?: WorkingTimeCells | null

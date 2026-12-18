@@ -245,6 +245,12 @@ public interface ISchedulingReadService
 
     Task<IReadOnlyList<ForecastWeekDto>> ListForecastWeeksAsync(CancellationToken cancellationToken = default);
 
+    /// <summary>"Báo cáo pilot": daily facts + manual edits of the stores for the weeks [from, to] (Mondays).</summary>
+    Task<PilotReportDto> GetPilotReportAsync(IReadOnlyList<string> storeCodes, DateOnly from, DateOnly to, CancellationToken cancellationToken = default);
+
+    /// <summary>Active reasons for a manual shift edit (sched.edit_reason), in display order.</summary>
+    Task<IReadOnlyList<EditReasonDto>> ListEditReasonsAsync(CancellationToken cancellationToken = default);
+
     Task<IReadOnlyList<ScheduleWeekDto>> ListSchedulesAsync(
         string? storeCode,
         IReadOnlySet<string> allowedStoreCodes,
@@ -294,6 +300,12 @@ public interface ISchedulingReadService
         CancellationToken cancellationToken = default);
 
     Task<SchedulingRunDto?> GetRunAsync(int runId, CancellationToken cancellationToken = default);
+
+    /// <summary>Trang "Báo cáo" of a store: daily forecast / actual / hours from the payroll year start to the end of W+2.</summary>
+    Task<StoreReportDto> GetStoreReportAsync(
+        string storeCode,
+        DateOnly weekStart,
+        CancellationToken cancellationToken = default);
 
     /// <summary>Roster tuần board extras: weather, day events, actual TC, proficiency, month hours, previous week.</summary>
     Task<RosterBoardDto> GetRosterBoardAsync(

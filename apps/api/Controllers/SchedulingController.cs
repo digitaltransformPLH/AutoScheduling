@@ -122,6 +122,8 @@ public class SchedulingController : ControllerBase
             throw new UnauthorizedAccessException("Missing Action.Publish.Schedule.");
         await EnsureStoreAsync(store, cancellationToken);
         var wk = ParseWeek(week);
+        if (!request.DryRun && await MissingReasonAsync(request.Edits, cancellationToken) is { } why)
+            return BadRequest(new { detail = why });
         // SM: edits that leave the week TCPH outside the band (and further from the target) wait for an AM / OM
         // (Báo cáo khu vực permission); inside the band they are saved as before. Approvers save directly.
         if (!request.DryRun && !await _currentUser.HasPermissionAsync(PermissionCodes.PlanningAnalysisView, cancellationToken))
@@ -143,6 +145,44 @@ public class SchedulingController : ControllerBase
         }
         var result = await _runs.EditShiftsAsync(store, wk, request, _currentUser.Email, cancellationToken);
         return result.Ok ? Ok(result) : Conflict(new { detail = result.Message });
+    }
+
+    /// <summary>Trang "Báo cáo pilot" (Quản trị hệ thống, Administrator only = Action.Backtest.View): stores=2189,2030 (only the user's stores are kept), from / to = Mondays
+    /// (at most 26 weeks): forecast vs actual, hours, COL and the manual edits with their reasons.</summary>
+    [HttpGet("pilot")]
+    public async Task<ActionResult<SchedulingEnvelope<PilotReportDto>>> Pilot(
+        [FromQuery] string stores,
+        [FromQuery] string from,
+        [FromQuery] string to,
+        CancellationToken cancellationToken)
+    {
+        await _currentUser.EnsurePermissionAsync(PermissionCodes.BacktestView, cancellationToken);
+        var a = ParseWeek(from);
+        var b = ParseWeek(to);
+        if (b < a || b.DayNumber - a.DayNumber > 26 * 7)
+            throw new BadHttpRequestException("to must be on / after from, at most 26 weeks");
+        var (allowed, allStores) = await GetStoreScopeAsync(cancellationToken);
+        var list = (stores ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Where(s => allStores || allowed.Contains(s)).Distinct(StringComparer.OrdinalIgnoreCase).Take(30).ToList();
+        var data = await _read.GetPilotReportAsync(list, a, b, cancellationToken);
+        return Ok(await EnvelopeAsync(data, cancellationToken));
+    }
+
+    /// <summary>Reasons a manual shift edit can carry (pilot: every edit needs one).</summary>
+    [HttpGet("edit-reasons")]
+    public async Task<ActionResult<IReadOnlyList<EditReasonDto>>> EditReasons(CancellationToken cancellationToken) =>
+        Ok(await _read.ListEditReasonsAsync(cancellationToken));
+
+    /// <summary>Every edit of a user save needs an active reason, plus a note when the reason asks for one (NeedsNote).
+    /// Returns the Vietnamese message to show, or null. Approval re-runs skip this (requests made before the reasons existed).</summary>
+    private async Task<string?> MissingReasonAsync(IReadOnlyList<ShiftEditRequest> edits, CancellationToken ct)
+    {
+        var reasons = (await _read.ListEditReasonsAsync(ct)).ToDictionary(r => r.Code, StringComparer.OrdinalIgnoreCase);
+        var noReason = edits.Count(e => string.IsNullOrWhiteSpace(e.ReasonCode) || !reasons.ContainsKey(e.ReasonCode.Trim()));
+        if (noReason > 0)
+            return $"Chọn lý do sửa cho {noReason} ca trước khi lưu";
+        var noNote = edits.Count(e => reasons[e.ReasonCode!.Trim()].NeedsNote && string.IsNullOrWhiteSpace(e.Note));
+        return noNote > 0 ? $"Ghi chú lý do cho {noNote} ca (lý do đã chọn cần ghi rõ)" : null;
     }
 
     /// <summary>"Cập nhật lịch" after busy / leave / secondment / employee changes: keeps the stored roster (manual edits and
@@ -262,6 +302,19 @@ public class SchedulingController : ControllerBase
         {
             return NotFound(new { detail = ex.Message });
         }
+    }
+
+    /// <summary>Trang "Báo cáo" of a store: daily forecast / actual / hours, payroll year start -> end of W+2.</summary>
+    [HttpGet("report/{store}/{week}")]
+    public async Task<ActionResult<SchedulingEnvelope<StoreReportDto>>> StoreReport(
+        string store,
+        string week,
+        CancellationToken cancellationToken)
+    {
+        await EnsureScheduleViewAsync(cancellationToken);
+        await EnsureStoreAsync(store, cancellationToken);
+        var data = await _read.GetStoreReportAsync(store, ParseWeek(week), cancellationToken);
+        return Ok(await EnvelopeAsync(data, cancellationToken));
     }
 
     [HttpGet("schedules/{store}/{week}/file2")]

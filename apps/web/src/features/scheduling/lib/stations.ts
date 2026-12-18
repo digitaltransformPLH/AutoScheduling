@@ -2,8 +2,14 @@
 // ONE station for the whole shift, filled by arrival order: people who start earlier take the higher priority station
 // (Cashier > Tea/Coffee Prep > Topping > Presenter > Bread prep > Lobby). Skill only decides who among people starting together.
 // A slot with fewer than 2 people gives no station. No chart -> no station. Ties keep the employee id order.
+// [DECISION 18-Dec-2026] Managers (not Training) stand at MOD for the whole shift; the six stations go to FT / PT only,
+// and one FT / PT next to the MOD holds Cashier (validation.skills.station_plans_for_shifts with mod_ids).
 import type { BoardEmployee, RosterDay } from '../api/client'
-import { toMin } from './format'
+import { isManagerPos, toMin } from './format'
+
+export const MOD = 'MOD'
+/** Python Employee.counts_as_mod: manager position, labor group not Training. */
+export const countsAsMod = (r: { position: string; laborGroup: string }) => isManagerPos(r.position) && !/^Training$/i.test(r.laborGroup)
 
 const PRIORITY = ['CASHIER', 'TEA_COFFEE', 'TOPPING', 'PRESENTER', 'BREAD', 'LOBBY'] as const
 const EXTRA_ORDER = ['TEA_COFFEE', 'TOPPING', 'CASHIER', 'PRESENTER', 'BREAD', 'LOBBY'] as const
@@ -103,9 +109,10 @@ function assignStationPerShift(
   // min(n, 6) of PRIORITY cost their weight. With two people a Topping holder is as good as Tea/Coffee.
   const unheld = (m: string) => {
     const n = nOn.get(m) ?? 0
-    if (n < 2) return 0
+    if (n < 1) return 0
     let pen = 0
     if (!held('CASHIER', m)) pen += 100
+    if (n < 2) return pen
     const barista = held('TEA_COFFEE', m) || held('TOPPING', m)
     if (!barista) pen += 50
     for (const st of PRIORITY.slice(1, Math.min(n, PRIORITY.length))) {
@@ -192,14 +199,21 @@ export function shiftStationPlans(
       present.set(key, list)
     }
   }
+  const mods = new Set(roster.filter((r) => r.dayType === 'Làm' && countsAsMod(r)).map((r) => `${r.employeeId}|${r.workDate}`))
   const shiftSlots = new Map<string, string[]>()
+  const modKeys = new Set<string>()
   for (const [slot, people] of present) {
     if (people.length < 2) continue
-    for (const k of people) shiftSlots.set(k, [...(shiftSlots.get(k) ?? []), slot])
+    for (const k of people) {
+      if (mods.has(k)) modKeys.add(k)
+      else shiftSlots.set(k, [...(shiftSlots.get(k) ?? []), slot])
+    }
   }
   const starts = new Map<string, number>()
   for (const r of roster) {
     if (r.dayType === 'Làm' && r.startTime) starts.set(`${r.employeeId}|${r.workDate}`, toMin(r.startTime))
   }
-  return assignStationPerShift(shiftSlots, levels, starts)
+  const out = assignStationPerShift(shiftSlots, levels, starts)
+  for (const k of modKeys) out.set(k, MOD)
+  return out
 }

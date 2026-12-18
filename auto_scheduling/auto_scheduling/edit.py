@@ -359,6 +359,7 @@ class ShiftEdit:
     start: str | None = None
     end: str | None = None
     note: str | None = None
+    reason: str | None = None       # sched.edit_reason.Code (required by the API on a user save; NULL in old approval requests)
 
 
 def refuse_past_days(edits: list[ShiftEdit], today: date) -> None:
@@ -488,12 +489,13 @@ def apply_edits(store: str, week: date, edits: list[ShiftEdit], user: str = "sys
             conn.execute(upd, {"by": v.edited_by, "at": v.edited_at, "off": OFF_MANUAL, "note": v.note, "s": store, "w": week,
                                "e": eid, "d": d})
         log = text("INSERT INTO sched.schedule_edit_log (StoreCode, WeekStart, WorkDate, EmployeeId, EmployeeName, Action, "
-                   "OldValue, NewValue, Note, EditedBy, EditedAt) VALUES (:s, :w, :d, :e, :n, :a, :o, :nv, :note, :by, :at)")
+                   "OldValue, NewValue, Note, EditedBy, EditedAt, ReasonCode) VALUES (:s, :w, :d, :e, :n, :a, :o, :nv, :note, :by, :at, :rc)")
         for (eid, d), x in last.items():
             note = (x.note or "").strip()[:200] or None
             conn.execute(upd, {"by": user, "at": now, "off": OFF_MANUAL, "note": note, "s": store, "w": week, "e": eid, "d": d})
             conn.execute(log, {"s": store, "w": week, "d": d, "e": eid, "n": r.emps[eid].name, "a": x.action,
-                               "o": _label(stored.get((eid, d)))[:100], "nv": labels[(eid, d)][:100], "note": note, "by": user, "at": now})
+                               "o": _label(stored.get((eid, d)))[:100], "nv": labels[(eid, d)][:100], "note": note, "by": user, "at": now,
+                               "rc": (x.reason or "").strip()[:30] or None})
 
     write_payload(engine, payload, built_by=user, after=after_write)
     out["saved"] = True

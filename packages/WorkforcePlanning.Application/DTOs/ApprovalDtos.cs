@@ -60,6 +60,8 @@ public class ScheduleEditRequestItemDto
     public string OldValue { get; set; } = string.Empty;
     public string NewValue { get; set; } = string.Empty;
     public string? Note { get; set; }
+    /// <summary>Reason the SM gave for the edit (label of sched.edit_reason), null for requests made before 0037.</summary>
+    public string? ReasonLabel { get; set; }
 }
 
 /// <summary>Current chain demand method plus the latest changes.</summary>

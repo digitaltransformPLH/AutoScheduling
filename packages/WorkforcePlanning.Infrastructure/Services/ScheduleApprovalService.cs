@@ -170,6 +170,9 @@ public class ScheduleApprovalService : IScheduleApprovalService
     private static async Task<List<ScheduleEditRequestDto>> MapAsync(SqlConnection conn, List<dynamic> rows, CancellationToken ct)
     {
         var list = new List<ScheduleEditRequestDto>();
+        var reasons = (await conn.QueryAsync<(string Code, string Label)>(new CommandDefinition(
+                "SELECT Code, Label FROM sched.edit_reason", cancellationToken: ct)))
+            .ToDictionary(x => x.Code, x => x.Label, StringComparer.OrdinalIgnoreCase);
         foreach (var r in rows)
         {
             var edits = JsonSerializer.Deserialize<List<ShiftEditRequest>>((string)r.EditsJson, Json) ?? [];
@@ -220,7 +223,8 @@ public class ScheduleApprovalService : IScheduleApprovalService
                     OldValue = DateTime.TryParseExact(e.WorkDate, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var wd)
                         ? stored.GetValueOrDefault((e.EmployeeId, wd.Date), "—") : "—",
                     NewValue = string.Equals(e.Action, "set", StringComparison.OrdinalIgnoreCase) ? $"{e.StartTime}-{e.EndTime}" : "OFF (Chỉnh tay)",
-                    Note = e.Note
+                    Note = e.Note,
+                    ReasonLabel = e.ReasonCode is { } rc ? reasons.GetValueOrDefault(rc, rc) : null
                 }).OrderBy(e => e.WorkDate).ThenBy(e => e.EmployeeName).ToList()
             });
         }

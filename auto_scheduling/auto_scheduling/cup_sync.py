@@ -113,6 +113,34 @@ GROUP BY store_id, calday, sale_type, is_ahm
 """).strip()
 
 
+# days per Databricks query: an INLINE result is capped at 25 MB, ~340 stores x 8 weeks of 30-min slots is over it
+# (sync-cup-per-tc 14-Dec-2026 exit 3 "Inline byte limit exceeded")
+CHUNK_DAYS = 7
+
+
+def date_chunks(d0: date, d1: date, days: int = CHUNK_DAYS) -> list[tuple[date, date]]:
+    out, a = [], d0
+    while a <= d1:
+        b = min(d1, a + timedelta(days=days - 1))
+        out.append((a, b))
+        a = b + timedelta(days=1)
+    return out
+
+
+def fetch_cups(client, wh: str, d0: date, d1: date, stores: list[str] | None,
+               mapping: dict[str, str] | None) -> tuple[pd.DataFrame, dict[str, int]]:
+    """CUP_SQL one week at a time (dates do not overlap, so the frames just stack)."""
+    frames, unmapped = [], {}
+    for a, b in date_chunks(d0, d1):
+        sql, params = cup_sql(a, b, stores)
+        df, um = assign_channels(run_sql(client, wh, sql, params), mapping)
+        frames.append(df)
+        for k, n in um.items():
+            unmapped[k] = unmapped.get(k, 0) + n
+    frames = [f for f in frames if not f.empty]
+    return (pd.concat(frames, ignore_index=True) if frames else assign_channels(pd.DataFrame(), mapping)[0]), unmapped
+
+
 def cup_sql(d0: date, d1: date, stores: list[str] | None) -> tuple[str, dict[str, str]]:
     sql = CUP_SQL.format(days="calday BETWEEN :d0 AND :d1", stores=_store_filter(stores))
     return sql, {"d0": d0.isoformat(), "d1": d1.isoformat()}
@@ -653,8 +681,7 @@ def sync_cup_per_tc(engine: Engine, user: str, stores: list[str] | None = None, 
 
     client = client or workspace_client()
     wh = warehouse_id(client)
-    sql, params = cup_sql(d0, d1, scope)
-    fresh, unmapped = assign_channels(run_sql(client, wh, sql, params), mapping)
+    fresh, unmapped = fetch_cups(client, wh, d0, d1, scope, mapping)
     fresh = fresh[fresh["store_id"].isin(set(scope))]
     res.unmapped = unmapped
     events = uplift_events(special_df, as_of) if uplift else []

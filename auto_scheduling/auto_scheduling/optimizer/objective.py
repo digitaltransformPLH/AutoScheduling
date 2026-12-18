@@ -11,6 +11,10 @@ below the band and MOD, and `delta` drops a skill gain bought with a worse band 
 Daily terms are computed per date from a `DayState`; weekly terms (overtime, unused
 available staff) are added once by `week_score`.
 
+Coverage first + CPCH range [DECISION 18-Dec-2026, Thanh]: with CPCH, 1e10*cpch_out_of_range**2 keeps the daily CPCH inside
+Config [cpch_min, cpch_max] (8-10, every store) above every coverage term; the store band (target +-5%) is off in coverage first
+(weight 0 since 18-Dec-2026: it kept stores with target 10 short at lunch, e.g. 2030 Monday 12:00 9/5).
+
 30-min grid [DECISION 09-Dec-2026, spec 001 R-17]: every per-slot sum is multiplied by SLOT_H, so the terms are in
 people-hours / hours as before (1 person missing for 1 hour = 1, not 2) and the weights keep their meaning.
 """
@@ -27,16 +31,23 @@ from .skill import SkillScorer
 BAND_FIRST = {"band": 1e8, "manager_gap": 1e6, "skill_lv1": 1e5, "skill_lv2": 3e4, "close_gap": 1e4, "center": 1e4,
               "staff_gap": 1e3, "overtime": 1e3, "evening_gap": 250, "overstaff": 25, "imbalance": 25, "unused": 10,
               "short_pt": 2}
-COVERAGE_FIRST = {"band": 1e5, "manager_gap": 1e8, "skill_lv1": 1e5, "skill_lv2": 3e4, "close_gap": 1e6, "center": 0,
-                  "staff_gap": 1e3, "overtime": 1e3, "evening_gap": 250, "overstaff": 25, "imbalance": 25, "unused": 10,
-                  "short_pt": 2, "peak_gap": 1e7}
+# Coverage first [DECISION 18-Dec-2026, Thanh]: one flat rule for every slot, no peak / off-peak, no squares:
+# 1 person missing costs as much as 3 spare people (gap_lin = 3 x over_lin, per people-hour vs the required headcount;
+# 1:3 chosen over 1:2 on the 9 pilot stores, week 21-Dec-2026: -22 gap hours, +23 spare hours).
+# The older coverage terms (staff_gap^2, peak_gap, evening_gap, imbalance, overstaff, excess_sq) are 0 here, kept in BAND_FIRST.
+COVERAGE_FIRST = {"band": 0, "manager_gap": 1e8, "skill_lv1": 1e5, "skill_lv2": 3e4, "close_gap": 1e6, "center": 0,
+                  "staff_gap": 0, "overtime": 1e3, "evening_gap": 0, "overstaff": 0, "imbalance": 0, "unused": 10,
+                  "short_pt": 2, "peak_gap": 0, "range": 1e10, "gap_lin": 3e4, "over_lin": 1e4}
 
 
 def weights(priority: str) -> dict[str, float]:
     w = dict(COVERAGE_FIRST if priority == "coverage_first" else BAND_FIRST)
     # [DECISION 14-Dec-2026, Thanh] per-slot squared excess over the required headcount, so 6 spare people in one slot cost more
     # than 1 spare in six slots. Default 10 (back-test 26 store-weeks: spread of spare people -19%, no extra gap); env 0 = off
-    w["excess_sq"] = float(os.environ.get("SCHED_EXCESS_SQ") or 10)
+    w["excess_sq"] = float(os.environ.get("SCHED_EXCESS_SQ") or (0 if priority == "coverage_first" else 10))
+    # flat coverage rule: env SCHED_GAP_OVER_RATIO = how many spare people one missing person is worth (default 3)
+    if priority == "coverage_first" and os.environ.get("SCHED_GAP_OVER_RATIO"):
+        w["gap_lin"] = w["over_lin"] * float(os.environ["SCHED_GAP_OVER_RATIO"])
     return w
 
 
@@ -58,10 +69,11 @@ class DayScore:
     excess: float = 0.0         # people-hours above the required headcount
     skill: float = 0.0          # weighted skill term (already in total)
     excess_sq: float = 0.0      # sum of (people above required)^2 x SLOT_H
+    out_of_range: float = 0.0   # CPCH distance outside Config [cpch_min, cpch_max] (coverage first)
 
 
 def day_score(dem: DayDemand, st: DayState, store, w: dict[str, float], evening_from: int,
-              skill: SkillScorer | None = None) -> DayScore:
+              skill: SkillScorer | None = None, prod_range: tuple[float, float] | None = None) -> DayScore:
     hours_tcph = st.hours_tcph
     target, ceiling = store.prod_floor, store.prod_ceiling
     volume = dem.volume
@@ -102,13 +114,16 @@ def day_score(dem: DayDemand, st: DayState, store, w: dict[str, float], evening_
     imbalance = max(0.0, (m_ratio - e_ratio - 0.05) * 100)
     open_gap = max(0, store.open_staff - st.openers) if not store.is_24h else 0
     close_gap = max(0, store.close_staff - st.closers) if not store.is_24h else 0
+    rout = max(0.0, prod_range[0] - tcph, tcph - prod_range[1]) if prod_range is not None and tcph is not None else 0.0
     lv1, lv2 = skill.day(dem, st) if skill is not None else (0, 0)
     sk = w["skill_lv1"] * lv1 + w["skill_lv2"] * lv2
     total = (sk + w["band"] * out ** 2 + w["manager_gap"] * mg ** 2 + w["close_gap"] * (close_gap + open_gap)
              + w["center"] * center ** 2 + w["staff_gap"] * sg ** 2 + w.get("peak_gap", 0) * pg ** 2
              + w["evening_gap"] * eg + w["overstaff"] * over + w["imbalance"] * imbalance + w["short_pt"] * st.short_pt
-             + w.get("excess_sq", 0) * esq)
-    return DayScore(tcph, out, center, mg, sg, pg, eg, over, open_gap, close_gap, imbalance, st.short_pt, total, excess, sk, esq)
+             + w.get("excess_sq", 0) * esq + w.get("range", 0) * rout ** 2
+             + w.get("gap_lin", 0) * sg + w.get("over_lin", 0) * excess)
+    return DayScore(tcph, out, center, mg, sg, pg, eg, over, open_gap, close_gap, imbalance, st.short_pt, total, excess, sk, esq,
+                    rout)
 
 
 class Objective:
@@ -118,6 +133,10 @@ class Objective:
         self.demand = demand
         self.w = weights(priority)
         self.skill = skill
+        cfg = roster.cfg
+        # CPCH range of coverage first (weight "range" only in COVERAGE_FIRST)
+        self.prod_range = ((cfg.cpch_min, cfg.cpch_max) if roster.store.uses_cpch and self.w.get("range")
+                           and getattr(cfg, "cpch_min", None) is not None else None)
         ops = roster.cal.operating_slots
         self.evening_from = ops[len(ops) // 2] if ops else 12 * 60
 
@@ -125,9 +144,9 @@ class Objective:
         st = self.r.day_state(d, extra, without)
         if not extra and not without:                  # the roster's cached state of d: score memoised on it
             if st.score is None or st.score[0] is not self:
-                st.score = (self, day_score(self.demand[d], st, self.r.store, self.w, self.evening_from, self.skill))
+                st.score = (self, day_score(self.demand[d], st, self.r.store, self.w, self.evening_from, self.skill, self.prod_range))
             return st.score[1]
-        return day_score(self.demand[d], st, self.r.store, self.w, self.evening_from, self.skill)
+        return day_score(self.demand[d], st, self.r.store, self.w, self.evening_from, self.skill, self.prod_range)
 
     def weekly_terms(self) -> float:
         r, cfg = self.r, self.r.cfg

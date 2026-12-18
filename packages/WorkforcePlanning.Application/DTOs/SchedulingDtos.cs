@@ -81,6 +81,10 @@ public class ScheduleWeekDto
     /// <summary>Forecast TC x average ticket (VND).</summary>
     public double? EstRevenue { get; set; }
     public double? EstLaborCostPct { get; set; }
+    /// <summary>COL hourly rate (VND / paid hour, sched.labor_cost_rate.HourlyCost) in force for the week; null = no rate / old split.</summary>
+    public double? LaborHourlyCost { get; set; }
+    /// <summary>yyyy-MM-dd. EffectiveFrom of that rate.</summary>
+    public string? LaborRateFrom { get; set; }
     /// <summary>Days edited by hand (lost when the engine re-runs the week).</summary>
     public int ManualEdits { get; set; }
     /// <summary>Demand method stored on this schedule: cpch or tcph (null in the DB is TCPH).</summary>
@@ -102,6 +106,8 @@ public class ScheduleWeekDto
     /// <summary>CPCH band = target x [1 - pct, 1 + pct] (Scheduling:CpchBandPct).</summary>
     public double? CpchMin { get; set; }
     public double? CpchMax { get; set; }
+    /// <summary>No schedule yet: forecast, target, needed staff and employees only (roster days have an empty DayType).</summary>
+    public bool IsPreview { get; set; }
 }
 
 public class DaySummaryDto
@@ -225,6 +231,16 @@ public class ShiftEditRequest
     public string? StartTime { get; set; }
     public string? EndTime { get; set; }
     public string? Note { get; set; }
+    /// <summary>Why the shift is edited: sched.edit_reason.Code. Required on a user save (pilot tracking).</summary>
+    public string? ReasonCode { get; set; }
+}
+
+/// <summary>Reason a manual shift edit can carry (sched.edit_reason); NeedsNote = the SM must also write a note.</summary>
+public class EditReasonDto
+{
+    public string Code { get; set; } = string.Empty;
+    public string Label { get; set; } = string.Empty;
+    public bool NeedsNote { get; set; }
 }
 
 /// <summary>Draft shift edits of a store-week sent together; DryRun = only check the rules, nothing is written.</summary>
@@ -504,6 +520,8 @@ public class BoardDayDto
     public double? ActualTc { get; set; }
     /// <summary>Số ly thực tế của ngày (sched.actual_sales_daily.Cups); null = chưa nạp.</summary>
     public double? ActualCups { get; set; }
+    /// <summary>Sales thực tế của ngày (VND, net sau giảm giá, gồm VAT; sched.vw_actual_sales_daily); null = chưa nạp.</summary>
+    public double? ActualSales { get; set; }
     /// <summary>COL thực tế của ngày (chấm công x đơn giá) và giờ công hưởng lương; null = chưa nạp chấm công.</summary>
     public double? ActualLaborCost { get; set; }
     public double? ActualPaidHours { get; set; }
@@ -726,6 +744,9 @@ public class WorkingTimeRowDto
     public string? EmployeeName { get; set; }
     public string? Position { get; set; }
     public string? EmploymentType { get; set; }
+    /// <summary>Employee rows: labor group (Regular / NSO / Training) and home store, for the Manager / FT / PT / NSO Training / Hỗ trợ groups.</summary>
+    public string? LaborGroup { get; set; }
+    public string? HomeStore { get; set; }
     /// <summary>null = no schedule / no attendance for the store in the whole period.</summary>
     public WorkingTimeCellsDto? Plan { get; set; }
     public WorkingTimeCellsDto? Actual { get; set; }
@@ -741,4 +762,99 @@ public class WorkingTimeCellsDto
     public int CoveredDays { get; set; }
     /// <summary>Paid hours per week of the period; null = no data that week.</summary>
     public List<double?> WeekPaidHours { get; set; } = new();
+}
+
+/// <summary>Trang "Báo cáo" of one store: daily facts from the first payroll period of the year (26/12 -> 25/01)
+/// to the end of W+2; the web groups them into current week / W+1 / W+2, MTW (payroll period) and YTW.</summary>
+public class StoreReportDto
+{
+    public string StoreCode { get; set; } = string.Empty;
+    public string? StoreName { get; set; }
+    public string WeekStart { get; set; } = string.Empty;
+    public string RangeStart { get; set; } = string.Empty;
+    public string RangeEnd { get; set; } = string.Empty;
+    /// <summary>CPCH target of the store: the stored schedule nearest to the week (null = no schedule yet).</summary>
+    public double? CpchTarget { get; set; }
+    /// <summary>Labor cost per paid hour (sched.labor_cost_rate) and bill value used for forecast sales.</summary>
+    public double? HourlyCost { get; set; }
+    public double? AvgTicket { get; set; }
+    public List<StoreReportDayDto> Days { get; set; } = new();
+}
+
+/// <summary>"Báo cáo pilot" (Quản trị hệ thống, Administrator only): for each chosen store, the daily facts of [from, to + 6]
+/// (same numbers as the store report) plus the manual edits of each week and the store's SAP COL of the 12 months before.</summary>
+public class PilotReportDto
+{
+    public string From { get; set; } = string.Empty;
+    public string To { get; set; } = string.Empty;
+    public List<EditReasonDto> Reasons { get; set; } = new();
+    public List<PilotStoreDto> Stores { get; set; } = new();
+}
+
+public class PilotStoreDto
+{
+    public string StoreCode { get; set; } = string.Empty;
+    public string? StoreName { get; set; }
+    public double? CpchTarget { get; set; }
+    public List<StoreReportDayDto> Days { get; set; } = new();
+    public List<PilotWeekDto> Weeks { get; set; } = new();
+    /// <summary>SAP 641170* cost ÷ SAP revenue of the 12 calendar months before the first pilot week (baseline COL %).</summary>
+    public double? BaselineColPct { get; set; }
+    public string? BaselineFrom { get; set; }
+    public string? BaselineTo { get; set; }
+}
+
+/// <summary>One store-week: schedule creation and the manual edits (SM "set" / "off" vs "Cập nhật lịch" = "update").
+/// A shift = one employee-day; edited shift = at least one edit of that kind. Hours = span of the shift (HH:mm-HH:mm).</summary>
+public class PilotWeekDto
+{
+    public string WeekStart { get; set; } = string.Empty;
+    public bool HasSchedule { get; set; }
+    public string? CreatedAt { get; set; }
+    public string? CreatedBy { get; set; }
+    /// <summary>Working shifts ("Làm") of the stored schedule now.</summary>
+    public int WorkShifts { get; set; }
+    /// <summary>Employee-days the SM edited by hand (set / off) and by "Cập nhật lịch" (update).</summary>
+    public int EditedShifts { get; set; }
+    public int UpdatedShifts { get; set; }
+    /// <summary>Shift hours after the last hand edit − before the first one (+ = SM added hours).</summary>
+    public double EditHoursDelta { get; set; }
+    public double EditHoursAdded { get; set; }
+    public double EditHoursRemoved { get; set; }
+    /// <summary>Hand edits saved on the work day itself or later (last-minute changes).</summary>
+    public int SameDayEdits { get; set; }
+    public List<PilotReasonCountDto> Reasons { get; set; } = new();
+    /// <summary>SM edit requests waiting for an AM / OM (schedule_edit_request Pending) and all requests of the week.</summary>
+    public int PendingRequests { get; set; }
+    public int Requests { get; set; }
+}
+
+public class PilotReasonCountDto
+{
+    /// <summary>sched.edit_reason.Code; "" = edits saved before the reason was required.</summary>
+    public string Code { get; set; } = string.Empty;
+    public int Shifts { get; set; }
+    public double HoursDelta { get; set; }
+}
+
+public class StoreReportDayDto
+{
+    public string Date { get; set; } = string.Empty;
+    /// <summary>Forecast (stored schedule when there is one, else the latest forecast run x cup per TC).</summary>
+    public double? ForecastTc { get; set; }
+    public double? ForecastCups { get; set; }
+    public double? ForecastSales { get; set; }
+    /// <summary>Actual bills / drink cups / net sales excl. VAT (sched.actual_sales_daily.NetSalesExclVat, like SAP TK 511).</summary>
+    public double? ActualTc { get; set; }
+    public double? ActualCups { get; set; }
+    public double? ActualSales { get; set; }
+    /// <summary>Stored schedule hours: Regular (CPCH) and all (Regular + Training + NSO), estimated labor cost.</summary>
+    public double? ScheduleRegularHours { get; set; }
+    public double? ScheduleHours { get; set; }
+    public double? ScheduleCost { get; set; }
+    /// <summary>Attendance (chấm công, sched.vw_actual_labor_cost_daily): worked hours and labor cost.</summary>
+    public double? AttendanceHours { get; set; }
+    public double? AttendanceCost { get; set; }
+    /// <summary>SAP labor cost (641170*) of the month, spread by labor hours; only months before the current one.</summary>
+    public double? SapCost { get; set; }
 }

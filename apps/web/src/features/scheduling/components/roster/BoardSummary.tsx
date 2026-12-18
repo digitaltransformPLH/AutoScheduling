@@ -1,11 +1,14 @@
-// Week totals under the board (Palexy footer): TC, giờ công, COL %, số NV / giờ công FT-PT, TCPH, % giờ dư / thiếu người.
+// Week totals above the board: row 1 dự báo / thực tế (TC, số ly, sales) + channel mix; row 2 giờ công and CPCH (lịch / target),
+// COL %, số NV / giờ công FT-PT, % giờ dư / thiếu người, giờ thiếu quản lý.
 import type { ReactNode } from 'react'
 import { Tooltip } from 'antd'
 import type { BoardDay, DaySummary, HourCoverage, ScheduleWeek, SlotCoverage } from '../../api/client'
-import { fmt, fmtMillion } from '../../lib/format'
+import { ddmmyyyy, fmt, fmtMillion } from '../../lib/format'
 import { staffingGap } from '../../lib/rosterBoard'
 import type { BoardRow } from './BoardTable'
 import { useI18n } from '../../../../shared/i18n/I18nContext'
+
+import { CPCH_MAX, CPCH_MIN } from '../../lib/report'
 
 type Props = { week: ScheduleWeek; days: DaySummary[]; board: BoardDay[]; hourly: HourCoverage[]; slots?: SlotCoverage[]; rows: BoardRow[] }
 
@@ -34,6 +37,7 @@ export function BoardSummary({ week, days, board, hourly, slots, rows }: Props) 
     ? board.reduce((a, b) => a + (b.actualTc ?? 0), 0)
     : null
   const cupsAct = board.some((b) => b.actualCups !== null && b.actualCups !== undefined) ? board.reduce((a, b) => a + (b.actualCups ?? 0), 0) : null
+  const salesAct = board.some((b) => b.actualSales !== null && b.actualSales !== undefined) ? board.reduce((a, b) => a + (b.actualSales ?? 0), 0) : null
   const fc = week.forecastTc ?? days.reduce((a, d) => a + (d.forecastTc ?? 0), 0)
   const gap = staffingGap(hourly, slots)
   const noMgr = days.reduce((a, d) => a + (d.hoursWithoutManager ?? 0), 0)
@@ -44,20 +48,64 @@ export function BoardSummary({ week, days, board, hourly, slots, rows }: Props) 
     const td = s.forecastTcDelivery ?? 0
     return { tcIn: a.tcIn + ti, tcDel: a.tcDel + td, cupsIn: a.cupsIn + ti * (s.cupPerTcInstore ?? 0), cupsDel: a.cupsDel + td * (s.cupPerTcDelivery ?? 0) }
   }, { tcIn: 0, tcDel: 0, cupsIn: 0, cupsDel: 0 })
-  const vsFc = (a: number | null, f: number | null | undefined) => (a === null || !f ? undefined : t('Đạt {p}% dự báo', { p: fmt((a / f) * 100, 1) }))
   type Card = { label: string; value: ReactNode; tip: ReactNode; sub?: string }
+  /** "dự báo / thực tế" (or "lịch / target"): the second number smaller */
+  const pair = (a: string, b: string) => <>{a}<span className="rb-sum-alt"> / {b}</span></>
+  /** tooltip of a forecast / actual card: both numbers and the gap */
+  const fcTip = (what: string, f: string, a: number | null, fv: number | null | undefined, av: string) =>
+    <>
+      <div>{t('{w} dự báo: {v}', { w: t(what), v: f })}</div>
+      <div>{a === null ? t('Chưa có {w} thực tế', { w: t(what) }) : t('{w} thực tế: {v}', { w: t(what), v: av })}</div>
+      {a !== null && !!fv && <div>{t('Đạt {p}% dự báo', { p: fmt((a / fv) * 100, 1) })}</div>}
+    </>
   const qty: Card[] = [
-    { label: 'TC dự báo', value: fmt(fc), tip: t('Tổng TC dự báo trong giờ mở cửa') },
-    { label: 'TC thực tế', value: act === null ? '—' : fmt(act), sub: vsFc(act, fc), tip: act === null ? t('Chưa có TC thực tế') : t('Lệch {p}% so với dự báo', { p: fmt(((act - fc) / fc) * 100, 1) }) },
-    { label: 'Số ly dự báo', value: fmt(week.forecastCups, 0), tip: t('Tổng ly dự báo trong giờ mở cửa') },
-    { label: 'Số ly thực tế', value: cupsAct === null ? '—' : fmt(cupsAct, 0), sub: vsFc(cupsAct, week.forecastCups), tip: cupsAct === null ? t('Chưa có số ly thực tế') : t('Lệch {p}% so với dự báo', { p: fmt(((cupsAct - (week.forecastCups ?? 0)) / (week.forecastCups || 1)) * 100, 1) }) },
+    { label: 'TC dự báo / thực tế', value: pair(fmt(fc), act === null ? '—' : fmt(act)), tip: fcTip('TC', fmt(fc), act, fc, fmt(act)) },
+    { label: 'Số ly dự báo / thực tế', value: pair(fmt(week.forecastCups, 0), cupsAct === null ? '—' : fmt(cupsAct, 0)),
+      tip: fcTip('Số ly', fmt(week.forecastCups, 0), cupsAct, week.forecastCups, fmt(cupsAct, 0)) },
+    { label: 'Sales dự báo / thực tế', value: pair(fmtMillion(week.estRevenue), salesAct === null ? '—' : fmtMillion(salesAct)),
+      tip: <>
+        {fcTip('Sales', fmtMillion(week.estRevenue), salesAct, week.estRevenue, fmtMillion(salesAct))}
+        <div>{t('Sales dự báo = TC dự báo × giá trị bill bình quân; thực tế = net sau giảm giá, gồm VAT')}</div>
+      </> },
     { label: 'Tỉ trọng TC Dine in / Delivery (forecast)', value: ch.tcIn + ch.tcDel > 0 ? `${fmt((ch.tcIn / (ch.tcIn + ch.tcDel)) * 100, 0)}% / ${fmt((ch.tcDel / (ch.tcIn + ch.tcDel)) * 100, 0)}%` : '—',
       tip: t('TC dự báo: Dine in {a} · Delivery {b}', { a: fmt(ch.tcIn), b: fmt(ch.tcDel) }) },
     { label: 'Cup per TC Dine in / Delivery (forecast)', value: ch.tcIn > 0 && ch.tcDel > 0 ? `${fmt(ch.cupsIn / ch.tcIn, 2)} / ${fmt(ch.cupsDel / ch.tcDel, 2)}` : '—',
       tip: t('Số ly ÷ TC dự báo theo kênh (cả tuần)') },
   ]
+  // giờ công / CPCH: lịch / target. Regular hours only (NSO Training is outside CPCH); target = CPCH 8-10 for every store
+  // (not the ISB target, decision 18-Dec-2026): target hours = forecast cups / 10 .. forecast cups / 8
+  const nso = week.nsoHours ?? 0
+  const regH = week.laborHours == null ? null : week.laborHours - nso
+  const tMin = cpch && week.forecastCups ? week.forecastCups / CPCH_MAX : null
+  const tMax = cpch && week.forecastCups ? week.forecastCups / CPCH_MIN : null
+  const hoursOut = regH != null && tMin != null && tMax != null && (regH < tMin - 1e-9 || regH > tMax + 1e-9)
+  const hoursCard: Card = cpch
+    ? {
+        label: 'Giờ công lịch / target',
+        value: <><span className={hoursOut ? 'rb-sum-out' : ''}>{fmt(regH, 0)}h</span><span className="rb-sum-alt"> / {tMin == null ? '—' : `${fmt(tMin, 0)}–${fmt(tMax, 0)}h`}</span></>,
+        tip: <>
+          <div>{t('Giờ công theo lịch (Regular): {h}h', { h: fmt(regH, 0) })}</div>
+          <div>{t('Giờ công target = số ly dự báo ÷ 10 đến ÷ 8 (CPCH 8–10) = {a}–{b}h', { a: fmt(tMin, 0), b: fmt(tMax, 0) })}</div>
+          {nso > 0 && <div>{t('Tổng {t}h gồm {h}h NSO Training (ngoài CPCH)', { t: fmt(week.laborHours, 0), h: fmt(nso, 0) })}</div>}
+        </>,
+      }
+    : { label: 'Giờ công', value: `${fmt(week.laborHours, 0)}h`, tip: t('Gồm {h}h NSO', { h: fmt(nso, 0) }) }
+  const inRange = week.weeklyCpch != null && week.weeklyCpch >= CPCH_MIN - 1e-9 && week.weeklyCpch <= CPCH_MAX + 1e-9
   const labor: Card[] = [
-    { label: 'Giờ công', value: `${fmt(week.laborHours, 0)}h`, tip: t('Gồm {h}h NSO', { h: fmt(week.nsoHours ?? 0, 0) }) },
+    hoursCard,
+    ...(cpch ? [{
+      label: 'CPCH lịch / target',
+      value: <><span className={week.weeklyCpch != null && !inRange ? 'rb-sum-out' : ''}>{fmt(week.weeklyCpch, 2)}</span><span className="rb-sum-alt"> / {fmt(CPCH_MIN, 0)}–{fmt(CPCH_MAX, 0)}</span></>,
+      tip: <>
+        <div>{t('CPCH theo lịch = số ly dự báo ÷ giờ công Regular')}</div>
+        <div>{t('Target: CPCH {a}–{b} cho mọi store', { a: fmt(CPCH_MIN, 0), b: fmt(CPCH_MAX, 0) })}</div>
+        {week.cpchTarget != null && <div>{t('Engine tính số người cần mỗi slot theo CPCH {c} (ISB {d})', { c: fmt(week.cpchTarget, 2), d: fmt(week.storeIsb, 2) })}</div>}
+      </>,
+    }] : [{
+      label: 'TCPH',
+      value: fmt(week.weeklyTcph, 2),
+      tip: t('Khung {a}–{b} (target {c})', { a: fmt(week.tcphMin, 2), b: fmt(week.tcphMax, 2), c: fmt(week.tcphTarget, 2) }),
+    }]),
     {
       label: 'COL %',
       value: week.estLaborCostPct == null ? '—' : `${fmt(week.estLaborCostPct, 1)}%`,
@@ -66,6 +114,10 @@ export function BoardSummary({ week, days, board, hourly, slots, rows }: Props) 
         : <>
             <div><b>{t('COL ước tính: {v}', { v: fmtMillion(week.estLaborCost) })}</b>
               {week.estRevenue != null && <> · {t('doanh thu dự báo {v}', { v: fmtMillion(week.estRevenue) })}</>}</div>
+            {week.laborHourlyCost != null
+              ? <div><b>{t('Đơn giá: {v} đ / giờ công', { v: fmt(week.laborHourlyCost) })}</b>
+                  {week.laborRateFrom && <> ({t('áp dụng từ {d}', { d: ddmmyyyy(week.laborRateFrom) })})</>}</div>
+              : <div>{t('Store chưa có đơn giá giờ chung (chưa có chấm công): FT tính theo ngày, PT theo giờ')}</div>}
             <div>{t('Chi phí nhân sự ước tính = giờ công theo lịch (gồm phép có lương) × đơn giá giờ của store')}</div>
             {week.estLaborCostPct == null && <div>{t('Chưa có doanh thu dự báo để tính %')}</div>}
           </>,
@@ -87,21 +139,9 @@ export function BoardSummary({ week, days, board, hourly, slots, rows }: Props) 
             a: fmt((ty.ft.h / totalH) * 100, 0), b: fmt((ty.pt.h / totalH) * 100, 0) })
         : t('Chưa có giờ làm'),
     },
-    ...(cpch ? [{
-      label: 'CPCH',
-      value: fmt(week.weeklyCpch, 2),
-      tip: t('Khung {a}–{b} (CPCH target {c}, ISB {d})', { a: fmt(week.cpchMin, 2), b: fmt(week.cpchMax, 2), c: fmt(week.cpchTarget, 2), d: fmt(week.storeIsb, 2) }),
-    }] : []),
-    {
-      label: 'TCPH',
-      value: fmt(week.weeklyTcph, 2),
-      tip: week.demandMethod === 'cpch'
-        ? t('Tham khảo TCPH. Khung {a}–{b} (target {c})', { a: fmt(week.tcphMin, 2), b: fmt(week.tcphMax, 2), c: fmt(week.tcphTarget, 2) })
-        : t('Khung {a}–{b} (target {c})', { a: fmt(week.tcphMin, 2), b: fmt(week.tcphMax, 2), c: fmt(week.tcphTarget, 2) }),
-    },
     { label: '% giờ dư người', value: gap.overPct === null ? '—' : `${fmt(gap.overPct * 100, 1)}%`, tip: t('{h} giờ-người xếp vượt số cần', { h: fmt(gap.overHours) }) },
     { label: '% giờ thiếu người', value: gap.underPct === null ? '—' : `${fmt(gap.underPct * 100, 1)}%`, tip: t('{h} giờ-người còn thiếu so với số cần', { h: fmt(gap.underHours) }) },
-    { label: 'Giờ thiếu quản lý', value: `${fmt(noMgr)}h`, tip: t('Số giờ mở cửa không có quản lý trong ca') },
+    { label: 'Giờ thiếu quản lý', value: `${fmt(noMgr)}h`, tip: t('Số giờ mở cửa không có quản lý (MOD) trong ca') },
   ]
   return (
     <>

@@ -149,7 +149,7 @@ def edit_shift_from_file(path: str, engine: Engine | None = None) -> str:
                                   dry_run=bool(q.get("dryRun")), engine=engine)
             return RESULT_MARK + json.dumps(out, ensure_ascii=False, default=str)
         edits = [ShiftEdit(str(x["employeeId"]), date.fromisoformat(x["workDate"]), x["action"], x.get("startTime"),
-                           x.get("endTime"), x.get("note")) for x in q.get("edits") or []]
+                           x.get("endTime"), x.get("note"), x.get("reasonCode")) for x in q.get("edits") or []]
         out = apply_edits(q["store"], date.fromisoformat(q["week"]), edits, q.get("user") or "system",
                           dry_run=bool(q.get("dryRun")), engine=engine)
     except EditError as exc:

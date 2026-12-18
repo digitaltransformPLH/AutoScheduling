@@ -454,6 +454,11 @@ tr.rb-week-row:hover td { background: var(--tint-green); }
 .ce-changes li > span { margin-right: 4px; }
 .ce-changes .from { color: var(--muted); text-decoration: line-through; }
 .ce-changes .to { color: #7A5306; font-weight: 800; }
+.ce-changes li { margin-bottom: 6px; }
+.ce-changes .ce-pair { font-weight: 700; margin-right: 4px; }
+.ce-changes .ce-line { display: block; }
+.ce-changes .ce-reason { display: inline-flex; gap: 6px; flex-wrap: wrap; margin: 2px 6px 0 0; vertical-align: middle; }
+.field .req { color: #c0392b; font-weight: 600; font-size: 12px; }
 .ce-foot-note { font-size: 11.5px; color: var(--muted); }
 @media (max-width: 720px) { .ce-summary { grid-template-columns: 1fr; } .ce-foot-note { display: none; } }
 
@@ -485,6 +490,8 @@ td.rp-cur-col { background: #F4F9EC; }
 .rp-kpis b { font-size: 22px; font-weight: 800; color: var(--dark); line-height: 1.15; }
 .rp-kpis small { font-size: 11px; color: var(--muted); font-weight: 600; }
 .rp-bad { color: var(--red) !important; font-weight: 800; }
+.rp-warn { color: #E65100; font-weight: 700; }
+.rp-ok { color: var(--green); font-weight: 700; }
 .rp-dayh { display: flex; flex-direction: column; line-height: 1.2; }
 .rp-dayh small { font-size: 10.5px; color: rgba(253, 248, 225, .78); font-weight: 600; }
 .rp-diff { display: inline-flex; flex-direction: column; line-height: 1.15; }
@@ -581,6 +588,8 @@ td.rp-cur-col { background: #F4F9EC; }
 .tl-pm-cnt { font-size: 12px; font-weight: 800; background: #E3EEDA; color: var(--brand); border-radius: 999px; padding: 1px 8px; margin-left: 4px; }
 .tl-pm-item td:first-child { padding-left: 30px; }
 
+.rb-sum .rb-sum-alt { font-size: 15px; color: var(--dark); font-weight: 700; }
+.rb-sum .rb-sum-out { color: #d4380d; }
 .rb-sum small { display: block; font-size: 11.5px; color: var(--muted); font-weight: 600; margin-top: 1px; }
 
 .pc-loading { display: flex; align-items: center; gap: 10px; padding: 24px 4px; color: var(--muted); }
@@ -609,3 +618,70 @@ td.rp-cur-col { background: #F4F9EC; }
 .pch .pch-n.short { color: #C0392B; }
 .pch .pch-n.over { color: #2B6CB0; }
 .pch tfoot td, .pch tfoot th { background: #eef4e0; font-weight: 800; }
+
+.rp-mtw-head { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.rp-emp { margin: 4px 0 4px 24px; }
+.rp-sub { margin: 4px 0 4px 24px; }
+.rp-emp-period { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; }
+.rp-bhxh > td { background: #FFF3E0 !important; }
+/* trang Báo cáo: tabs + store on one bar, then a slim period bar per report */
+.rp-card { padding-top: 4px; }
+.rp-tabs > .ant-tabs-nav { margin-bottom: 14px; }
+.rp-tabs > .ant-tabs-nav .ant-tabs-tab { font-weight: 700; font-size: 14px; padding: 12px 0; }
+.rp-prefix { font-size: 11px; font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: .4px; margin-right: 4px; }
+.rp-bar { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+.rp-bar-period { display: flex; align-items: center; gap: 8px; }
+.rp-bar-note { font-size: 12.5px; color: var(--muted); }
+.rp-chip { display: inline-flex; align-items: center; gap: 8px; height: 32px; padding: 0 12px; border: 1px solid var(--line);
+  border-radius: 8px; background: #fff; font-size: 13px; white-space: nowrap; }
+.rp-chip .anticon { color: var(--brand); }
+.rp-chip .ant-tag { margin: 0; }
+.rp-weeknav { display: flex; align-items: center; gap: 6px; }
+.ant-table-thead th.rp-act-col, td.rp-act-col { border-left: 2px solid var(--brand) !important; }
+/* MTW: employees of the period in the 5 schedule groups */
+.rp-emp-period .rp-mtw-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 18px 0 8px; }
+.rp-legend { margin-left: auto; display: inline-flex; gap: 12px; align-items: center; font-size: 12px; }
+tr.rp-grp-row > td.rp-grp { padding: 7px 12px !important; border-left: 5px solid; }
+td.rp-grp.tg-manager { background: #EAF3DE !important; color: #27500A; border-left-color: #035F1D !important; }
+td.rp-grp.tg-ft { background: #E6F1FB !important; color: #0C447C; border-left-color: #185FA5 !important; }
+td.rp-grp.tg-pt { background: #FAEEDA !important; color: #633806; border-left-color: #B4561F !important; }
+td.rp-grp.tg-nso { background: #F1EFE8 !important; color: #444441; border-left-color: #5F5E5A !important; }
+td.rp-grp.tg-support { background: #EEEDFE !important; color: #3C3489; border-left-color: #534AB7 !important; }
+.rp-grp-l { display: inline-flex; gap: 10px; align-items: center; font-size: 13px; }
+.rp-grp-l > span { font-size: 12px; opacity: .85; }
+.rp-grp-l .ant-tag { margin: 0; }
+.rp-emp-name { display: flex; flex-direction: column; line-height: 1.25; }
+.rp-emp-name small { font-size: 11.5px; color: var(--muted); }
+.rp-wk { font-variant-numeric: tabular-nums; }
+.rp-wk-act { font-weight: 700; color: var(--ink, #1f2937); }
+.rp-wk-plan { color: #4b5563; }
+.rp-wk-est { color: #9ca3af; font-style: italic; }
+.rp-proj { font-variant-numeric: tabular-nums; }
+.rp-proj-pt { display: inline-flex; align-items: center; gap: 8px; }
+.rp-proj-pt b { min-width: 52px; text-align: right; font-variant-numeric: tabular-nums; }
+.rp-proj-pt .ant-tag { margin: 0; }
+.rp-meter { width: 70px; height: 6px; border-radius: 3px; background: #EEF0F2; overflow: hidden; display: inline-block; }
+.rp-meter > i { display: block; height: 100%; background: #9BC9A8; }
+.rp-meter > i.warn { background: #F0A35E; }
+.rp-meter > i.bad { background: #D9534F; }
+.rp-gdot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; vertical-align: middle; }
+.rp-gdot.tg-manager { background: #035F1D; } .rp-gdot.tg-ft { background: #185FA5; } .rp-gdot.tg-pt { background: #B4561F; }
+.rp-gdot.tg-nso { background: #5F5E5A; } .rp-gdot.tg-support { background: #534AB7; }
+.rb-off.rb-empty { display: block; min-height: 30px; }
+.rb-preview { display: inline-flex; align-items: center; gap: 8px; padding: 4px 12px; border-radius: 999px;
+  background: #E6F1FB; color: #0C447C; font-size: 12.5px; }
+.rb-preview > b { font-weight: 700; }
+.rb-preview > span { color: #35618F; }
+
+/* Báo cáo pilot (Quản trị hệ thống) */
+.pl-title { margin: 6px 0 12px; font-size: 18px; }
+.pl-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px; margin: 14px 0; }
+.pl-kpi { border: 1px solid var(--line, #e5e7eb); border-radius: 10px; padding: 10px 12px; background: #fff; }
+.pl-kpi-l { font-size: 12px; color: var(--muted); }
+.pl-kpi-v { font-size: 22px; font-weight: 800; }
+.pl-kpi-n { font-size: 11.5px; color: var(--muted); }
+.pl-kpi.pl-ok .pl-kpi-v, .pl .pl-ok { color: #1E6B34; }
+.pl-kpi.pl-bad .pl-kpi-v, .pl .pl-bad { color: #B3261E; font-weight: 700; }
+.pl-h { margin: 18px 0 8px; }
+.pl-bar { position: relative; display: flex; align-items: center; gap: 4px; }
+.pl-bar > span:first-child { display: inline-block; height: 10px; border-radius: 5px; background: #2E7D4F; min-width: 2px; max-width: 120px; }

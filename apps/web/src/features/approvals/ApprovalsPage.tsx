@@ -153,6 +153,7 @@ export function ApprovalsPage() {
                         { title: 'Nhân viên', dataIndex: 'employeeName', width: 240 },
                         { title: 'Đang là', dataIndex: 'oldValue', width: 160 },
                         { title: 'Đổi thành', dataIndex: 'newValue', width: 160, render: (v: string) => <b>{v}</b> },
+                        { title: 'Lý do sửa', dataIndex: 'reasonLabel', width: 220, render: (v?: string | null) => v ?? '—' },
                         { title: 'Ghi chú', dataIndex: 'note' },
                       ]} />
                   </div>

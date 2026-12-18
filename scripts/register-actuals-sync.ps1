@@ -3,6 +3,9 @@
 #                                                           (a run without D-1 exits 2; the next run re-reads the last 3 days anyway)
 #   - "PLH AutoScheduling - weather"          Monday 08:00  weather: Open-Meteo, 6 weeks back .. today + 15 days (this week + next week)
 #   - "PLH AutoScheduling - sync cup per TC"  Monday 09:00  sync-cup-per-tc: cup per TC + special-day uplift (CPCH), after sync-actuals
+#   - "PLH AutoScheduling - sync attendance" day 10, 09:00 sync-attendance --load: bảng chấm công HR (file mới / đổi của năm nay)
+#   - "PLH AutoScheduling - sync SAP cost"    day 10, 09:30 sync-sap-cost: SAP labor cost 641170* + revenue 511 per store x month
+#                                                           (page Báo cáo COL %), re-reads this + last year: months closed late / reversed
 # Logs: auto_scheduling\reports\sync\<job>.log (not committed). Needs SCHED_SQL_CONN in .env and, for the Databricks jobs, the
 # Databricks profile / token of the machine (SCHED_DATABRICKS_PROFILE or DATABRICKS_HOST + DATABRICKS_TOKEN).
 # Tasks run as the current user, only while logged on; a run missed while the machine was off starts when it is back (StartWhenAvailable).
@@ -27,7 +30,15 @@ $jobs = @(
     # exit 4 = unknown sale_type (see the log), 3 = Databricks error
     @{ Name = "PLH AutoScheduling - sync cup per TC"; Log = "sync-cup-per-tc.log"; Args = "sync-cup-per-tc --user scheduler"
        Trigger = { New-ScheduledTaskTrigger -Weekly -DaysOfWeek Monday -At 9:00am }; When = "Monday 09:00"; Limit = 60
-       Description = "Cup per TC + special-day uplift from Databricks to sched.cup_per_tc / sched.cup_uplift (weekly)" }
+       Description = "Cup per TC + special-day uplift from Databricks to sched.cup_per_tc / sched.cup_uplift (weekly)" },
+    # monthly: New-ScheduledTaskTrigger has no -Monthly, the trigger is set through the COM API (MonthDay)
+    # attendance (HR): new / changed files of the current year from the OneDrive-synced Finance folder; needs OneDrive running + logged on
+    @{ Name = "PLH AutoScheduling - sync attendance"; Log = "sync-attendance.log"; Args = "sync-attendance --load --user scheduler"
+       MonthDay = 10; At = "09:00"; When = "day 10 of each month 09:00"; Limit = 60
+       Description = "Bang cham cong (HR) of the current year from the synced SharePoint folder to sched.actual_attendance" },
+    @{ Name = "PLH AutoScheduling - sync SAP cost"; Log = "sync-sap-cost.log"; Args = "sync-sap-cost --user scheduler"
+       MonthDay = 10; At = "09:30"; When = "day 10 of each month 09:30"; Limit = 30
+       Description = "SAP labor cost (641170*) + revenue (511) per store-month from Databricks to sched.sap_labor_cost_monthly" }
 )
 
 if ($Remove) {
@@ -47,7 +58,23 @@ foreach ($j in $jobs) {
     $cmd = "/c echo ==== %DATE% %TIME% >> `"$log`" && `"$Python`" -m auto_scheduling $($j.Args) >> `"$log`" 2>&1"
     $action = New-ScheduledTaskAction -Execute "cmd.exe" -Argument $cmd -WorkingDirectory $workDir
     $settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -ExecutionTimeLimit (New-TimeSpan -Minutes $j.Limit)
-    Register-ScheduledTask -TaskName $j.Name -Action $action -Trigger (& $j.Trigger) -Settings $settings `
-        -Description $j.Description -Force | Out-Null
+    if ($j.MonthDay) {
+        # register with any trigger, then swap in a monthly one via the Task Scheduler COM API (no -Monthly cmdlet trigger)
+        Register-ScheduledTask -TaskName $j.Name -Action $action -Trigger (New-ScheduledTaskTrigger -Once -At $j.At) `
+            -Settings $settings -Description $j.Description -Force | Out-Null
+        $svc = New-Object -ComObject Schedule.Service
+        $svc.Connect()
+        $folder = $svc.GetFolder("\")
+        $def = $folder.GetTask($j.Name).Definition
+        $def.Triggers.Clear()
+        $tr = $def.Triggers.Create(4)                    # TASK_TRIGGER_MONTHLY
+        $tr.DaysOfMonth = [int][math]::Pow(2, $j.MonthDay - 1)
+        $tr.MonthsOfYear = 4095                          # every month
+        $tr.StartBoundary = (Get-Date -Format "yyyy-MM-dd") + "T" + $j.At + ":00"
+        $folder.RegisterTaskDefinition($j.Name, $def, 6, $null, $null, 3) | Out-Null   # update, logged-on user
+    } else {
+        Register-ScheduledTask -TaskName $j.Name -Action $action -Trigger (& $j.Trigger) -Settings $settings `
+            -Description $j.Description -Force | Out-Null
+    }
     Write-Host "Registered '$($j.Name)' ($($j.When)). Log: $log"
 }

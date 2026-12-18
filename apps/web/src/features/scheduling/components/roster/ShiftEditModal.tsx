@@ -5,7 +5,8 @@ import { DeleteOutlined, RollbackOutlined, SaveOutlined } from '@ant-design/icon
 import { Alert, Button, Input, Modal, Space, TimePicker, Tooltip } from 'antd'
 import dayjs, { type Dayjs } from 'dayjs'
 import { useEffect, useMemo, useState } from 'react'
-import type { RosterDay, ShiftEditRequest } from '../../api/client'
+import type { EditReason, RosterDay, ShiftEditRequest } from '../../api/client'
+import { EditReasonSelect, reasonMissing } from './EditReasonSelect'
 import { ddmm, fmt, toMin } from '../../lib/format'
 import { spanHours } from '../../lib/rosterBoard'
 import type { BoardRow } from './BoardTable'
@@ -32,6 +33,9 @@ type Props = {
   hasDraft: boolean
   /** why this day cannot be edited at all (e.g. day already passed) */
   lockedReason?: string | null
+  /** reasons for a manual edit (one is required) and the draft of this cell, if any (keeps its reason) */
+  reasons: EditReason[]
+  draft?: ShiftEditRequest
 }
 
 const LOCKED: Record<string, string> = {
@@ -65,7 +69,7 @@ function hints(t: T, row: BoardRow, s: string | null, e: string | null, hours: n
 }
 
 export function ShiftEditModal({ open, onClose, row, date, weekday, opening, closing, presets, canEdit, stale, onDraft, onDiscard, hasDraft,
-  lockedReason }: Props) {
+  lockedReason, reasons, draft }: Props) {
   const { t } = useI18n()
   const day: RosterDay | undefined = row && date ? row.days[date] : undefined
   const isWork = day?.dayType === 'Làm'
@@ -74,19 +78,23 @@ export function ShiftEditModal({ open, onClose, row, date, weekday, opening, clo
   const [start, setStart] = useState<Dayjs | null>(null)
   const [end, setEnd] = useState<Dayjs | null>(null)
   const [note, setNote] = useState('')
+  const [reason, setReason] = useState<string | null>(null)
 
   useEffect(() => {
     if (!open) return
     setStart(tm(isWork ? day?.startTime : presets[0]?.start ?? '08:00'))
     setEnd(tm(isWork ? day?.endTime : presets[0]?.end ?? '16:00'))
     setNote(day?.isManual ? day.note ?? '' : '')
-  }, [open, day, isWork, presets])
+    setReason(draft?.reasonCode ?? null)
+  }, [open, day, isWork, presets, draft])
 
   const s = start?.format('HH:mm') ?? null
   const e = end?.format('HH:mm') ?? null
   const hours = spanHours(s, e)
   const changed = !isWork || s !== day?.startTime || e !== day?.endTime || (note || '') !== ((day?.isManual && day.note) || '')
-  const valid = !!s && !!e && hours >= 1 && hours <= 12
+    || (reason ?? null) !== (draft?.reasonCode ?? null)
+  const missing = reasonMissing({ reasonCode: reason, note }, reasons)
+  const valid = !!s && !!e && hours >= 1 && hours <= 12 && !missing
   const warn = row && !locked ? hints(t, row, s, e, hours, opening, closing) : []
 
   // bar across the opening hours: where the shift sits in the day
@@ -104,7 +112,7 @@ export function ShiftEditModal({ open, onClose, row, date, weekday, opening, clo
   const keep = (action: 'set' | 'off') => {
     if (!row || !date) return
     onDraft({ employeeId: row.id, workDate: date, action, startTime: action === 'set' ? s : null, endTime: action === 'set' ? e : null,
-      note: note || null })
+      note: note || null, reasonCode: reason })
     onClose()
   }
 
@@ -116,7 +124,9 @@ export function ShiftEditModal({ open, onClose, row, date, weekday, opening, clo
         <Space style={{ width: '100%', justifyContent: 'space-between' }}>
           <Space>
             {isWork && canEdit && !locked && (
-              <Button danger icon={<DeleteOutlined />} onClick={() => keep('off')}>{t('Xóa ca')}</Button>
+              <Tooltip title={missing ? t('Chọn lý do sửa trước') : undefined}>
+                <Button danger icon={<DeleteOutlined />} disabled={!!missing} onClick={() => keep('off')}>{t('Xóa ca')}</Button>
+              </Tooltip>
             )}
             {hasDraft && (
               <Tooltip title={t('Bỏ thay đổi chưa lưu của ô này, trở về ca đang lưu')}>
@@ -181,7 +191,12 @@ export function ShiftEditModal({ open, onClose, row, date, weekday, opening, clo
                 description={<ul style={{ paddingLeft: 18, margin: 0 }}>{warn.map((w) => <li key={w}>{w}</li>)}</ul>} />
             )}
             <div className="field" style={{ marginTop: 10 }}>
-              <label>{t('Ghi chú')}</label>
+              <label>{t('Lý do sửa')} <span className="req">*</span></label>
+              <EditReasonSelect value={reason} onChange={setReason} reasons={reasons} disabled={!canEdit} style={{ width: '100%' }}
+                status={missing === 'reason' && changed ? 'error' : undefined} />
+            </div>
+            <div className="field" style={{ marginTop: 10 }}>
+              <label>{t('Ghi chú')}{missing === 'note' && <span className="req"> * {t('bắt buộc với lý do này')}</span>}</label>
               <Input.TextArea value={note} onChange={(ev) => setNote(ev.target.value)} maxLength={200} showCount rows={2} disabled={!canEdit}
                 placeholder={t('vd: đổi ca theo yêu cầu nhân viên')} />
             </div>

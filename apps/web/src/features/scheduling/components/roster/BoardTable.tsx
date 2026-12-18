@@ -121,6 +121,8 @@ function Cell({ d }: { d?: RosterDay }) {
           <div className="rb-chip sh-away"><b>{t('Đi hỗ trợ')}</b><small>{t('Tại {s}', { s: d.supportStore ?? '?' })}</small></div>
         </Tooltip>
       )
+    case '':                                   // week without a schedule (preview): empty shift cell
+      return <span className="rb-off rb-empty" />
     case 'Ở store gốc':
       return <Tooltip title={d.note}><span className="rb-off">{t('Ở store gốc')}</span></Tooltip>
     default: {
@@ -177,18 +179,6 @@ function DayHead({ date, wd, s, b, week, isToday }: {
         </div>
       </Tooltip>
     </div>
-  )
-}
-
-/** "Baseline 8,03 · +3,2%": store average of the latest 3 payroll periods and the week's change against it. */
-function Baseline({ value, base, digits, unit = '', periods }: { value?: number | null; base?: number | null; digits: number; unit?: string; periods?: string | null }) {
-  const { t } = useI18n()
-  if (base == null || !base) return <>{t('Chưa có baseline')}</>
-  const pct = value == null ? null : ((value - base) / base) * 100
-  return (
-    <Tooltip title={t('Baseline = bình quân 3 kỳ lương gần nhất (cup bán / giờ công chấm công). {p}', { p: periods ?? '' })}>
-      <span>{t('Baseline')} {fmt(base, digits)}{unit}{pct != null && <> · <b>{pct >= 0 ? '+' : ''}{fmt(pct, 1)}%</b></>}</span>
-    </Tooltip>
   )
 }
 
@@ -295,7 +285,7 @@ export function BoardTable(p: Props) {
                   </span>
                   <span className="rb-kpi-sub">
                     {isCpch
-                      ? <Baseline value={week.weeklyCpch} base={week.baselineCpch} digits={2} periods={week.baselinePeriods} />
+                      ? t('Target {a}–{b}', { a: 8, b: 10 })
                       : t('Target {v} ({a}–{b})', { v: fmt(week.tcphTarget, 2), a: fmt(week.tcphMin, 2), b: fmt(week.tcphMax, 2) })}
                   </span>
                 </div>
@@ -306,7 +296,7 @@ export function BoardTable(p: Props) {
                   </span>
                   <span className="rb-kpi-sub">
                     {isCpch
-                      ? <Baseline value={hours} base={week.baselineWeeklyHours} digits={0} unit="h" periods={week.baselinePeriods} />
+                      ? (week.forecastCups ? t('Target {a}–{b}h', { a: fmt(week.forecastCups / 10, 0), b: fmt(week.forecastCups / 8, 0) }) : '')
                       : <span className={`rb-band ${inBand ? 'ok' : 'warn'}`}>
                           {inBand ? <CheckOutlined /> : <ExclamationOutlined />} {t('WH cho phép {a}–{b}h', { a: fmt(bandMin, 0), b: fmt(bandMax, 0) })}
                         </span>}

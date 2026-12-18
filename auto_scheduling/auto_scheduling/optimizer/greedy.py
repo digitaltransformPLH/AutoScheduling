@@ -605,6 +605,9 @@ class GreedyScheduler:
             wk = tot_vol / tot_h
             if not (store.prod_floor - 1e-9 <= wk <= store.prod_ceiling + 1e-9):
                 self.issues.warning(code, f"weekly {name} {wk:.2f} outside [{store.prod_label}]")
+            rng = self.obj.prod_range
+            if rng is not None and not (rng[0] - 1e-9 <= wk <= rng[1] + 1e-9):
+                self.issues.warning("CPCH_OUT_OF_RANGE", f"CPCH tuần {wk:.2f} ngoài khoảng {rng[0]:g}–{rng[1]:g}")
 
     def _fixed_hours(self, d: date) -> float:
         return sum(s.hours for s in self.r.shifts_on(d) if self.r.emps[s.employee_id].is_fixed and not s.is_paid_leave)

@@ -408,6 +408,27 @@ def _cmd_backtest_template(args) -> int:
     return 0
 
 
+def _cmd_sync_sap_cost(args) -> int:
+    """Chi phí nhân sự (SAP 641170*) + doanh thu (511) theo store x tháng -> sched.sap_labor_cost_monthly [18-Dec-2026].
+    Exit 3 khi lỗi Databricks."""
+    import getpass
+
+    from databricks.sdk.errors import DatabricksError
+
+    from .db import get_engine
+    from .sap_sync import sync_sap_cost
+
+    stores = [s.strip() for s in args.stores.split(",") if s.strip()] if args.stores else None
+    try:
+        res = sync_sap_cost(get_engine(), args.user or getpass.getuser(), stores=stores, year_from=args.year_from,
+                            year_to=args.year_to, dry_run=args.dry_run)
+    except (DatabricksError, ValueError, RuntimeError, TimeoutError) as e:
+        print(f"Không lấy được dữ liệu SAP từ Databricks: {str(e).split('. Config:')[0]}")
+        return 3
+    print(("[thử] " if res.dry_run else "") + f"SAP {res.year_from}–{res.year_to}: {res.rows} store-tháng")
+    return 0
+
+
 def _cmd_sync_actuals(args) -> int:
     """TC thực tế theo giờ + doanh thu theo ngày lấy thẳng từ Databricks (không qua CSV) tới D-1 [07-Dec-2026].
     Exit 2 khi ngày cuối (D-1) chưa có dữ liệu cho store nào (Task Scheduler chạy lại lúc 12:00), 3 khi lỗi Databricks."""
@@ -594,6 +615,13 @@ def _cmd_sync_attendance(args) -> int:
     from .backtest.attendance_sync import find_source, save_manifest, sync_files
     from .settings import get_settings
 
+    if args.year is None and not args.source and _date.today().month == 1:
+        # the payroll file of December (26/11 - 25/12) sits in last year's folder: read it first (folder missing -> skipped)
+        import copy
+        prev = copy.copy(args)
+        prev.year = _date.today().year - 1
+        print(f"== năm {prev.year} (file kỳ lương tháng 12) ==")
+        _cmd_sync_attendance(prev)
     year = args.year or _date.today().year
     src = Path(args.source) if args.source else (get_settings().attendance_dir or find_source(year))
     if not src or not Path(src).is_dir():
@@ -772,7 +800,11 @@ def _cmd_weather(args) -> int:
         print(f"! chưa có tọa độ cho tỉnh/thành {c!r} (thêm vào CITY_COORDS trong etl/weather.py)")
     rows = []
     for c in (c for c in cities if c not in unknown):
-        got = fetch_city(c, d0, d1, today)
+        try:
+            got = fetch_city(c, d0, d1, today)
+        except RuntimeError as e:  # no network: nothing written, exit 3 (Task Scheduler log, next Monday re-reads 6 weeks)
+            print(f"{c}: {e}")
+            return 3
         rows += got
         print(f"{c}: {len(got)} ngày ({d0} → {min(d1, today + timedelta(days=15))})")
     if args.dry_run:
@@ -914,6 +946,15 @@ def main(argv: list[str] | None = None) -> int:
     sy.add_argument("--user", default=None, help="LoadedBy (email)")
     sy.add_argument("--dry-run", action="store_true", help="chỉ query Databricks và in, không ghi DB")
     sy.set_defaults(func=_cmd_sync_actuals)
+
+    ss = sub.add_parser("sync-sap-cost", help="chi phí nhân sự SAP (641170*) + doanh thu (511) theo store x tháng từ Databricks "
+                                               "-> sched.sap_labor_cost_monthly (COL % tháng đã qua của trang Báo cáo)")
+    ss.add_argument("--stores", default=None, help="mặc định: tất cả store có số SAP")
+    ss.add_argument("--year-from", dest="year_from", type=int, default=None, help="mặc định: năm của tháng trước")
+    ss.add_argument("--year-to", dest="year_to", type=int, default=None, help="mặc định: năm hiện tại")
+    ss.add_argument("--user", default=None, help="LoadedBy (email)")
+    ss.add_argument("--dry-run", action="store_true", help="chỉ query Databricks và in, không ghi DB")
+    ss.set_defaults(func=_cmd_sync_sap_cost)
 
     c3 = sub.add_parser("compare3", help="so sánh 3 cách xếp (Palexy / target / đủ người) trên ly thực tế -> sched.backtest_compare")
     c3.add_argument("--store", required=True)

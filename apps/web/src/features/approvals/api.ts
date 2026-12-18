@@ -19,6 +19,8 @@ export type ScheduleEditRequestItem = {
   oldValue: string
   newValue: string
   note?: string | null
+  /** reason the SM chose (sched.edit_reason label) */
+  reasonLabel?: string | null
 }
 
 export type ScheduleEditRequest = {
