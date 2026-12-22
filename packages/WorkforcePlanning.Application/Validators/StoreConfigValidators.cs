@@ -7,10 +7,6 @@ public class UpsertStoreConfigRequestValidator : AbstractValidator<UpsertStoreCo
 {
     public UpsertStoreConfigRequestValidator()
     {
-        RuleFor(x => x.TcphTarget)
-            .GreaterThan(0)
-            .WithMessage("TCPH target phải lớn hơn 0.");
-
         RuleFor(x => x.TcphCeilingMult)
             .GreaterThan(1m)
             .LessThanOrEqualTo(2m)

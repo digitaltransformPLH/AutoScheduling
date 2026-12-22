@@ -5,9 +5,10 @@ public static class EmployeeCatalog
     public static readonly string[] Positions =
     [
         "Store Manager",
+        "Assistant Store Manager",
         "Shift Supervisor",
-        "Crew member",
-        "Barista Trainer"
+        "Barista Trainer",
+        "Crew member"
     ];
 
     public static readonly string[] EmploymentTypes = ["FT", "PT"];

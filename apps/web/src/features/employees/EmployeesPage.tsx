@@ -1,6 +1,6 @@
 // Nhân viên (thông tin + kỹ năng 6 quầy, một file Excel) + tab "Đi hỗ trợ" (secondment): header + store picker, buttons,
-// import result, table card. Employees are never deleted by the engine side: "Xóa" is the platform's own action.
-import { DeleteOutlined, DownloadOutlined, EditOutlined, PlusOutlined, StarOutlined, SwapOutlined, UploadOutlined } from '@ant-design/icons'
+// import result, table card. Employees are never deleted: the row button sets Status = Inactive.
+import { DeleteOutlined, DownloadOutlined, EditOutlined, PlusOutlined, StarOutlined, SwapOutlined, UploadOutlined, UserDeleteOutlined } from '@ant-design/icons'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { App, Button, Popconfirm, Select, Space, Table, Tabs, Tag, Tooltip } from 'antd'
 import type { ColumnsType } from 'antd/es/table'
@@ -144,7 +144,7 @@ export function EmployeesPage() {
   async function onDelete(id: number) {
     try {
       await employeesApi.deleteEmployee(id)
-      message.success('Đã xóa')
+      message.success('Đã chuyển sang Inactive')
       await qc.invalidateQueries({ queryKey: ['employees'] })
     } catch (e) {
       message.error(e instanceof Error ? e.message : 'Lỗi')
@@ -202,9 +202,12 @@ export function EmployeesPage() {
             <Button size="small" icon={<SwapOutlined />}
               onClick={() => { setSecondmentEmployee(e); setEditingSecondment(null); setSecondmentModalOpen(true) }} />
           </Tooltip>
-          <Popconfirm title={`Xóa nhân viên ${e.fullName}?`} okText="Xóa" cancelText="Không" okButtonProps={{ danger: true }}
+          <Popconfirm title={`Chuyển ${e.fullName} sang Inactive?`} description="Không xếp ca nữa; muốn mở lại thì Sửa → Active."
+            okText="Chuyển" cancelText="Không" okButtonProps={{ danger: true }} disabled={e.status === 'Inactive'}
             onConfirm={() => onDelete(e.id)}>
-            <Tooltip title="Xóa"><Button size="small" danger icon={<DeleteOutlined />} /></Tooltip>
+            <Tooltip title={e.status === 'Inactive' ? 'Đã Inactive' : 'Chuyển Inactive'}>
+              <Button size="small" danger icon={<UserDeleteOutlined />} disabled={e.status === 'Inactive'} />
+            </Tooltip>
           </Popconfirm>
         </Space>
       ),

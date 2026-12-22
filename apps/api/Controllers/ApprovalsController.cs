@@ -9,7 +9,7 @@ namespace WorkforcePlanning.Api.Controllers;
 /// <summary>
 /// "Phê duyệt" [DECISION 07-Dec-2026, Thanh]:
 /// * Đi hỗ trợ: the home store lends (Pending), the receiving store (Employee.Manage on that store) approves or rejects.
-/// * Sửa ca tay ngoài band TCPH: an AM / OM (Báo cáo khu vực permission, access to the store) applies or rejects the
+/// * Sửa ca tay ngoài target CPCH: an AM / OM (Báo cáo khu vực permission, access to the store) applies or rejects the
 ///   SM's request. The SM sees the state of their own requests.
 /// </summary>
 [ApiController]
@@ -87,7 +87,7 @@ public class ApprovalsController : ControllerBase
         }
     }
 
-    // ------------------------------------------------------------------ sửa ca ngoài band TCPH
+    // ------------------------------------------------------------------ sửa ca ngoài target CPCH
     [HttpGet("schedule-edits")]
     public async Task<ActionResult<IReadOnlyList<ScheduleEditRequestDto>>> ScheduleEdits(
         [FromQuery] string? status = null,

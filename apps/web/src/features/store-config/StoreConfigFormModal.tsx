@@ -18,7 +18,6 @@ type Props = {
 }
 
 const emptyForm: UpsertStoreConfigRequest = {
-  tcphTarget: 0,
   tcphCeilingMult: StoreConfigDefaults.tcphCeilingMult,
   openStaff: StoreConfigDefaults.openStaff,
   closeStaff: StoreConfigDefaults.closeStaff,
@@ -48,7 +47,6 @@ export function StoreConfigFormModal({ open, storeId, onClose, onSaved }: Props)
         if (cancelled) return
         setDetail(d)
         setForm({
-          tcphTarget: d.isConfigured ? d.tcphTarget : 0,
           tcphCeilingMult: d.tcphCeilingMult,
           openStaff: d.openStaff,
           closeStaff: d.closeStaff,
@@ -98,21 +96,6 @@ export function StoreConfigFormModal({ open, storeId, onClose, onSaved }: Props)
         ) : (
           <form onSubmit={onSubmit}>
             <div className="form-grid">
-              <div className="field">
-                <label htmlFor="sc-tcph">TCPH target *</label>
-                <input
-                  id="sc-tcph"
-                  type="number"
-                  step="0.01"
-                  min="0.01"
-                  required
-                  disabled={!canManage}
-                  value={form.tcphTarget || ''}
-                  onChange={(ev) =>
-                    setForm((f) => ({ ...f, tcphTarget: Number(ev.target.value) }))
-                  }
-                />
-              </div>
               <div className="field">
                 <label htmlFor="sc-open">Số người mở cửa</label>
                 <input

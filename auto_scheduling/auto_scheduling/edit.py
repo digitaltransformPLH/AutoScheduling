@@ -252,7 +252,8 @@ def _num(v) -> float | None:
 
 
 def check_roster(swi, r: Roster, cfg: Config) -> tuple[list[dict], dict]:
-    """Rules of an (edited) roster: SPEC hard rules H01-H17, skill (Proficiency), staff vs demand, TCPH day / week.
+    """Rules of an (edited) roster: SPEC hard rules H01-H17, skill (Proficiency), staff vs demand, CPCH day / week against the
+    target range Config [cpch_min, cpch_max] (8-10, every store); TCPH only on a schedule still planned by TCPH.
     Returns (violations, summary); a violation has a `key` (same problem) and a `metric` (bigger = worse)."""
     log = IssueLog(store_id=r.store.store_id, week_start=r.week_start)
     validate_roster(r, swi.shift_codes, cfg, log)
@@ -269,6 +270,7 @@ def check_roster(swi, r: Roster, cfg: Config) -> tuple[list[dict], dict]:
             out.append({"severity": sev, "rule": rule, "message": msg, "employeeId": i.employee_id, "workDate": i.date,
                         "key": key, "metric": 0.0})
     store = r.store
+    lo_c, hi_c = cfg.cpch_min, cfg.cpch_max
     coverage = build_slot_coverage(swi, r, cfg)
     daily = build_daily_kpi(swi, r, coverage)
     gap_slots: dict = {}
@@ -286,7 +288,7 @@ def check_roster(swi, r: Roster, cfg: Config) -> tuple[list[dict], dict]:
                         "message": f"{_day(d)}: thiếu {gap:g} giờ-người so với nhu cầu theo forecast" + (f" ({where})" if where else ""),
                         "key": ("staff_gap", d), "metric": gap})
         tcph = _num(x.get("tcph"))
-        if tcph is not None and store.tcph_target > 0 and not x.get("tcph_in_band"):
+        if not store.uses_cpch and tcph is not None and store.tcph_target > 0 and not x.get("tcph_in_band"):
             hrs = _num(x.get("labor_reg")) or 0                      # TCPH hours: Regular only
             lo, hi = _num(x.get("tcph_band_min_hours")), _num(x.get("tcph_band_max_hours"))
             if lo is None:
@@ -298,32 +300,28 @@ def check_roster(swi, r: Roster, cfg: Config) -> tuple[list[dict], dict]:
                                    f"(giờ công {hrs:g}h{band})",
                         "key": ("tcph_day", d, side), "metric": abs(tcph - store.tcph_target)})
         cpch = _num(x.get("cpch"))
-        if store.uses_cpch and cpch is not None and x.get("cpch_in_band") is False:
+        if store.uses_cpch and cpch is not None and not lo_c - 1e-9 <= cpch <= hi_c + 1e-9:
             hrs = _num(x.get("labor_reg")) or 0
-            lo, hi = _num(x.get("band_min_hours")), _num(x.get("band_max_hours"))
-            side = "thấp" if cpch < store.prod_floor else "cao"
-            band = f", khung {lo:.1f}–{hi:.1f}h" if lo is not None and hi is not None else ""
+            side = "thấp" if cpch < lo_c else "cao"
             out.append({"severity": WARN, "rule": "CPCH ngày", "employeeId": None, "workDate": d,
-                        "message": f"{_day(d)}: CPCH {cpch:.2f} {side} hơn khung {store.prod_floor:.2f}–{store.prod_ceiling:.2f} "
-                                   f"(giờ công {hrs:g}h{band})",
-                        "key": ("cpch_day", d, side), "metric": abs(cpch - store.prod_target)})
+                        "message": f"{_day(d)}: CPCH {cpch:.2f} {side} hơn khoảng target {lo_c:g}–{hi_c:g} (giờ công {hrs:g}h)",
+                        "key": ("cpch_day", d, side), "metric": max(lo_c - cpch, cpch - hi_c)})
     tc = float(daily["adtc"].fillna(0).sum()) if "adtc" in daily else 0.0
     hours = float(daily["labor_reg"].fillna(0).sum()) if len(daily) else 0.0
     wk = tc / hours if hours > 0 else None
     cups = float(daily["cups"].fillna(0).sum()) if "cups" in daily.columns else None
     wk_cpch = cups / hours if cups is not None and hours > 0 else None
-    if wk is not None and store.tcph_target > 0 and not store.tcph_floor - 1e-9 <= wk <= store.tcph_ceiling + 1e-9:
+    if not store.uses_cpch and wk is not None and store.tcph_target > 0 and not store.tcph_floor - 1e-9 <= wk <= store.tcph_ceiling + 1e-9:
         side = "thấp" if wk < store.tcph_floor else "cao"
         out.append({"severity": WARN, "rule": "TCPH tuần", "employeeId": None, "workDate": None,
                     "message": f"TCPH tuần {wk:.2f} {side} hơn khung {store.tcph_floor:.2f}–{store.tcph_ceiling:.2f} "
                                f"(target {store.tcph_target:.2f}; giờ công {hours:g}h)",
                     "key": ("tcph_week", side), "metric": abs(wk - store.tcph_target)})
-    if store.uses_cpch and wk_cpch is not None and not store.prod_floor - 1e-9 <= wk_cpch <= store.prod_ceiling + 1e-9:
-        side = "thấp" if wk_cpch < store.prod_floor else "cao"
+    if store.uses_cpch and wk_cpch is not None and not lo_c - 1e-9 <= wk_cpch <= hi_c + 1e-9:
+        side = "thấp" if wk_cpch < lo_c else "cao"
         out.append({"severity": WARN, "rule": "CPCH tuần", "employeeId": None, "workDate": None,
-                    "message": f"CPCH tuần {wk_cpch:.2f} {side} hơn khung {store.prod_floor:.2f}–{store.prod_ceiling:.2f} "
-                               f"(target {store.prod_target:.2f}; giờ công {hours:g}h)",
-                    "key": ("cpch_week", side), "metric": abs(wk_cpch - store.prod_target)})
+                    "message": f"CPCH tuần {wk_cpch:.2f} {side} hơn khoảng target {lo_c:g}–{hi_c:g} (giờ công {hours:g}h)",
+                    "key": ("cpch_week", side), "metric": max(lo_c - wk_cpch, wk_cpch - hi_c)})
     gap_total = float(daily["staff_gap_hours"].fillna(0).sum()) if "staff_gap_hours" in daily else 0.0
     summary = {"tcph": round(wk, 2) if wk is not None else None, "laborHours": round(hours, 1), "staffGapHours": round(gap_total, 1),
                "tcphMin": round(store.tcph_floor, 2) if store.tcph_target > 0 else None,
@@ -331,8 +329,8 @@ def check_roster(swi, r: Roster, cfg: Config) -> tuple[list[dict], dict]:
                "tcphTarget": round(store.tcph_target, 2) if store.tcph_target > 0 else None,
                "method": cfg.demand_method,
                "cpch": round(wk_cpch, 2) if wk_cpch is not None else None,
-               "cpchMin": round(store.prod_floor, 2) if store.uses_cpch else None,
-               "cpchMax": round(store.prod_ceiling, 2) if store.uses_cpch else None,
+               "cpchMin": lo_c if store.uses_cpch else None,
+               "cpchMax": hi_c if store.uses_cpch else None,
                "cpchTarget": round(store.prod_target, 2) if store.uses_cpch else None}
     return out, summary
 

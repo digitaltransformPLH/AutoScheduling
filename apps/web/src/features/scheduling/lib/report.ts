@@ -16,6 +16,8 @@ export type CostSource = 'sap' | 'estimate' | 'mixed' | null
 
 export type Agg = {
   days: number
+  /** days that COL % is computed on (have both cost and sales) */
+  costDays: number
   /** days with actual sales data / with forecast / with any hours */
   actualDays: number
   forecastDays: number
@@ -57,7 +59,7 @@ export type AggMode = 'mix' | 'forecast' | 'actual'
 /** Sum the days in [from, to] (ISO, inclusive). */
 export function aggregate(days: StoreReportDay[], from: string, to: string, mode: AggMode = 'mix'): Agg {
   const r: Agg = {
-    days: 0, actualDays: 0, forecastDays: 0, hourDays: 0, tc: null, cups: null, sales: null,
+    days: 0, costDays: 0, actualDays: 0, forecastDays: 0, hourDays: 0, tc: null, cups: null, sales: null,
     forecastTc: null, forecastCups: null, forecastSales: null, actTc: null, actCups: null, actSales: null, hours: null, source: null, targetMin: null,
     targetMax: null, cpchHours: null, hourCups: null, cost: null, costSales: null, costSource: null,
   }
@@ -104,6 +106,7 @@ export function aggregate(days: StoreReportDay[], from: string, to: string, mode
     if (cost !== null && sales !== null) {
       r.cost = add(r.cost, cost)
       r.costSales = add(r.costSales, sales)
+      r.costDays++
       if (d.sapCost !== null) sap++
       else est++
     }

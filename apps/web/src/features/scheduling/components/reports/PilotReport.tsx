@@ -173,6 +173,7 @@ export function PilotReport({ thisMonday, t }: { thisMonday: string; t: T }) {
         return (
           <span>
             <span className={good(c === null ? null : c <= COL_MAX && (x.baseline == null || c <= x.baseline))}>{c === null ? '—' : `${fmt(c, 1)}%`}</span>
+            {c !== null && x.act.costDays < x.act.actualDays && <div className="rp-note pl-bad">{t('chỉ {n}/{m} ngày', { n: x.act.costDays, m: x.act.actualDays })}</div>}
             {x.baseline != null && <div className="rp-note">{t('trước')} {fmt(x.baseline, 1)}%</div>}
           </span>
         )
@@ -250,7 +251,7 @@ export function PilotReport({ thisMonday, t }: { thisMonday: string; t: T }) {
                 <Kpi label={t('CPCH thực tế')} value={fmt(tc, 2)} cls={good(tc === null ? null : tc >= CPCH_MIN && tc <= CPCH_MAX)}
                   note={`${t('khoảng')} ${CPCH_MIN}–${CPCH_MAX} · ${t('lịch')} ${fmt(total ? cpch(total.plan) : null, 2)}`} tip={t('Số ly thực tế ÷ giờ chấm công (chưa có chấm công: giờ lịch)')} />
                 <Kpi label="COL %" value={tcol === null ? '—' : `${fmt(tcol, 1)}%`} cls={good(tcol === null ? null : tcol <= COL_MAX)}
-                  note={`${t('trần')} ${COL_MAX}%`} tip={t('Chi phí nhân sự ÷ sales chưa VAT, các ngày đã có sales')} />
+                  note={`${t('trần')} ${COL_MAX}%${total && total.act.costDays < total.act.actualDays ? ` · ${t('chỉ {n}/{m} ngày', { n: total.act.costDays, m: total.act.actualDays })}` : ''}`} tip={t('Chi phí nhân sự ÷ sales chưa VAT, các ngày đã có sales')} />
                 <Kpi label={t('% ca SM sửa')} value={ep === null ? '—' : `${fmt(ep, 1)}%`} cls={good(ep === null ? null : ep <= EDIT_MAX)}
                   note={e ? `${e.editedShifts}/${e.workShifts} ${t('ca')} · ${t('ngưỡng')} ≤ ${EDIT_MAX}%` : undefined} />
                 <Kpi label={t('Lịch đúng hạn')} value={e ? `${e.onTime}/${e.weeks}` : '—'} cls={good(e ? e.onTime === e.weeks : null)}

@@ -140,8 +140,8 @@ export function BoardSummary({ week, days, board, hourly, slots, rows }: Props) 
         : t('Chưa có giờ làm'),
     },
     { label: '% giờ dư người', value: gap.overPct === null ? '—' : `${fmt(gap.overPct * 100, 1)}%`, tip: t('{h} giờ-người xếp vượt số cần', { h: fmt(gap.overHours) }) },
-    { label: '% giờ thiếu người', value: gap.underPct === null ? '—' : `${fmt(gap.underPct * 100, 1)}%`, tip: t('{h} giờ-người còn thiếu so với số cần', { h: fmt(gap.underHours) }) },
-    { label: 'Giờ thiếu quản lý', value: `${fmt(noMgr)}h`, tip: t('Số giờ mở cửa không có quản lý (MOD) trong ca') },
+    { label: '% giờ thiếu người', value: week.isPreview || gap.underPct === null ? '—' : `${fmt(gap.underPct * 100, 1)}%`, tip: t('{h} giờ-người còn thiếu so với số cần', { h: fmt(gap.underHours) }) },
+    { label: 'Giờ thiếu quản lý', value: week.isPreview ? '—' : `${fmt(noMgr)}h`, tip: t('Số giờ mở cửa không có quản lý (MOD) trong ca') },
   ]
   return (
     <>

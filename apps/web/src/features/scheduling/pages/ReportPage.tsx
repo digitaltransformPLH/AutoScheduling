@@ -4,15 +4,13 @@
 // - MTW: các tuần của kỳ lương 26 -> 25 đến hết tuần đang chọn. YTW: các kỳ lương từ tháng 1 (26/12).
 // - Giờ công = chấm công, ngày chưa có chấm công lấy giờ trên lịch (ghi nguồn). Sales chưa VAT (COL % so được với SAP).
 //   COL %: tháng đã qua = chi phí SAP 641170* (sched.sap_labor_cost_monthly, chia theo giờ công), còn lại ước tính.
-//   Báo cáo khác: 3 báo cáo cũ.
-import { CalendarOutlined, LeftOutlined, RightOutlined } from '@ant-design/icons'
-import { Button, Empty, Select, Spin, Table, Tabs, Tag, Tooltip } from 'antd'
+import { CalendarOutlined } from '@ant-design/icons'
+import { Empty, Select, Spin, Table, Tabs, Tag, Tooltip } from 'antd'
 import type { ColumnsType } from 'antd/es/table'
 import ReactECharts from 'echarts-for-react'
 import { useEffect, useMemo, useState } from 'react'
 import type { StoreReport, WorkingTimeRow } from '../api/client'
 import { useStoreReport, useStores, useWorkingTime } from '../api/hooks'
-import { OtherReports } from '../components/reports/OtherReports'
 import { addDays, ddmm, fmt, fmtMillion, isoWeek } from '../lib/format'
 import {
   type Agg, aggregate, colPct, CPCH_MAX, CPCH_MIN, cpch, type HoursSource, overHours, overPct, payrollMonthsUpTo, payrollPeriod, pctChange, weeksIn,
@@ -522,34 +520,14 @@ function Ytw({ store, week, t }: { store: string; week: string; t: T }) {
   )
 }
 
-/** "Báo cáo khác": the 3 older reports of one stored schedule, with their own week filter. */
-function Other({ store, thisMonday, t }: { store: string; thisMonday: string; t: T }) {
-  const [week, setWeek] = useState(thisMonday)
-  return (
-    <div className="rp-body">
-      <ReportHeader
-        period={
-          <div className="rp-weeknav">
-            <Button icon={<LeftOutlined />} onClick={() => setWeek(addDays(week, -7))} aria-label={t('Tuần trước')} />
-            <span className="rp-chip"><CalendarOutlined /><b>{t('Tuần {n}', { n: isoWeek(week) })}</b>{weekRange(week)}</span>
-            <Button icon={<RightOutlined />} onClick={() => setWeek(addDays(week, 7))} aria-label={t('Tuần sau')} />
-            <Button type="link" onClick={() => setWeek(thisMonday)} disabled={week === thisMonday}>{t('Tuần này')}</Button>
-          </div>
-        }
-        note={t('Lịch theo kỳ lương, đánh giá ngân sách, xu hướng chung của lịch đã lưu')} />
-      <OtherReports store={store} week={week} />
-    </div>
-  )
-}
-
 // ---------- page ----------
 
 export function ReportPage() {
   const { t } = useI18n()
   const [{ store }] = useUrlFilters()
   const today = localIso()
-  // [DECISION 18-Dec-2026, Thanh] the report always starts from this week (Kế hoạch tuần = this week; MTW / YTW / Báo cáo
-  // khác pick their period in their own header)
+  // [DECISION 18-Dec-2026, Thanh] the report always starts from this week (Kế hoạch tuần = this week; MTW / YTW
+  // pick their period in their own header)
   const thisMonday = addDays(today, -((new Date(`${today}T00:00:00Z`).getUTCDay() + 6) % 7))
   const [tab, setTab] = useState('week')
   const q = useStoreReport(store, thisMonday)
@@ -570,13 +548,10 @@ export function ReportPage() {
           { key: 'week', label: 'Weekly' },
           { key: 'mtw', label: 'Month to Week' },
           { key: 'ytw', label: 'Year to Week' },
-          { key: 'other', label: t('Báo cáo khác') },
         ]} />
-        {tab === 'other'
-          ? (store ? <Other store={store} thisMonday={thisMonday} t={t} /> : null)
-          : q.isLoading || (!r && q.isFetching) ? <PageLoading />
-            : !body ? <Empty description={t('Chưa có dữ liệu')} />
-              : body[tab as 'week' | 'mtw' | 'ytw']}
+        {q.isLoading || (!r && q.isFetching) ? <PageLoading />
+          : !body ? <Empty description={t('Chưa có dữ liệu')} />
+            : body[tab as 'week' | 'mtw' | 'ytw']}
       </div>
     </main>
   )

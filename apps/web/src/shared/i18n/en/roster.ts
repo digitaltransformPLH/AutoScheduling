@@ -192,11 +192,11 @@ export const ROSTER: Record<string, string> = {
   'Cần': 'Needed',
   'Đã xếp': 'Scheduled',
   'Trạng thái': 'Status',
-  'CPCH tuần (khung {min}–{max})': 'Week CPCH (band {min}–{max})',
-  'CPCH tuần sau khi sửa {a} nằm ngoài band {lo} – {hi}: cần AM duyệt':
-    'Week CPCH after the edits {a} is outside the band {lo} – {hi}: an AM must approve',
-  '{n} ca sửa tay đang chờ AM duyệt (CPCH tuần sau khi sửa {a}, ngoài band {lo} – {hi})':
-    '{n} manual shifts waiting for an AM (week CPCH after the edits {a}, outside the band {lo} – {hi})',
+  'CPCH tuần (target {min}–{max})': 'Week CPCH (target {min}–{max})',
+  'CPCH tuần sau khi sửa {a} nằm ngoài target {lo} – {hi}: cần AM duyệt':
+    'Week CPCH after the edits {a} is outside the target {lo} – {hi}: an AM must approve',
+  '{n} ca sửa tay đang chờ AM duyệt (CPCH tuần sau khi sửa {a}, ngoài target {lo} – {hi})':
+    '{n} manual shifts waiting for an AM (week CPCH after the edits {a}, outside the target {lo} – {hi})',
   '% giờ dư người': '% overstaffed hours',
   '% giờ thiếu người': '% understaffed hours',
   'Giờ thiếu quản lý': 'Hours without manager',
@@ -465,6 +465,7 @@ export const ROSTER: Record<string, string> = {
   'Đang hiển thị forecast, số người cần, target và nhân viên của store; khung ca để trống. Bấm "Tạo lịch" để xếp ca.': 'Showing the forecast, staff needed, target and employees of the store; shifts are empty. Click "Create schedule" to make the shifts.',
   'Chưa có lịch': 'No schedule yet',
   'forecast, số người cần, target và nhân viên đã có sẵn, bấm "Tạo lịch" để xếp ca': 'forecast, staff needed, target and employees are ready, click "Create schedule" to make the shifts',
+  'store chưa có nhân viên đang làm: thêm / nhập Excel ở trang Nhân viên trước khi tạo lịch': 'the store has no active employees yet: add or import them on the Employees page before creating a schedule',
   'Chọn lý do sửa': 'Choose edit reason',
   'Lý do sửa': 'Edit reason',
   'Chọn lý do sửa trước': 'Choose an edit reason first',

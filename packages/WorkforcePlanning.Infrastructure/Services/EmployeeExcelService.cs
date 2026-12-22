@@ -22,6 +22,10 @@ internal static class EmployeeExcelColumns
     public const string SheetName = "Nhân viên";
     public const string OldSheetName = "Employee Master";
     public const string AssessedHeader = "Ngày được đánh giá";
+    /// <summary>Sheet holding the values the dropdown columns accept (also how to fill the file).</summary>
+    public const string ListSheetName = "Danh mục";
+    /// <summary>Empty rows below the exported data that still carry the dropdowns / checks.</summary>
+    public const int BlankRows = 500;
 
     public static readonly string[] EmployeeHeaders =
     [
@@ -112,14 +116,102 @@ internal sealed class EmployeeExcelService
             ws.Column(c).Width = 15;
             ws.Column(c).Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
         }
-        var dv = ws.Range(2, firstStation, r + 500, lastStation).CreateDataValidation();
-        dv.WholeNumber.Between(1, 3);
-        dv.ErrorTitle = "Mức kỹ năng";
-        dv.ErrorMessage = "Nhập 1, 2 hoặc 3 (để trống = chưa đánh giá).";
+        var stores = await _db.Stores.AsNoTracking().Select(s => s.Code).ToListAsync(cancellationToken);
+        var plants = stores
+            .Where(c => accessiblePlantCodes is null || accessiblePlantCodes.Contains(c, StringComparer.OrdinalIgnoreCase))
+            .OrderBy(c => c, StringComparer.Ordinal)
+            .ToList();
+        AddInputRules(wb, ws, r - 1 + EmployeeExcelColumns.BlankRows, plants, firstStation, lastStation, assessedCol);
 
         using var ms = new MemoryStream();
         wb.SaveAs(ms);
         return ms.ToArray();
+    }
+
+    /// <summary>Column types and input rules: dropdowns (only listed values) for Position / Employment Type / Labor group /
+    /// Status / Plant, whole numbers for Employee ID and the skill levels, a date for "Ngày được đánh giá".</summary>
+    private static void AddInputRules(XLWorkbook wb, IXLWorksheet ws, int lastRow, IReadOnlyList<string> plants,
+        int firstStation, int lastStation, int assessedCol)
+    {
+        var lists = wb.Worksheets.Add(EmployeeExcelColumns.ListSheetName);
+        var catalog = new (int Column, string Header, IReadOnlyList<string> Values)[]
+        {
+            (3, "Position", EmployeeCatalog.Positions),
+            (4, "Employment Type", EmployeeCatalog.EmploymentTypes),
+            (5, "Labor group", EmployeeCatalog.LaborGroups),
+            (6, "Status", EmployeeCatalog.Statuses),
+            (7, "Plant", plants),
+        };
+        for (var i = 0; i < catalog.Length; i++)
+        {
+            var (column, header, values) = catalog[i];
+            lists.Cell(1, i + 1).Value = header;
+            for (var v = 0; v < values.Count; v++)
+            {
+                // the plant column holds numbers, so its list must hold numbers too
+                if (column == 7 && TryParsePlantCodeAsInt(values[v], out var n)) lists.Cell(v + 2, i + 1).Value = n;
+                else lists.Cell(v + 2, i + 1).Value = values[v];
+            }
+            if (values.Count == 0) continue;
+            var list = ws.Range(2, column, lastRow, column).CreateDataValidation();
+            list.List(lists.Range(2, i + 1, values.Count + 1, i + 1), true);
+            Reject(list, header, $"Chọn giá trị có trong danh sách (sheet \"{EmployeeExcelColumns.ListSheetName}\").");
+        }
+        lists.Row(1).Style.Font.Bold = true;
+        lists.Columns(1, catalog.Length).Width = 26;
+
+        var help = catalog.Length + 2;
+        lists.Cell(1, help).Value = "Cột";
+        lists.Cell(1, help + 1).Value = "Kiểu dữ liệu";
+        lists.Cell(1, help + 2).Value = "Quy định nhập";
+        var rows = new[]
+        {
+            ("Employee Name", "Chữ", "Bắt buộc, tối đa 200 ký tự. Dòng trống tên bị bỏ qua."),
+            ("Employee ID", "Số nguyên", "Bắt buộc, lớn hơn 0, không trùng trong file."),
+            ("Position", "Danh sách", "Chọn trong danh sách."),
+            ("Employment Type", "Danh sách", "Chọn trong danh sách."),
+            ("Labor group", "Danh sách", "Chọn trong danh sách."),
+            ("Status", "Danh sách", "Chọn trong danh sách; để trống = Active. Nghỉ việc chuyển Inactive."),
+            ("Plant", "Danh sách", "Chọn mã cửa hàng bạn được quản lý."),
+            ("6 cột quầy", "Số nguyên 1-3", "Để trống = chưa đánh giá."),
+            (EmployeeExcelColumns.AssessedHeader, "Ngày dd/MM/yyyy", "Có thể để trống."),
+        };
+        for (var i = 0; i < rows.Length; i++)
+        {
+            lists.Cell(i + 2, help).Value = rows[i].Item1;
+            lists.Cell(i + 2, help + 1).Value = rows[i].Item2;
+            lists.Cell(i + 2, help + 2).Value = rows[i].Item3;
+        }
+        lists.Column(help).Width = 22;
+        lists.Column(help + 1).Width = 18;
+        lists.Column(help + 2).Width = 62;
+
+        var name = ws.Range(2, 1, lastRow, 1).CreateDataValidation();
+        name.TextLength.EqualOrLessThan(200);
+        Reject(name, "Employee Name", "Tối đa 200 ký tự.");
+        var id = ws.Range(2, 2, lastRow, 2).CreateDataValidation();
+        id.WholeNumber.EqualOrGreaterThan(1);
+        Reject(id, "Employee ID", "Nhập số nguyên lớn hơn 0.");
+        var level = ws.Range(2, firstStation, lastRow, lastStation).CreateDataValidation();
+        level.WholeNumber.Between(1, 3);
+        Reject(level, "Mức kỹ năng", "Nhập 1, 2 hoặc 3 (để trống = chưa đánh giá).");
+        var date = ws.Range(2, assessedCol, lastRow, assessedCol).CreateDataValidation();
+        date.Date.Between(new DateTime(2000, 1, 1), new DateTime(2100, 12, 31));
+        Reject(date, EmployeeExcelColumns.AssessedHeader, "Nhập ngày dạng dd/MM/yyyy.");
+
+        ws.Range(2, 1, lastRow, 1).Style.NumberFormat.Format = "@";
+        ws.Range(2, 2, lastRow, 2).Style.NumberFormat.Format = "0";
+        ws.Range(2, 7, lastRow, 7).Style.NumberFormat.Format = "0";
+        ws.Range(2, assessedCol, lastRow, assessedCol).Style.DateFormat.Format = "dd/MM/yyyy";
+    }
+
+    private static void Reject(IXLDataValidation rule, string title, string message)
+    {
+        rule.IgnoreBlanks = true;
+        rule.ShowErrorMessage = true;
+        rule.ErrorStyle = XLErrorStyle.Stop;
+        rule.ErrorTitle = title;
+        rule.ErrorMessage = message;
     }
 
     public async Task<EmployeeImportResultDto> ImportAsync(
@@ -213,9 +305,9 @@ internal sealed class EmployeeExcelService
                     FullName = name.Trim(),
                     EmployeeNumber = employeeNumber,
                     PlantCode = plantCode,
-                    Position = GetCellString(ws, row, headerMap["position"]).Trim(),
-                    EmploymentType = GetCellString(ws, row, headerMap["employment type"]).Trim(),
-                    LaborGroup = GetCellString(ws, row, headerMap["labor group"]).Trim(),
+                    Position = Canonical(GetCellString(ws, row, headerMap["position"]), EmployeeCatalog.Positions),
+                    EmploymentType = Canonical(GetCellString(ws, row, headerMap["employment type"]), EmployeeCatalog.EmploymentTypes),
+                    LaborGroup = Canonical(GetCellString(ws, row, headerMap["labor group"]), EmployeeCatalog.LaborGroups),
                     Status = NormalizeStatus(GetCellString(ws, row, headerMap["status"]))
                 };
 
@@ -457,9 +549,13 @@ internal sealed class EmployeeExcelService
     private static string NormalizeStatus(string raw)
     {
         var s = raw.Trim();
-        if (string.IsNullOrEmpty(s)) return "Active";
-        if (EmployeeCatalog.Statuses.Contains(s, StringComparer.OrdinalIgnoreCase))
-            return EmployeeCatalog.Statuses.First(x => string.Equals(x, s, StringComparison.OrdinalIgnoreCase));
-        return s;
+        return string.IsNullOrEmpty(s) ? "Active" : Canonical(s, EmployeeCatalog.Statuses);
+    }
+
+    /// <summary>The catalog spelling of a typed value ("store manager" -> "Store Manager"); unknown values go to the validator.</summary>
+    private static string Canonical(string raw, string[] allowed)
+    {
+        var s = raw.Trim();
+        return allowed.FirstOrDefault(x => string.Equals(x, s, StringComparison.OrdinalIgnoreCase)) ?? s;
     }
 }

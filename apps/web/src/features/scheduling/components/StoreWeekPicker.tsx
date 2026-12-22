@@ -95,7 +95,6 @@ export function StoreWeekPicker({ showActions = true, showWeek = true, readyOnly
   const storeItem = stores.data?.find((s) => s.storeCode === store)
   const missing = storeItem
     ? [
-        !storeItem.tcphTarget && t('TCPH target (Cấu hình cửa hàng)'),
         !storeItem.openingTime && t('giờ mở cửa'),
         !storeItem.employeeCount && t('nhân viên đang làm'),
         !storeItem.hasForecast && t('forecast'),
@@ -162,7 +161,7 @@ export function StoreWeekPicker({ showActions = true, showWeek = true, readyOnly
                 ? t('Không tạo lịch cho tuần đã qua hoặc tuần hiện tại. Chỉ tạo lịch từ tuần {d} trở đi.', { d: `${ddmm(first)}/${first.slice(0, 4)}` })
                 : t('Chạy engine cho store-tuần này (lịch cũ sẽ bị thay)')}>
                 <Button type="primary" icon={<ThunderboltOutlined />} loading={!!active || start.isPending} onClick={run}
-                  disabled={!store || !week || pastWeek || missing.length > 0}>
+                  disabled={!store || !week || !storeItem || pastWeek || missing.length > 0}>
                   {active ? t('Đang xếp lịch…') : hasSchedule ? t('Tạo lại lịch') : t('Tạo lịch')}
                 </Button>
               </Tooltip>

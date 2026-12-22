@@ -271,7 +271,7 @@ export function RosterPage() {
           {pending && (
             <Alert type="warning" showIcon style={{ marginBottom: 10 }}
               message={pending.demandMethod === 'cpch'
-                ? t('{n} ca sửa tay đang chờ AM duyệt (CPCH tuần sau khi sửa {a}, ngoài band {lo} – {hi})', {
+                ? t('{n} ca sửa tay đang chờ AM duyệt (CPCH tuần sau khi sửa {a}, ngoài target {lo} – {hi})', {
                   n: pending.editCount, a: pending.cpchAfter?.toFixed(2) ?? '—', lo: pending.cpchMin?.toFixed(2) ?? '—', hi: pending.cpchMax?.toFixed(2) ?? '—' })
                 : t('{n} ca sửa tay đang chờ AM duyệt (TCPH tuần sau khi sửa {a}, ngoài band {lo} – {hi})', {
                   n: pending.editCount, a: pending.tcphAfter?.toFixed(2) ?? '—', lo: pending.tcphMin?.toFixed(2) ?? '—', hi: pending.tcphMax?.toFixed(2) ?? '—' })}
@@ -283,7 +283,9 @@ export function RosterPage() {
               <span className="rb-preview">
                 <InfoCircleOutlined />
                 <b>{t('Chưa có lịch')}</b>
-                <span>{t('forecast, số người cần, target và nhân viên đã có sẵn, bấm "Tạo lịch" để xếp ca')}</span>
+                <span>{view.rows.length
+                  ? t('forecast, số người cần, target và nhân viên đã có sẵn, bấm "Tạo lịch" để xếp ca')
+                  : t('store chưa có nhân viên đang làm: thêm / nhập Excel ở trang Nhân viên trước khi tạo lịch')}</span>
               </span>
             )}
             {w.isStale && <WarningOutlined />}
@@ -389,20 +391,13 @@ export function RosterPage() {
   )
 }
 
-/** Same rule as the API (ScheduleApprovalService.NeedsApproval): week TCPH after the edits outside the band and not
- * closer to the target than before -> the save becomes a request for an AM / OM. */
+/** Same rule as the API (ScheduleApprovalService.NeedsApproval): week CPCH after the edits outside the target range
+ * (8–10) and further from it than before -> the save becomes a request for an AM / OM. */
 function needsApproval(r: ShiftEditBatchResult | null) {
   const a = r?.after
-  if (a?.method === 'cpch') {
-    if (a.cpch == null || a.cpchMin == null || a.cpchMax == null) return false
-    if (a.cpch >= a.cpchMin && a.cpch <= a.cpchMax) return false
-    const b = r?.before?.cpch
-    if (b != null && a.cpchTarget != null) return Math.abs(a.cpch - a.cpchTarget) > Math.abs(b - a.cpchTarget) + 1e-6
-    return true
-  }
-  if (a?.tcph == null || a.tcphMin == null || a.tcphMax == null) return false
-  if (a.tcph >= a.tcphMin && a.tcph <= a.tcphMax) return false
-  const b = r?.before?.tcph
-  if (b != null && a.tcphTarget != null) return Math.abs(a.tcph - a.tcphTarget) > Math.abs(b - a.tcphTarget) + 1e-6
-  return true
+  if (a?.cpch == null || a.cpchMin == null || a.cpchMax == null) return false
+  const lo = a.cpchMin
+  const hi = a.cpchMax
+  const off = (v: number) => Math.max(0, lo - v, v - hi)
+  return off(a.cpch) > off(r?.before?.cpch ?? (lo + hi) / 2) + 1e-6
 }

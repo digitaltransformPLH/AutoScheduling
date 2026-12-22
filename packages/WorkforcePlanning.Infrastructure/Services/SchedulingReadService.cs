@@ -992,7 +992,6 @@ public class SchedulingReadService : ISchedulingReadService
             var status = StatusOf(sc);
             var ok = status is "Có lịch" or "Lịch cũ";
             var reasons = new List<string>();
-            if (st.TcphTarget is null) reasons.Add("Thiếu TCPH target");
             if (st.OpeningTime is null || st.ClosingTime is null) reasons.Add("Thiếu giờ mở cửa");
             if (I(st.EmployeeCount) == 0) reasons.Add("Chưa có nhân viên Active");
             if (!SchedulingValueFormatter.ToBool(st.HasForecast)) reasons.Add("Chưa có forecast");

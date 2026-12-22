@@ -158,7 +158,6 @@ export const EDIT: Record<string, string> = {
   // approvals (07/12)
   'Phê duyệt': 'Approvals',
   'Gửi AM duyệt': 'Send to AM for approval',
-  'TCPH tuần sau khi sửa {a} nằm ngoài band {lo} – {hi}: cần AM duyệt': 'Week TCPH after the edits {a} is outside the band {lo} – {hi}: needs AM approval',
   'Bấm "Gửi AM duyệt": lịch chỉ đổi khi AM / OM duyệt ở trang Phê duyệt.': 'Click "Send to AM for approval": the schedule changes only once an AM / OM approves it on the Approvals page.',
   '{n} ca sửa tay đang chờ AM duyệt (TCPH tuần sau khi sửa {a}, ngoài band {lo} – {hi})': '{n} manual shift edits wait for AM approval (week TCPH after the edits {a}, outside the band {lo} – {hi})',
   'Gửi bởi {by} lúc {at}. Lịch bên dưới chưa có các ca này.': 'Sent by {by} at {at}. The schedule below does not include these shifts yet.',

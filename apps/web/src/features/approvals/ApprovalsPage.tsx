@@ -1,4 +1,4 @@
-// "Phê duyệt": (1) đi hỗ trợ chờ store nhận duyệt, (2) sửa ca tay làm TCPH tuần ra ngoài band chờ AM / OM duyệt.
+// "Phê duyệt": (1) đi hỗ trợ chờ store nhận duyệt, (2) sửa ca tay làm CPCH tuần ra ngoài target chờ AM / OM duyệt.
 import { CheckOutlined, CloseOutlined, RollbackOutlined } from '@ant-design/icons'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { App, Button, Empty, Input, Modal, Select, Space, Table, Tabs, Tag, Tooltip } from 'antd'
@@ -80,10 +80,10 @@ export function ApprovalsPage() {
     },
     { title: 'Số ca', dataIndex: 'editCount', width: 70, align: 'center' },
     {
-      title: <Tooltip title="Chỉ số của cách tính đang lưu trên lịch, trước → sau khi sửa">TCPH / CPCH</Tooltip>, key: 'tcph', width: 230,
+      title: <Tooltip title="CPCH tuần trước → sau khi sửa (yêu cầu cũ có thể tính theo TCPH)">CPCH</Tooltip>, key: 'tcph', width: 230,
       render: (_, r) => r.demandMethod === 'cpch' ? (
         <span>CPCH {n2(r.cpchBefore)} → <b style={{ color: '#b23a1d' }}>{n2(r.cpchAfter)}</b>
-          <div className="roster-emp-meta">band {n2(r.cpchMin)} – {n2(r.cpchMax)} · target {n2(r.cpchTarget)}</div></span>
+          <div className="roster-emp-meta">target {n2(r.cpchMin)} – {n2(r.cpchMax)}</div></span>
       ) : (
         <span>TCPH {n2(r.tcphBefore)} → <b style={{ color: '#b23a1d' }}>{n2(r.tcphAfter)}</b>
           <div className="roster-emp-meta">band {n2(r.tcphMin)} – {n2(r.tcphMax)} · target {n2(r.tcphTarget)}</div></span>
@@ -127,14 +127,14 @@ export function ApprovalsPage() {
       ),
     }] : []),
     {
-      key: 'edits', label: `Sửa lịch ngoài band TCPH${s?.canApproveScheduleEdits ? (s.scheduleEdits ? ` (${s.scheduleEdits})` : '') : s?.myRequests ? ` (${s.myRequests})` : ''}`,
+      key: 'edits', label: `Sửa lịch ngoài target CPCH${s?.canApproveScheduleEdits ? (s.scheduleEdits ? ` (${s.scheduleEdits})` : '') : s?.myRequests ? ` (${s.myRequests})` : ''}`,
       children: (
         <>
           <div className="input-toolbar">
             <span className="input-hint">
               {s?.canApproveScheduleEdits
-                ? 'SM sửa ca làm TCPH tuần ra ngoài band (target ± 5%) và xa target hơn: lịch chỉ đổi khi bạn duyệt'
-                : 'Yêu cầu sửa ca của bạn đang chờ AM / OM duyệt (TCPH tuần ngoài band target ± 5%)'}
+                ? 'SM sửa ca làm CPCH tuần ra ngoài target 8–10 và lệch xa hơn: lịch chỉ đổi khi bạn duyệt'
+                : 'Yêu cầu sửa ca của bạn đang chờ AM / OM duyệt (CPCH tuần ngoài target 8–10)'}
             </span>
             <Select style={{ width: 200 }} value={editStatus} onChange={setEditStatus}
               options={[{ value: 'Pending', label: 'Chờ duyệt' }, { value: '', label: 'Tất cả' }, ...['Approved', 'Rejected', 'Cancelled', 'Superseded'].map((k) => ({ value: k, label: EDIT_STATUS[k].label }))]} />
@@ -174,8 +174,8 @@ export function ApprovalsPage() {
             {s ? `${(s.canApproveSecondments ? s.secondments : 0) + (s.canApproveScheduleEdits ? s.scheduleEdits : 0)} việc chờ bạn duyệt` : 'Phê duyệt'}
           </h1>
           <div className="sub">
-            Đi hỗ trợ: store gốc cho mượn → store nhận chấp nhận thì điều động mới có hiệu lực (engine mới xếp) · Sửa ca tay làm TCPH tuần
-            ngoài band → AM / OM duyệt mới lưu
+            Đi hỗ trợ: store gốc cho mượn → store nhận chấp nhận thì điều động mới có hiệu lực (engine mới xếp) · Sửa ca tay làm CPCH tuần
+            ngoài target → AM / OM duyệt mới lưu
           </div>
         </div>
       </div>

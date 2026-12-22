@@ -192,7 +192,9 @@ public class EmployeeAdminService : IEmployeeAdminService
         var entity = await _db.Employees.FirstOrDefaultAsync(e => e.Id == id, cancellationToken);
         if (entity is null) return false;
 
-        _db.Employees.Remove(entity);
+        // employees are never removed (history, skills, secondments point to them): "delete" = stop scheduling them
+        entity.Status = "Inactive";
+        entity.UpdatedAt = DateTimeOffset.UtcNow;
         await _db.SaveChangesAsync(cancellationToken);
         return true;
     }

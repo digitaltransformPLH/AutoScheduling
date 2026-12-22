@@ -32,7 +32,7 @@ type Props = {
   error?: string | null
   changes: DraftChange[]
   onSave: () => void
-  /** TCPH after the edits is outside the band: saving sends them to an AM / OM instead */
+  /** week CPCH after the edits is outside the target range: saving sends them to an AM / OM instead */
   needsApproval?: boolean
   /** drop unsaved changes (one, or both days of a drag & drop); the rules are checked again */
   onRemove: (keys: string[]) => void
@@ -77,12 +77,13 @@ export function Summary({ before, after }: { before?: ShiftCheckSummary | null; 
   const hi = after.tcphMax ?? Infinity
   return (
     <div className="ce-summary">
-      {after.method === 'cpch' && (
-        <Delta label={t('CPCH tuần (khung {min}–{max})', { min: fmt(after.cpchMin, 2), max: fmt(after.cpchMax, 2) })} a={before.cpch} b={after.cpch} d={2}
+      {after.method === 'cpch' ? (
+        <Delta label={t('CPCH tuần (target {min}–{max})', { min: fmt(after.cpchMin, 2), max: fmt(after.cpchMax, 2) })} a={before.cpch} b={after.cpch} d={2}
           good={(v) => v >= (after.cpchMin ?? 0) - 1e-9 && v <= (after.cpchMax ?? Infinity) + 1e-9} />
-      )}
+      ) : (
       <Delta label={t('TCPH tuần (khung {min}–{max})', { min: fmt(after.tcphMin, 2), max: fmt(after.tcphMax, 2) })} a={before.tcph} b={after.tcph} d={2}
         good={(v) => v >= lo - 1e-9 && v <= hi + 1e-9} />
+      )}
       <Delta label={t('Giờ công tuần')} a={before.laborHours} b={after.laborHours} unit="h" />
       <Delta label={t('Thiếu người so với nhu cầu')} a={before.staffGapHours} b={after.staffGapHours} unit={` ${t('giờ-người')}`}
         good={(v) => v <= (before.staffGapHours ?? 0) + 1e-9} />
@@ -124,11 +125,8 @@ export function ConfirmEditsModal({ open, onClose, checking, saving, result, err
         <div className="ce-body">
           {needsApproval && (
             <Alert type="warning" showIcon style={{ marginBottom: 10 }}
-              message={result.after?.method === 'cpch'
-                ? t('CPCH tuần sau khi sửa {a} nằm ngoài band {lo} – {hi}: cần AM duyệt', {
-                  a: result.after?.cpch?.toFixed(2) ?? '—', lo: result.after?.cpchMin?.toFixed(2) ?? '—', hi: result.after?.cpchMax?.toFixed(2) ?? '—' })
-                : t('TCPH tuần sau khi sửa {a} nằm ngoài band {lo} – {hi}: cần AM duyệt', {
-                  a: result.after?.tcph?.toFixed(2) ?? '—', lo: result.after?.tcphMin?.toFixed(2) ?? '—', hi: result.after?.tcphMax?.toFixed(2) ?? '—' })}
+              message={t('CPCH tuần sau khi sửa {a} nằm ngoài target {lo} – {hi}: cần AM duyệt', {
+                a: result.after?.cpch?.toFixed(2) ?? '—', lo: result.after?.cpchMin?.toFixed(2) ?? '—', hi: result.after?.cpchMax?.toFixed(2) ?? '—' })}
               description={t('Bấm "Gửi AM duyệt": lịch chỉ đổi khi AM / OM duyệt ở trang Phê duyệt.')} />
           )}
           {errs > 0 ? (

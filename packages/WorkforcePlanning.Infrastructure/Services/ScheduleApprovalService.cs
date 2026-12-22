@@ -10,7 +10,7 @@ namespace WorkforcePlanning.Infrastructure.Services;
 
 /// <summary>
 /// Shift edit requests waiting for an AM / OM (sched.schedule_edit_request, migration 0020) [DECISION 07-Dec-2026, Thanh]:
-/// a SM's manual edits whose week TCPH ends outside the band (target x [0.95, 1.05]) and moves away from the target are
+/// a SM's manual edits whose week CPCH ends outside the target range (8-10) and moves away from it are
 /// stored here instead of being written; the approver applies them (same engine call as a direct save) or rejects them.
 /// A new request of the same store-week supersedes the older pending one.
 /// </summary>
@@ -27,23 +27,13 @@ public class ScheduleApprovalService : IScheduleApprovalService
 
     private SqlConnection Connect() => new(_connectionString);
 
-    /// <summary>Outside the band after the edits, and not closer to the target than before (an edit that brings an
-    /// out-of-band week back towards the target needs no approval).</summary>
+    /// <summary>Week CPCH after the edits outside the target range (engine Config cpch_min..cpch_max = 8-10) and further
+    /// from it than before (an edit that brings the week back towards the range needs no approval).</summary>
     public bool NeedsApproval(ShiftCheckSummaryDto? before, ShiftCheckSummaryDto? after)
     {
-        if (string.Equals(after?.Method, "cpch", StringComparison.OrdinalIgnoreCase))
-        {
-            if (after?.Cpch is not { } c || after.CpchMin is not { } clo || after.CpchMax is not { } chi) return false;
-            if (c >= clo && c <= chi) return false;
-            if (before?.Cpch is { } cb && after.CpchTarget is { } ct)
-                return Math.Abs(c - ct) > Math.Abs(cb - ct) + 1e-6;
-            return true;
-        }
-        if (after?.Tcph is not { } t || after.TcphMin is not { } lo || after.TcphMax is not { } hi) return false;
-        if (t >= lo && t <= hi) return false;
-        if (before?.Tcph is { } b && after.TcphTarget is { } target)
-            return Math.Abs(t - target) > Math.Abs(b - target) + 1e-6;
-        return true;
+        if (after?.Cpch is not { } c || after.CpchMin is not { } lo || after.CpchMax is not { } hi) return false;
+        double Off(double v) => Math.Max(0, Math.Max(lo - v, v - hi));
+        return Off(c) > Off(before?.Cpch ?? (lo + hi) / 2) + 1e-6;
     }
 
     public async Task<int> CreateAsync(

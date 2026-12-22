@@ -152,7 +152,6 @@ public class StoreConfigService : IStoreConfigService
             _db.OpsStoreConfigs.Add(config);
         }
 
-        config.TcphTarget = request.TcphTarget;
         config.TcphCeilingMult = request.TcphCeilingMult;
         config.OpenStaff = request.OpenStaff;
         config.CloseStaff = request.CloseStaff;

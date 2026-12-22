@@ -35,7 +35,6 @@ export type StoreConfigDetailDto = {
 }
 
 export type UpsertStoreConfigRequest = {
-  tcphTarget: number
   tcphCeilingMult: number
   openStaff: number
   closeStaff: number

@@ -14,7 +14,6 @@ internal static class StoreConfigExcelColumns
     public static readonly string[] Headers =
     [
         "Mã Plant",
-        "TCPH target",
         "Hệ số trần TCPH",
         "Open staff",
         "Close staff",
@@ -25,8 +24,6 @@ internal static class StoreConfigExcelColumns
     [
         "mã plant", "ma plant", "plant", "mã cửa hàng", "ma cua hang", "plant code"
     ];
-
-    public static readonly string[] TcphTargetAliases = ["tcph target", "tcph_target", "tcphtarget"];
 
     public static readonly string[] CeilingAliases =
     [
@@ -127,17 +124,6 @@ internal sealed class StoreConfigExcelService
             return result;
         }
 
-        if (!TryResolveColumn(headerMap, StoreConfigExcelColumns.TcphTargetAliases, out var tcphCol))
-        {
-            result.Failed = 1;
-            result.Errors.Add(new StoreConfigImportRowErrorDto
-            {
-                Row = 1,
-                Message = "Thiếu cột TCPH target."
-            });
-            return result;
-        }
-
         TryResolveColumn(headerMap, StoreConfigExcelColumns.CeilingAliases, out var ceilingCol);
         TryResolveColumn(headerMap, StoreConfigExcelColumns.OpenAliases, out var openCol);
         TryResolveColumn(headerMap, StoreConfigExcelColumns.CloseAliases, out var closeCol);
@@ -169,12 +155,8 @@ internal sealed class StoreConfigExcelService
                 if (!storeByCode.TryGetValue(resolvedPlant, out var store))
                     throw new ArgumentException($"Cửa hàng {resolvedPlant} không tồn tại.");
 
-                if (!TryGetDecimal(ws, row, tcphCol, out var tcphTarget) || tcphTarget <= 0)
-                    throw new ArgumentException("TCPH target phải > 0.");
-
                 var request = new UpsertStoreConfigRequest
                 {
-                    TcphTarget = tcphTarget,
                     TcphCeilingMult = ceilingCol > 0 && TryGetDecimal(ws, row, ceilingCol, out var ceiling)
                         ? ceiling
                         : OpsStoreConfigDefaultsDto.TcphCeilingMult,
@@ -193,7 +175,6 @@ internal sealed class StoreConfigExcelService
 
                 if (existingConfigs.TryGetValue(store.Id, out var entity))
                 {
-                    entity.TcphTarget = request.TcphTarget;
                     entity.TcphCeilingMult = request.TcphCeilingMult;
                     entity.OpenStaff = request.OpenStaff;
                     entity.CloseStaff = request.CloseStaff;
@@ -207,7 +188,6 @@ internal sealed class StoreConfigExcelService
                     entity = new OpsStoreConfig
                     {
                         StoreId = store.Id,
-                        TcphTarget = request.TcphTarget,
                         TcphCeilingMult = request.TcphCeilingMult,
                         OpenStaff = request.OpenStaff,
                         CloseStaff = request.CloseStaff,
@@ -262,11 +242,10 @@ internal sealed class StoreConfigExcelService
 
             if (cfg is not null)
             {
-                ws.Cell(r, 2).Value = cfg.TcphTarget;
-                ws.Cell(r, 3).Value = cfg.TcphCeilingMult;
-                ws.Cell(r, 4).Value = cfg.OpenStaff;
-                ws.Cell(r, 5).Value = cfg.CloseStaff;
-                ws.Cell(r, 6).Value = cfg.MinStaffPerSlot;
+                ws.Cell(r, 2).Value = cfg.TcphCeilingMult;
+                ws.Cell(r, 3).Value = cfg.OpenStaff;
+                ws.Cell(r, 4).Value = cfg.CloseStaff;
+                ws.Cell(r, 5).Value = cfg.MinStaffPerSlot;
             }
 
             r++;

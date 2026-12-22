@@ -1,4 +1,4 @@
-// Cấu hình cửa hàng: one row per store of the user (TCPH target, opening / closing staff, buffers, closed days).
+// Cấu hình cửa hàng: one row per store of the user (opening / closing staff, buffers, closed days).
 // Same layout as Kỹ năng nhân viên: header, buttons, import result, table card.
 import { DownloadOutlined, EditOutlined, EyeOutlined, UploadOutlined } from '@ant-design/icons'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
@@ -79,7 +79,6 @@ export function StoreConfigPage() {
       title: 'Cửa hàng', dataIndex: 'storeName', width: 260,
       render: (v: string, r) => <><b>{v}</b><div className="roster-emp-meta">{r.storeCode}</div></>,
     },
-    num('TCPH target', 'tcphTarget', 2),
     num('Người mở cửa', 'openStaff'),
     num('Người đóng cửa', 'closeStaff'),
     num('Tối thiểu / giờ', 'minStaffPerSlot'),
@@ -113,7 +112,7 @@ export function StoreConfigPage() {
             {total === undefined ? 'Thông số xếp lịch theo cửa hàng' : `${configured}/${items.length} cửa hàng trong trang đã cấu hình · ${total} cửa hàng`}
           </h1>
           <div className="sub">
-            TCPH target dùng tính số người cần mỗi giờ (band tuần ±5%) · trước giờ mở / sau giờ đóng cửa là bội số 30 phút (store 24h = 0) ·
+            Trước giờ mở / sau giờ đóng cửa là bội số 30 phút (store 24h = 0) ·
             ngày đóng cửa = không xếp ca
           </div>
         </div>

@@ -41,7 +41,6 @@ public class StoreConfigDetailDto
 
 public class UpsertStoreConfigRequest
 {
-    public decimal TcphTarget { get; set; }
     public decimal TcphCeilingMult { get; set; } = OpsStoreConfigDefaultsDto.TcphCeilingMult;
     public int OpenStaff { get; set; } = OpsStoreConfigDefaultsDto.OpenStaff;
     public int CloseStaff { get; set; } = OpsStoreConfigDefaultsDto.CloseStaff;

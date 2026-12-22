@@ -124,8 +124,8 @@ public class SchedulingController : ControllerBase
         var wk = ParseWeek(week);
         if (!request.DryRun && await MissingReasonAsync(request.Edits, cancellationToken) is { } why)
             return BadRequest(new { detail = why });
-        // SM: edits that leave the week TCPH outside the band (and further from the target) wait for an AM / OM
-        // (Báo cáo khu vực permission); inside the band they are saved as before. Approvers save directly.
+        // SM: edits that leave the week CPCH outside the target range (and further from it) wait for an AM / OM
+        // (Báo cáo khu vực permission); inside the range they are saved as before. Approvers save directly.
         if (!request.DryRun && !await _currentUser.HasPermissionAsync(PermissionCodes.PlanningAnalysisView, cancellationToken))
         {
             var check = await _runs.EditShiftsAsync(store, wk,
@@ -138,7 +138,7 @@ public class SchedulingController : ControllerBase
                 check.PendingApproval = true;
                 check.ApprovalRequestId = id;
                 check.Saved = false;
-                check.Message = $"TCPH tuần sau khi sửa {check.After!.Tcph:0.00} ngoài band {check.After.TcphMin:0.00}–{check.After.TcphMax:0.00}: "
+                check.Message = $"CPCH tuần sau khi sửa {check.After!.Cpch:0.00} ngoài target {check.After.CpchMin:0.##}–{check.After.CpchMax:0.##}: "
                                 + $"đã gửi AM duyệt {request.Edits.Count} ca. Lịch chỉ đổi khi AM duyệt.";
                 return Ok(check);
             }
