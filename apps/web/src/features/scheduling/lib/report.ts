@@ -1,6 +1,6 @@
 // Trang "Báo cáo": group the daily facts of a store (GET /report) into weeks (CW / W+1 / W+2), payroll periods
 // (MTW, 26 -> 25) and the payroll year (YTW). Past days use actual sales / TC / cups, the rest the forecast;
-// hours use chấm công when it exists, else the stored schedule; labor cost = SAP 641170* of past months (spread over the
+// hours use chấm công when it exists, else the stored schedule; labor cost = SAP 641170* of closed months (spread over the
 // days by hours, as FIN), else rate x chấm công hours, else the schedule estimate (decisions 18-Dec-2026).
 // Target = CPCH 8-10 for every store, not the ISB target: target hours = cups / 10 .. cups / 8 and only hours outside
 // that range are a gap [DECISION 18-Dec-2026, Thanh; the engine still sizes each slot on the ISB target].
@@ -12,12 +12,18 @@ export const CPCH_MIN = 8
 export const CPCH_MAX = 10
 
 export type HoursSource = 'attendance' | 'schedule' | 'mixed' | null
-export type CostSource = 'sap' | 'estimate' | 'mixed' | null
 
 export type Agg = {
   days: number
   /** days that COL % is computed on (have both cost and sales) */
   costDays: number
+  /** days with sales (actual or forecast); costDays split by source: SAP closed month / rate x chấm công / schedule */
+  salesDays: number
+  /** days with sales above 0: ADS = sales / sellDays */
+  sellDays: number
+  sapDays: number
+  estAttDays: number
+  estSchDays: number
   /** days with actual sales data / with forecast / with any hours */
   actualDays: number
   forecastDays: number
@@ -45,7 +51,6 @@ export type Agg = {
   /** labor cost and the sales of the days that have a cost (COL %) */
   cost: number | null
   costSales: number | null
-  costSource: CostSource
 }
 
 const add = (a: number | null, b: number | null | undefined) => (b === null || b === undefined ? a : (a ?? 0) + b)
@@ -59,14 +64,12 @@ export type AggMode = 'mix' | 'forecast' | 'actual'
 /** Sum the days in [from, to] (ISO, inclusive). */
 export function aggregate(days: StoreReportDay[], from: string, to: string, mode: AggMode = 'mix'): Agg {
   const r: Agg = {
-    days: 0, costDays: 0, actualDays: 0, forecastDays: 0, hourDays: 0, tc: null, cups: null, sales: null,
+    days: 0, costDays: 0, salesDays: 0, sellDays: 0, sapDays: 0, estAttDays: 0, estSchDays: 0, actualDays: 0, forecastDays: 0, hourDays: 0, tc: null, cups: null, sales: null,
     forecastTc: null, forecastCups: null, forecastSales: null, actTc: null, actCups: null, actSales: null, hours: null, source: null, targetMin: null,
-    targetMax: null, cpchHours: null, hourCups: null, cost: null, costSales: null, costSource: null,
+    targetMax: null, cpchHours: null, hourCups: null, cost: null, costSales: null,
   }
   let att = 0
   let sch = 0
-  let sap = 0
-  let est = 0
   for (const raw of days) {
     if (raw.date < from || raw.date > to) continue
     const d = {
@@ -90,6 +93,8 @@ export function aggregate(days: StoreReportDay[], from: string, to: string, mode
     r.cups = add(r.cups, cups)
     const sales = actual ? d.actualSales : d.forecastSales
     r.sales = add(r.sales, sales)
+    if (sales !== null) r.salesDays++
+    if (sales !== null && sales > 0) r.sellDays++
     r.forecastTc = add(r.forecastTc, d.forecastTc)
     r.forecastCups = add(r.forecastCups, d.forecastCups)
     r.forecastSales = add(r.forecastSales, d.forecastSales)
@@ -107,8 +112,9 @@ export function aggregate(days: StoreReportDay[], from: string, to: string, mode
       r.cost = add(r.cost, cost)
       r.costSales = add(r.costSales, sales)
       r.costDays++
-      if (d.sapCost !== null) sap++
-      else est++
+      if (d.sapCost !== null) r.sapDays++
+      else if (d.attendanceCost !== null) r.estAttDays++
+      else r.estSchDays++
     }
     const fromAtt = d.attendanceHours !== null
     const hours = fromAtt ? d.attendanceHours : d.scheduleRegularHours
@@ -122,12 +128,18 @@ export function aggregate(days: StoreReportDay[], from: string, to: string, mode
   }
   r.hourDays = att + sch
   r.source = att && sch ? 'mixed' : att ? 'attendance' : sch ? 'schedule' : null
-  r.costSource = sap && est ? 'mixed' : sap ? 'sap' : est ? 'estimate' : null
   return r
 }
 
+/** ADS (average daily sales, excl. VAT) = sales / days with sales; for several stores the days are store-days, so it stays the
+ *  average of one store on one day [23-Dec-2026, Thanh]. adsForecast = forecast of the same days (mode 'actual'). */
+export const ads = (a: Agg) => (a.sales !== null && a.sellDays ? a.sales / a.sellDays : null)
+export const adsForecast = (a: Agg) => (a.forecastSales !== null && a.sellDays ? a.forecastSales / a.sellDays : null)
 export const cpch = (a: Agg) => (a.hourCups !== null && a.cpchHours ? a.hourCups / a.cpchHours : null)
 export const colPct = (a: Agg) => (a.cost !== null && a.costSales ? (100 * a.cost) / a.costSales : null)
+/** COL % to show for a period: null when less than half of its days have a cost (5 SAP days of November are not the COL of
+ *  the period 26/11 - 25/12) [23-Dec-2026, Thanh]. */
+export const colShown = (a: Agg) => (a.costDays * 2 >= a.salesDays ? colPct(a) : null)
 /** Target hours range of the days that have hours and cups (CPCH 10 .. CPCH 8). */
 export const hourRange = (a: Agg) =>
   a.hourCups !== null && a.cpchHours ? { min: a.hourCups / CPCH_MAX, max: a.hourCups / CPCH_MIN } : null

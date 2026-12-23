@@ -195,14 +195,14 @@ export function useWorkingTime(month: string | null, stores: string[], employees
   })
 }
 
-export function useAreaReport(week: string | null, om: string | null, am: string | null) {
+/** Báo cáo khu vực: every store of the user x segments ("from:to,from:to"); plan = forecast-only + actual-only sums. */
+export function useAreaReport(week: string, segments: string, plan: boolean) {
   const v = useDataVersion()
   return useQuery({
-    queryKey: ['sched', 'area', { week, om, am }, v],
-    queryFn: () => getJson<Envelope<AreaReport>>('/area', { week, om, am }),
+    queryKey: ['sched', 'area', { week, segments, plan }, v],
+    queryFn: () => getJson<Envelope<AreaReport>>('/area', { week, segments, plan }),
     select: (r) => r.data,
-    enabled: !!week,
-    placeholderData: keepPreviousData,
+    staleTime: 10 * 60_000,          // ~280 stores: 7-13 s, keep it while switching tabs
   })
 }
 

@@ -16,7 +16,8 @@ export const GROUPS: { key: GroupKey; label: string; hint: string }[] = [
 export function groupOf(e: { position: string; employmentType: string; laborGroup: string; homeStore?: string | null }, store: string): GroupKey {
   if (e.homeStore && e.homeStore !== store) return 'support'
   if (/^(NSO|Training)$/i.test(e.laborGroup)) return 'nso'
-  if (isManagerPos(e.position)) return 'manager'
+  // chức danh tiếng Việt: file chấm công HR của người không còn trong danh sách nhân viên
+  if (isManagerPos(e.position) || /^(Quản lý|Giám sát)/i.test(e.position)) return 'manager'
   return e.employmentType === 'FT' ? 'ft' : 'pt'
 }
 

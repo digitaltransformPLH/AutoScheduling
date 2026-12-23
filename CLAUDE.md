@@ -94,7 +94,8 @@ User: Thanh (OPS, Phúc Long). Trả lời bằng tiếng Việt, giữ thuật 
   MOD vẫn nằm trong số người cần mỗi slot; mọi slot phải có MOD (= rule có quản lý). TS `countsAsMod` phải giống.
 - Chốt 1 cách xếp (18/12): CPCH đảm bảo đủ người, trang Lịch làm việc chỉ còn nút "Tạo lịch" / "Tạo lại lịch" (gửi `priority: coverage`,
   không keepBoth), bỏ nút + kicker so sánh; code theo target / so sánh / 2 bản vẫn giữ để bật lại. Coverage first vẫn giữ CPCH ngày / tuần
-  trong [8, 10] cho mọi store (`Config.cpch_min/cpch_max`, trọng số "range" 1e10 trên các term đủ người, dưới MOD; cảnh báo `CPCH_OUT_OF_RANGE`).
+  trong [8, 10] cho mọi store (`Config.cpch_min/cpch_max`, trọng số "range" 1e10 trên các term đủ người, dưới MOD; cảnh báo `CPCH_OUT_OF_RANGE`;
+  23/12: mọi cảnh báo / cờ đạt target / giờ target CPCH của engine theo 8–10 qua `StoreParams.cpch_range`, band ISB ±5% chỉ còn cho bước xếp ca).
   Đủ người = 1 rule phẳng mọi slot (chốt 18/12): thiếu 1 người-giờ = dư 3 người-giờ (`gap_lin` 3e4 / `over_lin` 1e4, env `SCHED_GAP_OVER_RATIO`; 1:3 tốt hơn 1:2 trên 9 store pilot),
   không chia cao điểm / thấp điểm, không bình phương (các term staff_gap² / peak_gap / evening / overstaff / excess_sq = 0 ở coverage first).
   Coverage first tắt phạt band target ±5% (`band` = 0, 18/12): chỉ còn khoảng CPCH 8–10 (store target 10 bị kéo thiếu người giờ trưa).
@@ -142,22 +143,30 @@ User: Thanh (OPS, Phúc Long). Trả lời bằng tiếng Việt, giữ thuật 
   từ 26/12 năm trước đến hết W+2, web gộp ở `lib/report.ts`): luôn tính từ tuần này, không còn chọn tuần ở đầu trang (thanh trên = tab + chọn store; mỗi tab có header riêng: tiêu đề + kỳ
   bên trái, filter bên phải); tab Weekly (tên tab Weekly / Month to Week / Year to Week; tuần này 2 cột: Dự báo = forecast + lịch cả tuần, Thực tế = cộng dồn các ngày đã có sales
   kèm % so với dự báo cùng ngày, chỉ cho Sales / TC / Số ly; từ Giờ công trở xuống tuần này chỉ hiện Dự báo (ô Thực tế để trống); W+1, W+2 cột Dự báo so với dự báo tuần này;
-  W+2 trống khi chưa có forecast; không gợi ý giờ bù), MTW (tuần của kỳ lương 26 → 25, chọn kỳ T{tháng}/{năm}, bấm tuần xổ giờ trả lương
-  từng NV lịch / chấm công từ `working-time`; bảng giờ trả lương từng NV cả kỳ chia 5 nhóm như trang Lịch (Manager / FT / PT / NSO Training / Hỗ trợ),
+  W+2 trống khi chưa có forecast; không gợi ý giờ bù), MTW (tuần của kỳ lương 26 → 25, chọn kỳ T{tháng}/{năm}, bấm tuần xổ bảng từng NV
+  (cột Mã NV / Họ tên / Nhóm / Chức vụ / Loại HĐ / Store gốc, Giờ trên lịch = giờ ca `weekWorkHours`, chấm công: làm / nghỉ có lương / OT / trả lương) từ `working-time`; bảng giờ trả lương từng NV cả kỳ chia 5 nhóm như trang Lịch (Manager / FT / PT / NSO Training / Hỗ trợ),
   cột từng tuần (đậm = chấm công, thường = lịch, ~ = ước tính) + dự kiến cả kỳ = tuần đã qua chấm công, còn lại lịch, tuần trống theo bình quân ngày; PT dự kiến ≥ 90h gắn nhãn BHXH),
   YTW (từng kỳ lương, chọn năm lương, bấm kỳ xổ từng tuần). Giờ công = chấm công, ngày chưa có thì giờ Regular của lịch; CPCH / COL / lệch chỉ
   tính trên ngày có giờ công. CPCH target = lịch gần tuần nhất (store chưa có lịch → không có giờ target). Dự báo ngày không có lịch =
   forecast mới nhất × cup per TC theo giờ; sales dự báo = TC × AvgTicket (`labor_cost_rate`); sales thực tế = `NetSalesExclVat`
   (chưa VAT như SAP TK 511, COL % so được với FIN; T1–T11/2026 SAP: 2019 12,8%, 2030 12,4%).
-  Chi phí của COL %: tháng trước tháng hiện tại = chi phí SAP 641170* (`sync-sap-cost` → `sched.sap_labor_cost_monthly`, migration 0035,
-  ACDOCA store × tháng, chia cho từng ngày theo giờ công chấm công / lịch), còn lại = đơn giá giờ × giờ (ước tính); nhãn SAP / Ước tính.
+  Chi phí của COL %: tháng ĐÃ CHỐT SỔ (23/12: SAP hạch toán lương ngày cuối tháng, ghi trong ngày 2–8 tháng sau; chốt = `LoadedAt` từ ngày 10
+  tháng sau và chi phí > 0, `SapClosedSql`; trước đó chỉ có bút đảo trích trước, số âm) = chi phí SAP 641170* (`sync-sap-cost` → `sched.sap_labor_cost_monthly`, migration 0035,
+  ACDOCA store × tháng, chia cho từng ngày theo giờ công chấm công / lịch), còn lại = đơn giá giờ × giờ (ước tính); nhãn SAP / Ước tính (chấm công / lịch) + số ngày;
+  dưới nửa số ngày có chi phí → không hiện COL % (`colShown`). Chart MTW + YTW (`PeriodChart`): cột Sales / TC / Số ly, đường Giờ công / CPCH / COL %.
   Tháng SAP còn mở (trích trước / đảo) → chạy lại `sync-sap-cost` (thay các store-tháng đọc được).
+- ADS (23/12, Average Daily Sales) = sales chưa VAT ÷ số ngày có sales > 0 (`sellDays`); nhiều store = chia cho store-ngày, tức bình quân 1 store 1 ngày. Có ở card, chart, bảng
+  của Báo cáo, Báo cáo khu vực (`ads()` trong `lib/report.ts`, `AreaAggDto.SellDays`) và Báo cáo pilot (chỉ ngày có cả dự báo và thực tế). Trên chart ADS là 1 line trong chart có sẵn (không thêm khung / chart mới); Weekly của store chỉ vẽ ADS thực tế.
 - Target giờ công hiển thị (18/12): không theo ISB nữa, mọi store target = CPCH 8–10 → giờ target = số ly ÷ 10 đến số ly ÷ 8;
   chỉ phần ngoài khoảng mới là lệch (trang Báo cáo, card + góc bảng Lịch làm việc). Engine vẫn tính số người cần mỗi slot theo CPCH ISB.
 - Tab "Báo cáo khác" (3 báo cáo cũ) đã bỏ 22/12. Trang "Tổng quan" đã bỏ 03/12, URL `/scheduling` chuyển về Lịch làm việc.
-  "Báo cáo khu vực" (`/api/v1/sched/area`, OM/AM từ `dim_store_detail` qua
-  `sched.vw_store_org`; không truyền om = OM đầu tiên, `om=*` = tất cả store của user). Số OM/AM tính lại từ tổng.
-  Khu vực có "Giờ công theo tháng" (kỳ lương 26 → 25, `/api/v1/sched/working-time`, view `sched.vw_working_time_daily` migration 0015):
+  "Báo cáo khu vực" (23/12, `GET /api/v1/sched/area?week=&segments=from:to,…&plan=`, OM/AM từ `sched.vw_store_org`): cùng chỉ số và kỳ với trang Báo cáo
+  (Weekly: tuần này / W+1 / W+2, MTW, YTW), mọi store của user: 7 card (sales, TC, ly, giờ công, CPCH, COL %, lịch đã xếp / tổng store), `PeriodChart`,
+  bảng OM → AM → Store có cột "Store chưa xếp lịch" (tuần đang chọn, MTW / YTW = tuần cuối kỳ). Số theo ngày dùng chung `BuildStoreReportsAsync` với trang Báo cáo;
+  server cộng sẵn store × segment (`AreaAggDto.Of` = bản C# của `aggregate()` trong `lib/report.ts`, sửa phải sửa cả 2). CPCH / COL % nhóm chỉ tính store có giờ công /
+  chi phí và luôn ghi n/N store. Store chưa có `labor_cost_rate`: sales dự báo = TC × bill bình quân thực tế 4 tuần trước (cả trang Báo cáo). Đã bỏ các chart xu hướng
+  TCPH / giờ công / TC và "Số liệu khu vực theo tuần".
+  Tab MTW của khu vực có "Giờ công theo tháng" (kỳ lương 26 → 25, `/api/v1/sched/working-time`, view `sched.vw_working_time_daily` migration 0015):
   giờ trả lương / nghỉ có lương / OT theo store và từng NV, nguồn Lịch (`ScheduleRoster`) hoặc Chấm công (`actual_attendance`); 1 công = 8h.
 - Back-test (demo): forecast chỉ có đến tuần 09/11/2026; lịch bận tuần `SCHED_DEFAULT_AVAILABILITY_WEEK` được dùng lại theo thứ.
 - Không commit `.env`, `data/*.xlsx`, `reports/`, `dist`, `openapi.json`, `appsettings.Development.json`. Không để lại `__pycache__`.

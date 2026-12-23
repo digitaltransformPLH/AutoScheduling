@@ -458,68 +458,49 @@ export type WeekTrend = {
   storeCount?: number
 }
 
-/** Báo cáo khu vực (OM / AM) */
-export type AreaStatus = 'Có lịch' | 'Lịch cũ' | 'Không xếp được' | 'Chưa có lịch'
-
+/** Báo cáo khu vực: sums of a store over a segment (day / week / payroll period), same rules as aggregate() in lib/report.ts */
+export type AreaAgg = {
+  days: number
+  costDays: number
+  salesDays: number
+  /** days with sales above 0 (ADS) */
+  sellDays: number
+  sapDays: number
+  estAttDays: number
+  estSchDays: number
+  actualDays: number
+  forecastDays: number
+  attDays: number
+  schDays: number
+  tc?: number | null
+  cups?: number | null
+  sales?: number | null
+  forecastTc?: number | null
+  forecastCups?: number | null
+  forecastSales?: number | null
+  hours?: number | null
+  cpchHours?: number | null
+  hourCups?: number | null
+  cost?: number | null
+  costSales?: number | null
+  lastActual?: string | null
+}
+export type AreaStatus = 'Có lịch' | 'Lịch cũ' | 'Không xếp được'
 export type AreaStoreRow = {
   storeCode: string
   storeName: string
   operationManager: string
   areaManager: string
-  region?: string | null
-  readyToSchedule: boolean
-  /** thiếu input (TCPH target / giờ mở cửa / NV / forecast) */
+  /** thiếu input (giờ mở cửa / NV / forecast) */
   notReadyReason?: string | null
-  employeeCount: number
-  status: AreaStatus
-  createdAt?: string | null
-  createdBy?: string | null
-  staleChangedAt?: string | null
-  manualEdits: number
-  errorCount: number
-  warningCount: number
-  forecastTc?: number | null
-  actualTc?: number | null
-  actualDays: number
-  regularHours?: number | null
-  trainingHours?: number | null
-  nsoHours?: number | null
-  alHours?: number | null
-  laborHours?: number | null
-  targetHoursMin?: number | null
-  targetHoursMax?: number | null
-  tcph?: number | null
-  actualTcph?: number | null
-  tcphTarget?: number | null
-  tcphMin?: number | null
-  tcphMax?: number | null
-  tcphInTarget?: boolean | null
-  openDays: number
-  daysInTarget: number
-  slots: number
-  /** khung giờ mở cửa thiếu người so với nhu cầu */
-  staffGapSlots: number
-  neededStaffHours: number
-  missingStaffHours: number
-  hoursWithoutManager: number
-  staffCoveragePct?: number | null
-  managerCoveragePct?: number | null
-  skillCoveragePct?: number | null
-  estLaborCost?: number | null
-  estRevenue?: number | null
-  estLaborCostPct?: number | null
+  /** tuần có lịch lưu trên platform (không có dòng = chưa có lịch) */
+  weeks: { weekStart: string; status: AreaStatus }[]
+  /** 1 tổng / segment: mix (MTW, YTW) hoặc forecast + actual (Weekly) */
+  mix?: AreaAgg[]
+  forecast?: AreaAgg[]
+  actual?: AreaAgg[]
 }
-
-export type AreaReport = {
-  weekStart: string
-  /** OM đang xem (API chọn OM đầu tiên khi chưa lọc); null = tất cả OM */
-  operationManager?: string | null
-  weeks: string[]
-  org: { operationManager: string; areaManager: string; storeCount: number }[]
-  stores: AreaStoreRow[]
-  trend: WeekTrend[]
-  tcphBandPct: number
-}
+export type AreaReport = { weekStart: string; from: string; to: string; stores: AreaStoreRow[] }
 
 /** Giờ công theo tháng (kỳ lương 26 -> 25): lịch (sched.ScheduleRoster) và chấm công HR (sched.actual_attendance) */
 export type WorkingTimeCells = {
@@ -530,6 +511,10 @@ export type WorkingTimeCells = {
   coveredDays: number
   /** giờ trả lương từng tuần của kỳ; null = tuần chưa có dữ liệu */
   weekPaidHours: (number | null)[]
+  /** cùng các tuần đó: giờ làm (lịch = giờ các ca), nghỉ có lương, OT */
+  weekWorkHours: (number | null)[]
+  weekPaidLeaveHours: (number | null)[]
+  weekOtHours: (number | null)[]
 }
 
 export type WorkingTimeRow = {

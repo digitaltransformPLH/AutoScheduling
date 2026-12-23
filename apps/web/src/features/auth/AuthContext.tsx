@@ -7,6 +7,7 @@ import {
   useState,
   type ReactNode,
 } from 'react'
+import { queryClient } from '../../app/queryClient'
 import { ApiError } from '../../shared/api/http'
 import * as authApi from './api'
 import type { LoginRequest, MeResponse } from '../../shared/api/types'
@@ -58,6 +59,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const login = useCallback(async (body: LoginRequest) => {
     const data = await authApi.login(body)
+    // Cached lists belong to the previous account: never show them to the one signing in.
+    queryClient.clear()
     setMe(data)
     return data
   }, [])
@@ -67,6 +70,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       await authApi.logout()
     } finally {
       setMe(null)
+      queryClient.clear()
     }
   }, [])
 

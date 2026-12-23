@@ -279,10 +279,11 @@ public interface ISchedulingReadService
         string? employeesOf,
         CancellationToken cancellationToken = default);
 
+    /// <summary>Báo cáo khu vực: stores of the user x segments, same numbers as the store report.</summary>
     Task<AreaReportDto> GetAreaReportAsync(
         DateOnly weekStart,
-        string? operationManager,
-        string? areaManager,
+        IReadOnlyList<(DateOnly From, DateOnly To)> segments,
+        bool plan,
         IReadOnlySet<string> allowedStoreCodes,
         bool allStores,
         CancellationToken cancellationToken = default);

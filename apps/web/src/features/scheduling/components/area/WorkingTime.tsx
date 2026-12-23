@@ -29,16 +29,20 @@ type Node = {
 function sumCells(list: (WorkingTimeCells | null | undefined)[], weeks: number): WorkingTimeCells | null {
   const xs = list.filter((x): x is WorkingTimeCells => !!x)
   if (!xs.length) return null
+  const byWeek = (k: 'weekPaidHours' | 'weekWorkHours' | 'weekPaidLeaveHours' | 'weekOtHours') => Array.from({ length: weeks }, (_, i) => {
+    const v = xs.map((x) => x[k][i]).filter((y): y is number => y !== null && y !== undefined)
+    return v.length ? v.reduce((a, y) => a + y, 0) : null
+  })
   return {
     paidHours: xs.reduce((a, x) => a + x.paidHours, 0),
     paidLeaveHours: xs.reduce((a, x) => a + x.paidLeaveHours, 0),
     workHours: xs.reduce((a, x) => a + x.workHours, 0),
     otHours: xs.reduce((a, x) => a + x.otHours, 0),
     coveredDays: Math.max(...xs.map((x) => x.coveredDays)),
-    weekPaidHours: Array.from({ length: weeks }, (_, i) => {
-      const v = xs.map((x) => x.weekPaidHours[i]).filter((y): y is number => y !== null && y !== undefined)
-      return v.length ? v.reduce((a, y) => a + y, 0) : null
-    }),
+    weekPaidHours: byWeek('weekPaidHours'),
+    weekWorkHours: byWeek('weekWorkHours'),
+    weekPaidLeaveHours: byWeek('weekPaidLeaveHours'),
+    weekOtHours: byWeek('weekOtHours'),
   }
 }
 
@@ -185,11 +189,4 @@ export function WorkingTime({ stores, month }: { stores: AreaStoreRow[]; month: 
       </Modal>
     </div>
   )
-}
-
-/** Payroll month (yyyy-MM) of a date: from the 26th on it belongs to the next month. */
-export function payrollMonthOf(iso: string) {
-  const d = new Date(`${iso}T00:00:00Z`)
-  if (d.getUTCDate() >= 26) d.setUTCMonth(d.getUTCMonth() + 1, 1)
-  return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`
 }

@@ -618,27 +618,20 @@ public class WeekTrendDto
     public int AttendanceDays { get; set; }
 }
 
-/// <summary>Báo cáo khu vực (OM / AM): KPI theo store của tuần chọn, trạng thái 8 tuần, xu hướng khu vực, giờ công mượn.</summary>
+/// <summary>Báo cáo khu vực (OM / AM): stores of the user x segments (day / week / payroll period) [23-Dec-2026].</summary>
 public class AreaReportDto
 {
     public string WeekStart { get; set; } = string.Empty;
-    /// <summary>OM in scope (the first assigned OM when none was asked); null = all OMs ("*").</summary>
-    public string? OperationManager { get; set; }
-    /// <summary>Selected week and the 7 weeks before it (oldest first).</summary>
-    public List<string> Weeks { get; set; } = new();
-    /// <summary>OM / AM pairs of the stores the user may see (filter options).</summary>
-    public List<AreaOrgOptionDto> Org { get; set; } = new();
+    public string From { get; set; } = string.Empty;
+    public string To { get; set; } = string.Empty;
     public List<AreaStoreRowDto> Stores { get; set; } = new();
-    /// <summary>Area total per week (same shape as the store trend).</summary>
-    public List<WeekTrendDto> Trend { get; set; } = new();
-    public double TcphBandPct { get; set; }
 }
 
-public class AreaOrgOptionDto
+public class AreaStoreWeekDto
 {
-    public string OperationManager { get; set; } = string.Empty;
-    public string AreaManager { get; set; } = string.Empty;
-    public int StoreCount { get; set; }
+    public string WeekStart { get; set; } = string.Empty;
+    /// <summary>Có lịch / Lịch cũ / Không xếp được (no row = Chưa có lịch).</summary>
+    public string Status { get; set; } = string.Empty;
 }
 
 public class AreaStoreRowDto
@@ -647,57 +640,102 @@ public class AreaStoreRowDto
     public string StoreName { get; set; } = string.Empty;
     public string OperationManager { get; set; } = string.Empty;
     public string AreaManager { get; set; } = string.Empty;
-    public string? Region { get; set; }
-    public bool ReadyToSchedule { get; set; }
     /// <summary>Missing inputs (Vietnamese, "; "-joined) when the store cannot be scheduled yet.</summary>
     public string? NotReadyReason { get; set; }
-    public int EmployeeCount { get; set; }
-    /// <summary>Có lịch / Lịch cũ / Không xếp được / Chưa có lịch.</summary>
-    public string Status { get; set; } = string.Empty;
-    public string? CreatedAt { get; set; }
-    public string? CreatedBy { get; set; }
-    public string? StaleChangedAt { get; set; }
-    public int ManualEdits { get; set; }
-    public int ErrorCount { get; set; }
-    public int WarningCount { get; set; }
-    public double? ForecastTc { get; set; }
-    public double? ActualTc { get; set; }
+    /// <summary>Weeks with a stored schedule touching [From, To].</summary>
+    public List<AreaStoreWeekDto> Weeks { get; set; } = new();
+    /// <summary>One sum per segment: actual when the day has it, else forecast (MTW / YTW); its Forecast* only cover the days without actual.</summary>
+    public List<AreaAggDto>? Mix { get; set; }
+    /// <summary>Weekly: the plan only (forecast + schedule) / only the days with actual sales.</summary>
+    public List<AreaAggDto>? Forecast { get; set; }
+    public List<AreaAggDto>? Actual { get; set; }
+}
+
+/// <summary>Sums of a store over a segment. Same rules and field names as aggregate() in apps/web lib/report.ts: change both.</summary>
+public class AreaAggDto
+{
+    public int Days { get; set; }
+    public int CostDays { get; set; }
+    public int SalesDays { get; set; }
+    /// <summary>Days with sales above 0: ADS = Sales ÷ SellDays.</summary>
+    public int SellDays { get; set; }
+    public int SapDays { get; set; }
+    public int EstAttDays { get; set; }
+    public int EstSchDays { get; set; }
     public int ActualDays { get; set; }
-    public double? RegularHours { get; set; }
-    public double? TrainingHours { get; set; }
-    public double? NsoHours { get; set; }
-    public double? AlHours { get; set; }
-    public double? LaborHours { get; set; }
-    public double? TargetHoursMin { get; set; }
-    public double? TargetHoursMax { get; set; }
-    public double? Tcph { get; set; }
-    public double? ActualTcph { get; set; }
-    public double? TcphTarget { get; set; }
-    public double? TcphMin { get; set; }
-    public double? TcphMax { get; set; }
-    public bool? TcphInTarget { get; set; }
-    public int OpenDays { get; set; }
-    public int DaysInTarget { get; set; }
-    /// <summary>Open hour slots of the week (base of manager coverage when summing stores).</summary>
-    public int Slots { get; set; }
-    /// <summary>Open hour slots with fewer staff than needed (non-coverage slots).</summary>
-    public int StaffGapSlots { get; set; }
-    public int NeededStaffHours { get; set; }
-    public int MissingStaffHours { get; set; }
-    public int HoursWithoutManager { get; set; }
-    public double? StaffCoveragePct { get; set; }
-    public double? ManagerCoveragePct { get; set; }
-    public double? SkillCoveragePct { get; set; }
-    public double? EstLaborCost { get; set; }
-    public double? EstRevenue { get; set; }
-    public double? EstLaborCostPct { get; set; }
-    /// <summary>COL thực tế (đầy đủ 641170*) từ bảng chấm công x đơn giá (sched.vw_actual_labor_cost_daily); null = chưa nạp chấm công.</summary>
-    public double? ActualLaborCost { get; set; }
-    /// <summary>Doanh thu thực tế = bill thực tế x giá trị bill (cùng các ngày có chấm công).</summary>
-    public double? ActualLaborRevenue { get; set; }
-    public double? ActualLaborCostPct { get; set; }
-    /// <summary>Số ngày có chấm công (7 = đủ tuần).</summary>
-    public int AttendanceDays { get; set; }
+    public int ForecastDays { get; set; }
+    public int AttDays { get; set; }
+    public int SchDays { get; set; }
+    public double? Tc { get; set; }
+    public double? Cups { get; set; }
+    public double? Sales { get; set; }
+    public double? ForecastTc { get; set; }
+    public double? ForecastCups { get; set; }
+    public double? ForecastSales { get; set; }
+    public double? Hours { get; set; }
+    public double? CpchHours { get; set; }
+    public double? HourCups { get; set; }
+    public double? Cost { get; set; }
+    public double? CostSales { get; set; }
+    /// <summary>Last day with actual sales.</summary>
+    public string? LastActual { get; set; }
+
+    /// <summary>mode: mix = actual when the day has it, else forecast; forecast = plan only; actual = days with actual sales only.</summary>
+    public static AreaAggDto Of(IEnumerable<StoreReportDayDto> days, string from, string to, string mode)
+    {
+        static double? Add(double? a, double? b) => b is null ? a : (a ?? 0) + b;
+        static double? R(double? x) => x is { } v ? Math.Round(v, 2) : null;
+        var r = new AreaAggDto();
+        foreach (var d in days)
+        {
+            if (string.CompareOrdinal(d.Date, from) < 0 || string.CompareOrdinal(d.Date, to) > 0) continue;
+            var plan = mode == "forecast";
+            var actual = !plan && d.ActualTc is not null;
+            if (mode == "actual" && !actual) continue;
+            r.Days++;
+            if (actual)
+            {
+                r.ActualDays++;
+                if (string.CompareOrdinal(d.Date, r.LastActual) > 0) r.LastActual = d.Date;
+            }
+            if (d.ForecastTc is not null) r.ForecastDays++;
+            var cups = actual ? d.ActualCups : d.ForecastCups;
+            var sales = actual ? d.ActualSales : d.ForecastSales;
+            r.Tc = Add(r.Tc, actual ? d.ActualTc : d.ForecastTc);
+            r.Cups = Add(r.Cups, cups);
+            r.Sales = Add(r.Sales, sales);
+            if (sales is not null) r.SalesDays++;
+            if (sales > 0) r.SellDays++;
+            r.ForecastTc = Add(r.ForecastTc, d.ForecastTc);
+            r.ForecastCups = Add(r.ForecastCups, d.ForecastCups);
+            r.ForecastSales = Add(r.ForecastSales, d.ForecastSales);
+            var sap = plan ? null : d.SapCost;
+            var att = plan ? null : d.AttendanceCost;
+            var cost = sap ?? att ?? d.ScheduleCost;
+            if (cost is not null && sales is not null)
+            {
+                r.Cost = Add(r.Cost, cost);
+                r.CostSales = Add(r.CostSales, sales);
+                r.CostDays++;
+                if (sap is not null) r.SapDays++;
+                else if (att is not null) r.EstAttDays++;
+                else r.EstSchDays++;
+            }
+            var attHours = plan ? null : d.AttendanceHours;
+            var hours = attHours ?? d.ScheduleRegularHours;
+            if (hours is null) continue;
+            if (attHours is not null) r.AttDays++;
+            else r.SchDays++;
+            r.Hours = Add(r.Hours, hours);
+            if (cups is null) continue;
+            r.CpchHours = Add(r.CpchHours, hours);
+            r.HourCups = Add(r.HourCups, cups);
+        }
+        r.Tc = R(r.Tc); r.Cups = R(r.Cups); r.Sales = R(r.Sales);
+        r.ForecastTc = R(r.ForecastTc); r.ForecastCups = R(r.ForecastCups); r.ForecastSales = R(r.ForecastSales);
+        r.Hours = R(r.Hours); r.CpchHours = R(r.CpchHours); r.HourCups = R(r.HourCups); r.Cost = R(r.Cost); r.CostSales = R(r.CostSales);
+        return r;
+    }
 }
 
 /// <summary>Tạo lịch cho tuần đã qua / tuần hiện tại (SPEC 8.4: chỉ xếp lịch các tuần sau tuần hiện tại, giờ Việt Nam).
@@ -762,6 +800,10 @@ public class WorkingTimeCellsDto
     public int CoveredDays { get; set; }
     /// <summary>Paid hours per week of the period; null = no data that week.</summary>
     public List<double?> WeekPaidHours { get; set; } = new();
+    /// <summary>Same weeks: worked hours (schedule = hours of the shifts), paid leave, OT.</summary>
+    public List<double?> WeekWorkHours { get; set; } = new();
+    public List<double?> WeekPaidLeaveHours { get; set; } = new();
+    public List<double?> WeekOtHours { get; set; } = new();
 }
 
 /// <summary>Trang "Báo cáo" of one store: daily facts from the first payroll period of the year (26/12 -> 25/01)
@@ -855,6 +897,6 @@ public class StoreReportDayDto
     /// <summary>Attendance (chấm công, sched.vw_actual_labor_cost_daily): worked hours and labor cost.</summary>
     public double? AttendanceHours { get; set; }
     public double? AttendanceCost { get; set; }
-    /// <summary>SAP labor cost (641170*) of the month, spread by labor hours; only months before the current one.</summary>
+    /// <summary>SAP labor cost (641170*) of the month, spread by labor hours; only closed months.</summary>
     public double? SapCost { get; set; }
 }

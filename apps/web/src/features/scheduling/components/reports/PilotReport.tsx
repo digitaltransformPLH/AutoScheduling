@@ -9,7 +9,7 @@ import type { ColumnsType } from 'antd/es/table'
 import { useEffect, useMemo, useState } from 'react'
 import type { PilotReport as Report, PilotWeek, StoreReportDay } from '../../api/client'
 import { usePilotReport, useStores } from '../../api/hooks'
-import { addDays, ddmm, fmt, isoWeek } from '../../lib/format'
+import { addDays, ddmm, fmt, fmtMillion, isoWeek } from '../../lib/format'
 import { type Agg, aggregate, colPct, CPCH_MAX, CPCH_MIN, cpch, overHours } from '../../lib/report'
 import { PageLoading } from '../../../../shared/components/PageLoading'
 
@@ -25,11 +25,11 @@ const STORAGE = 'sched.pilot.stores'
 const signed = (v: number | null, d = 1, unit = '') => (v === null ? '—' : `${v > 0 ? '+' : ''}${fmt(v, d)}${unit}`)
 const good = (ok: boolean | null) => (ok === null ? undefined : ok ? 'pl-ok' : 'pl-bad')
 
-type Forecast = { fTc: number; aTc: number; fCups: number; aCups: number; apes: number[]; days: number }
+type Forecast = { fTc: number; aTc: number; fCups: number; aCups: number; fSales: number; aSales: number; salesDays: number; apes: number[]; days: number }
 
 /** Forecast vs actual on the days that have both (actual sales already loaded). */
 function forecastFit(days: StoreReportDay[], from: string, to: string): Forecast {
-  const r: Forecast = { fTc: 0, aTc: 0, fCups: 0, aCups: 0, apes: [], days: 0 }
+  const r: Forecast = { fTc: 0, aTc: 0, fCups: 0, aCups: 0, fSales: 0, aSales: 0, salesDays: 0, apes: [], days: 0 }
   for (const d of days) {
     if (d.date < from || d.date > to || d.actualTc == null || d.forecastTc == null || !d.actualTc) continue
     r.days++
@@ -37,6 +37,7 @@ function forecastFit(days: StoreReportDay[], from: string, to: string): Forecast
     r.aTc += d.actualTc
     r.apes.push(Math.abs(d.forecastTc - d.actualTc) / d.actualTc)
     if (d.forecastCups != null && d.actualCups != null) { r.fCups += d.forecastCups; r.aCups += d.actualCups }
+    if (d.forecastSales != null && d.actualSales) { r.fSales += d.forecastSales; r.aSales += d.actualSales; r.salesDays++ }
   }
   return r
 }
@@ -151,6 +152,12 @@ export function PilotReport({ thisMonday, t }: { thisMonday: string; t: T }) {
           render: (_, x) => { const m = mape(x.fc); return <span className={good(m === null ? null : m <= MAPE_MAX)}>{m === null ? '—' : `${fmt(m, 1)}%`}</span> } },
         { title: t('Số ly'), key: 'cups', width: 80, align: 'right',
           render: (_, x) => { const b = x.fc.aCups ? bias(x.fc.fCups, x.fc.aCups) : null; return <span className={good(b === null ? null : Math.abs(b) <= BIAS_MAX)}>{signed(b, 1, '%')}</span> } },
+        { title: <Tooltip title={t('Average Daily Sales: sales chưa VAT bình quân 1 store 1 ngày, dự báo → thực tế, trên các ngày có cả hai')}>ADS</Tooltip>, key: 'ads', width: 180, align: 'right',
+          render: (_, x) => {
+            const n = x.fc.salesDays
+            const b = n ? bias(x.fc.fSales, x.fc.aSales) : null
+            return n ? <span>{fmtMillion(x.fc.fSales / n)} → {fmtMillion(x.fc.aSales / n)} <span className={good(b === null ? null : Math.abs(b) <= BIAS_MAX)}>{signed(b, 1, '%')}</span></span> : '—'
+          } },
       ],
     },
     {
@@ -248,6 +255,9 @@ export function PilotReport({ thisMonday, t }: { thisMonday: string; t: T }) {
                   note={`${t('ngưỡng')} ±${BIAS_MAX}% · ${t('số ly')} ${signed(cb, 1, '%')}`} tip={t('(Dự báo − thực tế) ÷ thực tế, các ngày đã có sales')} />
                 <Kpi label={t('MAPE TC ngày')} value={tm === null ? '—' : `${fmt(tm, 1)}%`} cls={good(tm === null ? null : tm <= MAPE_MAX)}
                   note={`${t('ngưỡng')} ≤ ${MAPE_MAX}% · ${total?.fc.days ?? 0} ${t('store-ngày')}`} />
+                <Kpi label={t('ADS thực tế')} value={total?.fc.salesDays ? fmtMillion(total.fc.aSales / total.fc.salesDays) : '—'}
+                  note={total?.fc.salesDays ? `${t('dự báo')} ${fmtMillion(total.fc.fSales / total.fc.salesDays)} (${signed(bias(total.fc.fSales, total.fc.aSales), 1, '%')})` : undefined}
+                  tip={t('Average Daily Sales: sales chưa VAT bình quân 1 store 1 ngày, các ngày có cả thực tế và dự báo')} />
                 <Kpi label={t('CPCH thực tế')} value={fmt(tc, 2)} cls={good(tc === null ? null : tc >= CPCH_MIN && tc <= CPCH_MAX)}
                   note={`${t('khoảng')} ${CPCH_MIN}–${CPCH_MAX} · ${t('lịch')} ${fmt(total ? cpch(total.plan) : null, 2)}`} tip={t('Số ly thực tế ÷ giờ chấm công (chưa có chấm công: giờ lịch)')} />
                 <Kpi label="COL %" value={tcol === null ? '—' : `${fmt(tcol, 1)}%`} cls={good(tcol === null ? null : tcol <= COL_MAX)}
@@ -259,7 +269,7 @@ export function PilotReport({ thisMonday, t }: { thisMonday: string; t: T }) {
               </div>
 
               <Table<Row> size="small" bordered pagination={false} rowKey="key" columns={columns} dataSource={rows}
-                scroll={{ x: 1700 }} expandable={{ defaultExpandAllRows: false }}
+                scroll={{ x: 1880 }} expandable={{ defaultExpandAllRows: false }}
                 summary={() => total && (
                   <Table.Summary fixed="bottom">
                     <Table.Summary.Row className="rp-total">

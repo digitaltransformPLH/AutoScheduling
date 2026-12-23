@@ -3,7 +3,7 @@
 //   Lệch target ở cột "Lệch so với target", biểu đồ ngày có vùng target (CPCH 10 .. 8); không gợi ý giờ. W+2 trống khi chưa có forecast.
 // - MTW: các tuần của kỳ lương 26 -> 25 đến hết tuần đang chọn. YTW: các kỳ lương từ tháng 1 (26/12).
 // - Giờ công = chấm công, ngày chưa có chấm công lấy giờ trên lịch (ghi nguồn). Sales chưa VAT (COL % so được với SAP).
-//   COL %: tháng đã qua = chi phí SAP 641170* (sched.sap_labor_cost_monthly, chia theo giờ công), còn lại ước tính.
+//   COL %: tháng đã chốt sổ = chi phí SAP 641170* (sched.sap_labor_cost_monthly, chia theo giờ công), còn lại ước tính.
 import { CalendarOutlined } from '@ant-design/icons'
 import { Empty, Select, Spin, Table, Tabs, Tag, Tooltip } from 'antd'
 import type { ColumnsType } from 'antd/es/table'
@@ -11,19 +11,17 @@ import ReactECharts from 'echarts-for-react'
 import { useEffect, useMemo, useState } from 'react'
 import type { StoreReport, WorkingTimeRow } from '../api/client'
 import { useStoreReport, useStores, useWorkingTime } from '../api/hooks'
+import { PeriodChart } from '../components/reports/PeriodChart'
+import { ReportHeader } from '../components/reports/ReportHeader'
 import { addDays, ddmm, fmt, fmtMillion, isoWeek } from '../lib/format'
 import {
-  type Agg, aggregate, colPct, CPCH_MAX, CPCH_MIN, cpch, type HoursSource, overHours, overPct, payrollMonthsUpTo, payrollPeriod, pctChange, weeksIn,
+  ads, adsForecast, type Agg, aggregate, colShown, CPCH_MAX, CPCH_MIN, cpch, type HoursSource, overHours, overPct, payrollMonthsUpTo, payrollPeriod, pctChange, weeksIn,
 } from '../lib/report'
+import { localIso, periodOptions, periodWeek, signed, targetText, type T } from '../lib/reportPeriods'
 import { GROUPS, groupOf, type GroupKey } from '../lib/rosterBoard'
 import { useUrlFilters } from '../lib/useUrlFilters'
 import { PageLoading } from '../../../shared/components/PageLoading'
 import { useI18n } from '../../../shared/i18n/I18nContext'
-
-type T = (vi: string, p?: Record<string, string | number>) => string
-
-const localIso = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
-const signed = (v: number | null, d = 1, unit = '') => (v === null ? '—' : `${v > 0 ? '+' : ''}${fmt(v, d)}${unit}`)
 
 function SourceTag({ s, t }: { s: HoursSource; t: T }) {
   if (!s) return null
@@ -31,15 +29,25 @@ function SourceTag({ s, t }: { s: HoursSource; t: T }) {
   return <Tag color={s === 'attendance' ? 'green' : s === 'schedule' ? 'blue' : 'gold'} style={{ marginInlineStart: 6 }}>{label}</Tag>
 }
 
-/** COL % + where the cost comes from (SAP booked cost of past months / estimate = rate x hours). */
+/** COL % + where the cost comes from: SAP = booked cost of closed months only, else an estimate (rate x hours of chấm công /
+ *  schedule); a period with a cost on less than half of its days shows no COL. */
 function ColCell({ a, t }: { a: Agg; t: T }) {
-  const v = colPct(a)
-  if (v === null) return <>—</>
-  const s = a.costSource
+  const v = colShown(a)
+  const part = a.costDays < a.salesDays
+  if (v === null) {
+    return a.costDays ? (
+      <Tooltip title={t('SAP chưa chốt sổ và chưa có chấm công / lịch cho các ngày còn lại nên chưa tính COL %')}>
+        <span className="rp-diff">—<small className="rp-note">{t('mới có {a}/{n} ngày', { a: a.costDays, n: a.salesDays })}</small></span>
+      </Tooltip>
+    ) : <>—</>
+  }
+  const est = a.estAttDays && a.estSchDays ? t('Ước tính (chấm công + lịch)') : a.estAttDays ? t('Ước tính (chấm công)') : t('Ước tính (lịch)')
+  const estDays = a.estAttDays + a.estSchDays
+  const src = !estDays ? 'SAP' : !a.sapDays ? est : `${t('SAP {n} ngày', { n: a.sapDays })} + ${est}`
   return (
     <span className="rp-diff">
       <b>{fmt(v, 1)}%</b>
-      {s && <small className="rp-note">{s === 'sap' ? 'SAP' : s === 'estimate' ? t('Ước tính') : t('SAP + ước tính')}</small>}
+      <small className="rp-note">{src}{part ? ` · ${t('{a}/{n} ngày', { a: a.costDays, n: a.salesDays })}` : ''}</small>
     </span>
   )
 }
@@ -49,9 +57,6 @@ function CpchText({ a }: { a: Agg }) {
   const v = cpch(a)
   return <span className={v !== null && (v < CPCH_MIN - 1e-9 || v > CPCH_MAX + 1e-9) ? 'rp-bad' : undefined}>{fmt(v, 2)}</span>
 }
-
-/** Target hours = range CPCH 10 .. CPCH 8 of the period's cups. */
-const targetText = (a: Agg) => (a.targetMin === null || a.targetMax === null ? '—' : `${fmt(a.targetMin, 0)}–${fmt(a.targetMax, 0)}h`)
 
 /** Hours outside the target range (CPCH 8-10), on the days that have hours (a note when some days have none). */
 function OverCell({ a, t }: { a: Agg; t: T }) {
@@ -63,17 +68,6 @@ function OverCell({ a, t }: { a: Agg; t: T }) {
         : <span className={o > 0 ? 'rp-bad' : 'rp-warn'}>{o > 0 ? t('Vượt') : t('Thiếu')} {fmt(Math.abs(o), 1)}h ({signed(overPct(a), 1, '%')})</span>}
       {a.hourDays < a.days && <small className="rp-note">{t('Tính trên {a}/{n} ngày có giờ công', { a: a.hourDays, n: a.days })}</small>}
     </span>
-  )
-}
-
-/** Header of one report: title + what it covers on the left, its own filters on the right. */
-/** One slim bar above a report: the period it covers (a control when it can be changed) and a short note. */
-function ReportHeader({ period, note }: { period: React.ReactNode; note?: React.ReactNode }) {
-  return (
-    <div className="rp-bar">
-      <div className="rp-bar-period">{period}</div>
-      {note && <div className="rp-bar-note">{note}</div>}
-    </div>
   )
 }
 
@@ -125,6 +119,7 @@ function WeekPlan({ r, week, today, t }: { r: StoreReport; week: string; today: 
   const empty = (a: Agg, kind: Kind) => kind === 'act' && a.days === 0
   const rows: Row[] = [
     { key: 'sales', label: t('Sales (chưa VAT)'), cell: value((a) => a.sales, (a) => a.forecastSales, fmtMillion) },
+    { key: 'ads', label: <Tooltip title={t('Average Daily Sales: sales chưa VAT ÷ số ngày có sales')}>ADS</Tooltip>, cell: value(ads, adsForecast, fmtMillion) },
     { key: 'tc', label: 'TC', cell: value((a) => a.tc, (a) => a.forecastTc, (v) => fmt(v)) },
     { key: 'cups', label: t('Số ly'), cell: value((a) => a.cups, (a) => a.forecastCups, (v) => fmt(v)) },
     {
@@ -135,7 +130,7 @@ function WeekPlan({ r, week, today, t }: { r: StoreReport; week: string; today: 
     { plan: true, key: 'target', label: <Tooltip title={t('Số ly ÷ 10 đến số ly ÷ 8 (CPCH 8–10)')}>{t('Giờ target')}</Tooltip>, cell: (a, kind) => (empty(a, kind) ? '—' : targetText(a)) },
     { plan: true, key: 'over', label: t('Lệch so với target'), cell: (a, kind) => (empty(a, kind) ? '—' : <OverCell a={a} t={t} />) },
     { plan: true, key: 'cpch', label: 'CPCH', cell: (a, kind) => (empty(a, kind) ? '—' : <CpchText a={a} />) },
-    { plan: true, key: 'col', label: <Tooltip title={t('Chi phí nhân sự ÷ sales chưa VAT. Tháng đã qua: chi phí SAP 641170* (như FIN), chia cho từng ngày theo giờ công. Còn lại: đơn giá giờ × giờ công (ước tính)')}>COL %</Tooltip>, cell: (a, kind) => (empty(a, kind) ? '—' : <ColCell a={a} t={t} />) },
+    { plan: true, key: 'col', label: <Tooltip title={t('Chi phí nhân sự ÷ sales chưa VAT. SAP: chi phí 641170* của tháng đã chốt sổ (như FIN), chia cho từng ngày theo giờ công. Tháng chưa chốt: ước tính = đơn giá giờ × giờ chấm công, chưa có chấm công thì giờ trên lịch')}>COL %</Tooltip>, cell: (a, kind) => (empty(a, kind) ? '—' : <ColCell a={a} t={t} />) },
   ]
   const head = (top: React.ReactNode, small: React.ReactNode) => <span className="rp-dayh"><span>{top}</span><small>{small}</small></span>
   const render = (c: Col) => ({
@@ -174,6 +169,9 @@ function WeekPlan({ r, week, today, t }: { r: StoreReport; week: string; today: 
   const tMax = dates.map((d) => { const c = cupsOf(d); return c == null ? null : +(c / CPCH_MIN).toFixed(1) })
   const minName = t('Giờ target tối thiểu (CPCH 10)')
   const bandName = t('Khoảng target (CPCH 8–10)')
+  // ADS so far this week (actual only), on the hours axis: tens of tr next to tens of hours
+  const adsNow = ads(act)
+  const adsName = t('ADS (tr/ngày)')
   type TipParam = { axisValue: string; seriesName: string; marker: string; value: number | null; dataIndex: number }
   const option = {
     tooltip: {
@@ -183,14 +181,14 @@ function WeekPlan({ r, week, today, t }: { r: StoreReport; week: string; today: 
         const lines = ps.filter((p) => p.seriesName !== minName && p.value != null).map((p) =>
           p.seriesName === bandName
             ? `${p.marker}${t('Giờ target')}: ${fmt(tMin[i], 0)}–${fmt(tMax[i], 0)}h`
-            : `${p.marker}${p.seriesName}: ${fmt(p.value, p.seriesName === t('Giờ công') ? 1 : 0)}`)
+            : `${p.marker}${p.seriesName}: ${fmt(p.value, p.seriesName === t('Giờ công') || p.seriesName === adsName ? 1 : 0)}`)
         return [ps[0]?.axisValue, ...lines].join('<br/>')
       },
     },
-    legend: { top: 0, data: [t('Ly thực tế'), t('Ly dự báo'), t('Giờ công'), bandName] },
-    grid: { left: 48, right: 48, top: 36, bottom: 28 },
+    legend: { top: 0, data: [t('Ly thực tế'), t('Ly dự báo'), t('Giờ công'), bandName, adsName] },
+    grid: { left: 48, right: 56, top: 36, bottom: 28 },
     xAxis: { type: 'category', data: dates.map(ddmm) },
-    yAxis: [{ type: 'value', name: t('Số ly') }, { type: 'value', name: t('Giờ') }],
+    yAxis: [{ type: 'value', name: t('Số ly') }, { type: 'value', name: `${t('Giờ')} / ADS (tr)` }],
     series: [
       { name: t('Ly thực tế'), type: 'bar', stack: 'cups', color: '#2E7D32', data: dates.map((d) => byDate.get(d)?.actualCups ?? null) },
       { name: t('Ly dự báo'), type: 'bar', stack: 'cups', color: '#C5E1A5', data: dates.map((d) => (byDate.get(d)?.actualCups == null ? byDate.get(d)?.forecastCups ?? null : null)) },
@@ -204,6 +202,11 @@ function WeekPlan({ r, week, today, t }: { r: StoreReport; week: string; today: 
         data: tMax.map((v, i) => (v == null || tMin[i] == null ? null : +(v - (tMin[i] as number)).toFixed(1))),
       },
       { name: t('Giờ công'), type: 'line', yAxisIndex: 1, color: '#1565C0', z: 5, data: dates.map((d) => { const x = byDate.get(d); return x?.attendanceHours ?? x?.scheduleRegularHours ?? null }) },
+      {
+        name: adsName, type: 'line', yAxisIndex: 1, color: '#6A1B9A', z: 6, symbolSize: 7, lineStyle: { width: 2 },
+        label: { show: true, position: 'bottom', fontSize: 11, fontWeight: 700, color: '#6A1B9A', textBorderColor: '#fff', textBorderWidth: 3, formatter: (p: { value: number | null }) => (p.value == null ? '' : fmt(p.value, 1)) },
+        data: dates.map((d) => (adsNow !== null && lastActual && d <= lastActual ? +(adsNow / 1e6).toFixed(1) : null)),
+      },
     ],
   }
 
@@ -226,6 +229,7 @@ function PeriodTable({ rows, t, expand }: { rows: PeriodRow[]; t: T; expand?: (r
   const columns: ColumnsType<PeriodRow> = [
     { title: '', key: 'label', width: 190, render: (_, r) => r.label },
     { title: t('Sales (chưa VAT)'), key: 'sales', align: 'right', render: (_, r) => fmtMillion(r.a.sales) },
+    { title: <Tooltip title={t('Average Daily Sales: sales chưa VAT ÷ số ngày có sales')}>ADS</Tooltip>, key: 'ads', align: 'right', render: (_, r) => fmtMillion(ads(r.a)) },
     { title: 'TC', key: 'tc', align: 'right', render: (_, r) => fmt(r.a.tc) },
     { title: t('Số ly'), key: 'cups', align: 'right', render: (_, r) => fmt(r.a.cups) },
     {
@@ -239,7 +243,7 @@ function PeriodTable({ rows, t, expand }: { rows: PeriodRow[]; t: T; expand?: (r
       title: <Tooltip title={t('Số ly ÷ giờ công (ngày có giờ công)')}>CPCH</Tooltip>, key: 'cpch', align: 'right',
       render: (_, r) => <CpchText a={r.a} />,
     },
-    { title: <Tooltip title={t('Chi phí nhân sự ÷ sales chưa VAT. Tháng đã qua: chi phí SAP 641170* (như FIN), chia cho từng ngày theo giờ công. Còn lại: đơn giá giờ × giờ công (ước tính)')}>COL %</Tooltip>, key: 'col', align: 'right', render: (_, r) => <ColCell a={r.a} t={t} /> },
+    { title: <Tooltip title={t('Chi phí nhân sự ÷ sales chưa VAT. SAP: chi phí 641170* của tháng đã chốt sổ (như FIN), chia cho từng ngày theo giờ công. Tháng chưa chốt: ước tính = đơn giá giờ × giờ chấm công, chưa có chấm công thì giờ trên lịch')}>COL %</Tooltip>, key: 'col', align: 'right', render: (_, r) => <ColCell a={r.a} t={t} /> },
     { title: t('Số thực tế'), key: 'days', align: 'right', render: (_, r) => <span className="rp-note">{t('{a}/{n} ngày', { a: r.a.actualDays, n: r.a.days })}</span> },
   ]
   return <Table size="small" bordered pagination={false} rowKey="key" columns={columns} dataSource={rows}
@@ -247,59 +251,71 @@ function PeriodTable({ rows, t, expand }: { rows: PeriodRow[]; t: T; expand?: (r
     expandable={expand ? { expandedRowRender: expand, rowExpandable: (r) => !r.total, expandRowByClick: true } : undefined} />
 }
 
-/** Monday of a week whose Thursday falls in the payroll period ending `end` (payrollPeriod() reads the Thursday). */
-const periodWeek = (end: string) => {
-  const x = addDays(end, -3)
-  return addDays(x, -((new Date(`${x}T00:00:00Z`).getUTCDay() + 6) % 7))
-}
+const groupKey = (r: WorkingTimeRow, store: string) =>
+  groupOf({ position: r.position ?? '', employmentType: r.employmentType ?? '', laborGroup: r.laborGroup ?? 'Regular', homeStore: r.homeStore }, store)
 
-/** Payroll periods (26 -> 25) for the filter: the selected week's period and the 23 before it, newest first. */
-function periodOptions(week: string) {
-  const cur = payrollPeriod(week)
-  return Array.from({ length: 24 }, (_, i) => {
-    const endD = new Date(Date.UTC(cur.year, cur.month - 1 - i, 25))
-    const end = endD.toISOString().slice(0, 10)
-    const start = addDays(new Date(Date.UTC(endD.getUTCFullYear(), endD.getUTCMonth() - 1, 26)).toISOString().slice(0, 10), 0)
-    return { value: end.slice(0, 7), start, end, month: endD.getUTCMonth() + 1, year: endD.getUTCFullYear() }
-  })
-}
+const dash = <span className="rp-note">—</span>
+/** 47.98 -> 48h, 47.9 -> 47,9h */
+const hoursText = (v: number) => { const r = Math.round(v * 10) / 10; return `${fmt(r, r % 1 ? 1 : 0)}h` }
 
-/** Hours of each employee in one week of the payroll period: schedule (Regular + paid) and chấm công. */
+/** One week of the payroll period, one row per employee: hours on the platform schedule and chấm công (worked, leave, OT, paid). */
 function WeekEmployees({ store, month, weekStart, t }: { store: string; month: string; weekStart: string; t: T }) {
-  const gOrder = (r: WorkingTimeRow) => GROUPS.findIndex((g) => g.key === groupOf({ position: r.position ?? '', employmentType: r.employmentType ?? '', laborGroup: r.laborGroup ?? 'Regular', homeStore: r.homeStore }, store))
   const q = useWorkingTime(month, [store], store)
   const rep = q.data && q.data.month === month ? q.data : undefined
   if (!rep) return <Spin size="small" />
   const i = rep.weeks.findIndex((w) => w.start === weekStart)
+  const at = (x: (number | null)[] | undefined) => (i < 0 ? null : x?.[i] ?? null)
   const rows = rep.rows
-    .map((r: WorkingTimeRow) => ({ r, plan: i < 0 ? null : r.plan?.weekPaidHours[i] ?? null, act: i < 0 ? null : r.actual?.weekPaidHours[i] ?? null }))
-    .filter((x) => x.plan !== null || x.act !== null)
-    .sort((a, b) => gOrder(a.r) - gOrder(b.r) || (a.r.employeeName ?? '').localeCompare(b.r.employeeName ?? ''))
+    .map((r) => ({
+      r, g: GROUPS.findIndex((g) => g.key === groupKey(r, store)),
+      plan: at(r.plan?.weekWorkHours), work: at(r.actual?.weekWorkHours), leave: at(r.actual?.weekPaidLeaveHours),
+      ot: at(r.actual?.weekOtHours), paid: at(r.actual?.weekPaidHours),
+    }))
+    .filter((x) => x.plan !== null || x.paid !== null)
+    .sort((a, b) => a.g - b.g || (a.r.employeeName ?? '').localeCompare(b.r.employeeName ?? ''))
   if (!rows.length) return <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t('Chưa có lịch / chấm công của nhân viên trong tuần')} />
   type Row = (typeof rows)[number]
-  const h = (v: number | null) => (v === null ? <span className="rp-note">—</span> : `${fmt(v, v % 1 ? 1 : 0)}h`)
-  const sum = (get: (x: Row) => number | null) => {
-    const v = rows.map(get).filter((x): x is number => x !== null)
+  const h = (v: number | null) => (v === null ? dash : hoursText(v))
+  const hourCols: { key: 'plan' | 'work' | 'leave' | 'ot' | 'paid'; title: string; tip: string }[] = [
+    { key: 'plan', title: t('Giờ trên lịch'), tip: t('Số giờ được xếp ca trên lịch của platform (không gồm nghỉ phép)') },
+    { key: 'work', title: t('Giờ làm thực tế'), tip: t('Giờ làm theo chấm công') },
+    { key: 'leave', title: t('Nghỉ có lương'), tip: t('Giờ nghỉ có lương theo chấm công') },
+    { key: 'ot', title: 'OT', tip: t('Giờ OT theo chấm công') },
+    { key: 'paid', title: t('Giờ trả lương'), tip: t('Giờ trả lương theo chấm công (gồm nghỉ có lương)') },
+  ]
+  const sum = (k: (typeof hourCols)[number]['key']) => {
+    const v = rows.map((x) => x[k]).filter((x): x is number => x !== null)
     return v.length ? v.reduce((a, b) => a + b, 0) : null
   }
   const columns: ColumnsType<Row> = [
-    { title: t('Nhân viên'), key: 'name', render: (_, x) => {
-      const g = GROUPS[gOrder(x.r)]
-      return <span><span className={`rp-gdot tg-${g?.key}`} />{x.r.employeeName ?? x.r.employeeId} <span className="rp-note">{[g?.label, x.r.position].filter(Boolean).join(' · ')}</span></span>
-    } },
-    { title: t('Giờ trả lương theo lịch'), key: 'plan', align: 'right', width: 170, render: (_, x) => h(x.plan) },
-    { title: t('Giờ trả lương chấm công'), key: 'act', align: 'right', width: 170, render: (_, x) => h(x.act) },
+    { title: t('Mã NV'), key: 'id', width: 90, render: (_, x) => x.r.employeeId ?? dash },
+    { title: t('Họ tên'), key: 'name', render: (_, x) => <b>{x.r.employeeName ?? dash}</b> },
+    { title: t('Nhóm'), key: 'group', width: 120, render: (_, x) => <span><span className={`rp-gdot tg-${GROUPS[x.g]?.key}`} />{t(GROUPS[x.g]?.label ?? '')}</span> },
+    { title: t('Chức vụ'), key: 'pos', render: (_, x) => x.r.position ?? dash },
+    { title: t('Loại HĐ'), key: 'type', width: 75, align: 'center', render: (_, x) => x.r.employmentType ?? dash },
+    { title: t('Store gốc'), key: 'home', width: 85, align: 'center', render: (_, x) => x.r.homeStore ?? dash },
+    ...hourCols.map((c) => ({
+      title: <Tooltip title={c.tip}>{c.title}</Tooltip>, key: c.key, align: 'right' as const, width: 105, render: (_: unknown, x: Row) => h(x[c.key]),
+    })),
   ]
+  const noPlan = rows.every((x) => x.plan === null)
+  const noAct = rows.every((x) => x.paid === null)
   return (
-    <Table<Row> size="small" pagination={false} rowKey={(x) => x.r.employeeId ?? x.r.employeeName ?? ''} columns={columns} dataSource={rows}
-      className="rp-emp"
-      summary={() => (
-        <Table.Summary.Row className="rp-total">
-          <Table.Summary.Cell index={0}><b>{t('Tổng {n} nhân viên', { n: rows.length })}</b></Table.Summary.Cell>
-          <Table.Summary.Cell index={1} align="right"><b>{h(sum((x) => x.plan))}</b></Table.Summary.Cell>
-          <Table.Summary.Cell index={2} align="right"><b>{h(sum((x) => x.act))}</b></Table.Summary.Cell>
-        </Table.Summary.Row>
-      )} />
+    <div className="rp-emp">
+      {(noPlan || noAct) && (
+        <div className="rp-note rp-emp-note">
+          {noPlan ? t('Tuần này không có lịch lưu trên platform nên cột Giờ trên lịch để trống.') : t('Tuần này chưa có chấm công, chỉ có giờ trên lịch.')}
+        </div>
+      )}
+      <Table<Row> size="small" bordered pagination={false} rowKey={(x) => x.r.employeeId ?? x.r.employeeName ?? ''} columns={columns} dataSource={rows}
+        scroll={{ x: 'max-content' }}
+        summary={() => (
+          <Table.Summary.Row className="rp-total">
+            <Table.Summary.Cell index={0} colSpan={6}><b>{t('Tổng {n} nhân viên', { n: rows.length })}</b></Table.Summary.Cell>
+            {hourCols.map((c, k) => <Table.Summary.Cell key={c.key} index={6 + k} align="right"><b>{h(sum(c.key))}</b></Table.Summary.Cell>)}
+          </Table.Summary.Row>
+        )} />
+    </div>
   )
 }
 
@@ -327,8 +343,7 @@ function projectEmployee(r: WorkingTimeRow, store: string, weeks: { start: strin
   const perDay = knownDays ? known / knownDays : null
   const filled = vals.map((x, i) => (x.v === null && perDay !== null ? { v: perDay * daysBetween(weeks[i].start, weeks[i].end), src: 'est' as const } : x))
   const projected = perDay === null ? null : filled.reduce((s, x) => s + (x.v ?? 0), 0)
-  const g = groupOf({ position: r.position ?? '', employmentType: r.employmentType ?? '', laborGroup: r.laborGroup ?? 'Regular', homeStore: r.homeStore }, store)
-  return { r, g, weeks: filled, actual: r.actual?.paidHours ?? null, projected }
+  return { r, g: groupKey(r, store), weeks: filled, actual: r.actual?.paidHours ?? null, projected }
 }
 
 type EmpRow = { key: string; group?: { key: GroupKey; label: string; n: number; total: number; bhxh: number }; x?: EmpPeriod }
@@ -352,12 +367,12 @@ function PeriodEmployees({ store, month, t }: { store: string; month: string; t:
   }
   const flagged = all.filter(bhxh).length
   const hasActual = all.some((x) => x.actual !== null)
-  const hh = (v: number | null) => (v === null ? '—' : `${fmt(v, Math.abs(v % 1) > 0.05 ? 1 : 0)}h`)
-  const span = rep.weeks.length + 2
+  const hh = (v: number | null) => (v === null ? '—' : hoursText(v))
+  const span = rep.weeks.length + 5
   const groupCell = (row: EmpRow) => (row.group ? { colSpan: 0 } : {})
   const columns: ColumnsType<EmpRow> = [
     {
-      title: t('Nhân viên'), key: 'name', width: 280, fixed: 'left',
+      title: t('Mã NV'), key: 'id', width: 90,
       onCell: (row) => (row.group ? { colSpan: span, className: `rp-grp tg-${row.group.key}` } : {}),
       render: (_, row) => {
         if (row.group) {
@@ -370,15 +385,15 @@ function PeriodEmployees({ store, month, t }: { store: string; month: string; t:
             </span>
           )
         }
-        const x = row.x!
-        return (
-          <span className="rp-emp-name">
-            <span>{x.r.employeeName ?? x.r.employeeId}</span>
-            <small>{[x.r.employmentType, x.r.position, x.g === 'support' && x.r.homeStore ? t('mượn {s}', { s: x.r.homeStore }) : null].filter(Boolean).join(' · ')}</small>
-          </span>
-        )
+        return row.x?.r.employeeId ?? dash
       },
     },
+    { title: t('Họ tên'), key: 'name', onCell: groupCell, render: (_, row) => <b>{row.x?.r.employeeName}</b> },
+    {
+      title: t('Chức vụ'), key: 'pos', onCell: groupCell,
+      render: (_, row) => <>{row.x?.r.position ?? '—'}{row.x?.g === 'support' && row.x.r.homeStore ? ` · ${t('mượn {s}', { s: row.x.r.homeStore })}` : ''}</>,
+    },
+    { title: t('Loại HĐ'), key: 'type', width: 75, align: 'center', onCell: groupCell, render: (_, row) => row.x?.r.employmentType ?? '—' },
     ...rep.weeks.map((w, i) => ({
       key: `w${i}`, align: 'right' as const, width: 96, onCell: groupCell,
       className: w.start <= today && today <= w.end ? 'rp-cur-col' : undefined,
@@ -455,10 +470,11 @@ function Mtw({ store, week, t }: { store: string; week: string; t: T }) {
           prefix={<span className="rp-prefix">{t('Kỳ lương')}</span>}
           options={options.map((o) => ({ value: o.value, label: `T${o.month}/${o.year} · ${ddmm(o.start)} – ${ddmm(o.end)}` }))} />}
         note={<>{t('Cộng dồn đến {c}', { c: `${ddmm(to)}/${to.slice(0, 4)}` })} · {t('bấm vào tuần để xem từng nhân viên')}</>} />
-      {!r ? <Spin /> : (
+      {!r ? <Spin /> : <>
         <PeriodTable rows={rows} t={t}
           expand={(x) => <WeekEmployees store={store} month={sel.value} weekStart={x.key} t={t} />} />
-      )}
+        <PeriodChart t={t} points={weeksIn(sel.start, to).map((w, i) => ({ label: `${t('Tuần {n}', { n: isoWeek(w.monday) })}\n${ddmm(w.start)} – ${ddmm(w.end)}`, a: rows[i].a }))} />
+      </>}
       <PeriodEmployees store={store} month={sel.value} t={t} />
     </div>
   )
@@ -481,19 +497,6 @@ function Ytw({ store, week, t }: { store: string; week: string; t: T }) {
     a: aggregate(r.days, m.start, m.end),
   })) : []
   if (r) rows.push({ key: 'ytw', total: true, label: <b>YTW</b>, a: aggregate(r.days, months[0].start, end) })
-  const data = rows.filter((x) => !x.total)
-  const option = {
-    tooltip: { trigger: 'axis' },
-    legend: { top: 0 },
-    grid: { left: 56, right: 56, top: 36, bottom: 28 },
-    xAxis: { type: 'category', data: months.map((m) => t('Tháng {m}', { m: m.month })) },
-    yAxis: [{ type: 'value', name: t('Sales (tr)') }, { type: 'value', name: 'CPCH / COL %' }],
-    series: [
-      { name: t('Sales (tr)'), type: 'bar', color: '#A5D6A7', data: data.map((x) => (x.a.sales === null ? null : +(x.a.sales / 1e6).toFixed(1))) },
-      { name: 'CPCH', type: 'line', yAxisIndex: 1, color: '#1565C0', data: data.map((x) => { const v = cpch(x.a); return v === null ? null : +v.toFixed(2) }) },
-      { name: 'COL %', type: 'line', yAxisIndex: 1, color: '#E65100', data: data.map((x) => { const v = colPct(x.a); return v === null ? null : +v.toFixed(1) }) },
-    ],
-  }
   /** weeks of one payroll period (clipped to it), same columns */
   const weeksOf = (m: PeriodRow) => {
     const p = months.find((x) => x.start === m.key)
@@ -514,7 +517,7 @@ function Ytw({ store, week, t }: { store: string; week: string; t: T }) {
         note={<>{ddmm(months[0].start)}/{months[0].start.slice(0, 4)} – {ddmm(end)}/{end.slice(0, 4)} · {t('mỗi dòng là 1 kỳ lương 26 → 25, bấm vào để xem từng tuần')}</>} />
       {!r ? <Spin /> : <>
         <PeriodTable rows={rows} t={t} expand={weeksOf} />
-        <ReactECharts option={option} style={{ height: 280 }} notMerge />
+        <PeriodChart t={t} points={rows.filter((x) => !x.total).map((x, i) => ({ label: t('Tháng {m}', { m: months[i].month }), a: x.a }))} />
       </>}
     </div>
   )

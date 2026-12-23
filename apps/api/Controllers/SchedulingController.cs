@@ -246,18 +246,30 @@ public class SchedulingController : ControllerBase
         return Ok(await EnvelopeAsync(data, cancellationToken));
     }
 
-    /// <summary>Báo cáo khu vực (OM / AM): stores of the user, week + 7 weeks before. om empty = first assigned OM, "*" = all OMs.</summary>
+    /// <summary>Báo cáo khu vực (OM / AM): every store of the user. segments = from:to,from:to (yyyy-MM-dd; days, weeks or payroll
+    /// periods); plan = forecast-only and actual-only sums (Weekly) instead of the mix (MTW / YTW).</summary>
     [HttpGet("area")]
     public async Task<ActionResult<SchedulingEnvelope<AreaReportDto>>> Area(
         [FromQuery] string week,
-        [FromQuery] string? om,
-        [FromQuery] string? am,
+        [FromQuery] string segments,
+        [FromQuery] bool plan,
         CancellationToken cancellationToken)
     {
         if (!await _currentUser.HasPermissionAsync(PermissionCodes.PlanningAnalysisView, cancellationToken))
             throw new UnauthorizedAccessException("Missing Action.Planning.Analysis.View (Báo cáo khu vực).");
+        await EnsureScheduleViewAsync(cancellationToken);
+        var cuts = new List<(DateOnly From, DateOnly To)>();
+        foreach (var part in (segments ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries))
+        {
+            var x = part.Split(':');
+            if (x.Length != 2 || !DateOnly.TryParseExact(x[0], "yyyy-MM-dd", out var from) || !DateOnly.TryParseExact(x[1], "yyyy-MM-dd", out var to) || to < from)
+                throw new BadHttpRequestException("segments must be yyyy-MM-dd:yyyy-MM-dd,...");
+            cuts.Add((from, to));
+        }
+        if (cuts.Count is 0 or > 60 || cuts.Max(c => c.To).DayNumber - cuts.Min(c => c.From).DayNumber > 400)
+            throw new BadHttpRequestException("segments: 1 to 60 parts within 400 days");
         var (allowed, allStores) = await GetStoreScopeAsync(cancellationToken);
-        var data = await _read.GetAreaReportAsync(ParseWeek(week), om, am, allowed, allStores, cancellationToken);
+        var data = await _read.GetAreaReportAsync(ParseWeek(week), cuts, plan, allowed, allStores, cancellationToken);
         return Ok(await EnvelopeAsync(data, cancellationToken));
     }
 
