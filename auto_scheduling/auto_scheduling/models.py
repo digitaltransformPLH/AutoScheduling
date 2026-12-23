@@ -35,6 +35,9 @@ class StoreParams:
     cup_window_end: date | None = None
     cpch_ceiling_mult: float = 1.05
     cpch_floor_mult: float = 0.95
+    # Coverage first: warnings, "in target" flags and target hours use Config [cpch_min, cpch_max] (8-10, every store)
+    # [DECISION 23-Dec-2026, Thanh]. None = the target band. Never read by the optimizer.
+    cpch_range: tuple[float, float] | None = None
 
     @property
     def tcph_ceiling(self) -> float:
@@ -67,6 +70,14 @@ class StoreParams:
     @property
     def band_label(self) -> str:
         return f"{self.tcph_floor:.2f}-{self.tcph_ceiling:.2f}"
+
+    @property
+    def report_floor(self) -> float:
+        return self.cpch_range[0] if self.uses_cpch and self.cpch_range else self.prod_floor
+
+    @property
+    def report_ceiling(self) -> float:
+        return self.cpch_range[1] if self.uses_cpch and self.cpch_range else self.prod_ceiling
 
     @property
     def prod_label(self) -> str:

@@ -95,3 +95,33 @@ def test_ac07_channel_scale():
     assert scale_channels(0, 0, 0, 2, day_in=0, day_del=0)[:2] == (2, 0)
     instore, delivery, _ = scale_channels(0, 0, 0, 2, day_in=6, day_del=3)
     assert instore == pytest.approx(2 * 6 / 9) and delivery == pytest.approx(2 * 3 / 9)
+
+
+def test_report_range_8_10_leaves_optimizer_band():
+    """Coverage first reports against 8-10 (every store); the band hours the optimizer reads stay target +-5%."""
+    from datetime import date
+
+    import pandas as pd
+    from auto_scheduling.demand.slots import daily_demand
+    from auto_scheduling.issues import IssueLog
+    from auto_scheduling.validation.kpi import compute_kpi
+    from conftest import make_store
+
+    base = dict(demand_method="cpch", cpch_target=9.78, tcph_target=0, min_staff_per_slot=2)
+    day = date(2026, 12, 14)
+    slots = list(range(7 * 60, 22 * 60, 30))
+    rows = [{"date": day, "slot": s, "forecast_tc": 8, "cups": 250 / len(slots), "labor_hours": 1.0, "required_staff": 2,
+             "scheduled_staff": 2, "scheduled_manager": 1, "day_type": "NORMAL"} for s in slots]
+    df = pd.DataFrame(rows)
+    out = {}
+    for name, rng in (("band", None), ("range", (8.0, 10.0))):
+        store = make_store(**base, cpch_range=rng)
+        issues = IssueLog()
+        daily = daily_demand(df, store, issues)
+        assert float(daily["band_max_hours"].iloc[0]) == pytest.approx(250 / (9.78 * 0.95))
+        assert bool(daily["target_feasible"].iloc[0]) is (rng is not None)      # 250 / 30h = 8.33
+        kdf = pd.DataFrame([{"labor_reg": 30.0, "adtc": 240.0, "cups": 250.0}])
+        sch = pd.DataFrame(columns=["is_paid_leave", "hours", "employment_type", "employee_id", "date", "employee_name"])
+        gaps = df.assign(staff_gap=0, manager_gap=0, overstaff=0)
+        out[name] = compute_kpi(gaps, sch, kdf, store, issues).cpch_in_band
+    assert out == {"band": False, "range": True}

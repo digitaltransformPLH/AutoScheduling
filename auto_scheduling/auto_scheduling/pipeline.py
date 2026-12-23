@@ -152,16 +152,15 @@ def check_fixed_labor_vs_band(daily: pd.DataFrame, employees: list[Employee], bu
         return cfg.ft_work_days_per_week - away_days[e.employee_id]
 
     fixed_hours = sum(cfg.ft_shift_hours * max(0, local_days(e)) for e in fixed)
-    band_max = float(daily["band_max_hours"].sum())
-    band_min = float(daily["band_min_hours"].sum())
     volume = float(daily["volume"].sum()) if "volume" in daily.columns else float(daily["adtc"].sum())
+    band_max, band_min = volume / store.report_floor, volume / store.report_ceiling
     if fixed_hours > band_max + 1e-6:
         prod = volume / fixed_hours if fixed_hours else float("nan")
         code = "FIXED_LABOR_EXCEEDS_CPCH_BAND" if store.uses_cpch else "FIXED_LABOR_EXCEEDS_TCPH_BAND"
         unit = "cups" if store.uses_cpch else "TC"
         issues.warning(code,
                        f"{len(fixed)} fixed employees give {fixed_hours:g}h/week before any PT, but the band allows "
-                       f"{band_min:.0f}-{band_max:.0f}h ({unit} {volume:.0f} / band floor {store.prod_floor:.2f}); weekly {store.prod_name} <= {prod:.2f} "
+                       f"{band_min:.0f}-{band_max:.0f}h ({unit} {volume:.0f} / band floor {store.report_floor:.2f}); weekly {store.prod_name} <= {prod:.2f} "
                        f"even with 0 PT hours. Band-first will leave PT unused; review headcount or the target")
 
 
@@ -200,7 +199,8 @@ def _cpch_frame(store: StoreParams, fc: pd.DataFrame, employees: list[Employee],
                         f"store {store.store_id}: forecast không có số ly hoặc cup per TC. Không xếp lịch.",
                         store_id=store.store_id)
     store = replace(store, demand_method="cpch", cpch_target=target, store_isb=isb, cup_window_end=window,
-                    cpch_ceiling_mult=1 + cfg.cpch_band_pct, cpch_floor_mult=1 - cfg.cpch_band_pct)
+                    cpch_ceiling_mult=1 + cfg.cpch_band_pct, cpch_floor_mult=1 - cfg.cpch_band_pct,
+                    cpch_range=(cfg.cpch_min, cfg.cpch_max) if cfg.cpch_priority == "coverage_first" else None)
     return store, fc
 
 

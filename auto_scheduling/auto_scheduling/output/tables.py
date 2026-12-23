@@ -81,7 +81,7 @@ def build_daily_kpi(swi, r: Roster, coverage: pd.DataFrame) -> pd.DataFrame:
         d["tcph_in_band"] = None
     if "cups" in d.columns:
         d["cpch"] = (d["cups"] / d["labor_reg"]).where(d["labor_reg"] > 0)
-        d["cpch_in_band"] = d["cpch"].between(r.store.prod_floor - 1e-9, r.store.prod_ceiling + 1e-9) if r.store.uses_cpch else None
+        d["cpch_in_band"] = d["cpch"].between(r.store.report_floor - 1e-9, r.store.report_ceiling + 1e-9) if r.store.uses_cpch else None
     for c in ("publish_id", "publish_version", "published_at"):
         d[c] = None
     cols = ["store_id", "date", "weekday", "status", "day_type", "adtc", "labor_reg", "labor_train", "labor_nso", "tcph", "tcph_nso",

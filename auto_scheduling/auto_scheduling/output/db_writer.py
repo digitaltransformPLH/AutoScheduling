@@ -263,8 +263,8 @@ def build_payload(res, cfg, created_by: str | None = None, now: datetime | None 
                 _int(g("scheduled_hours")), _int(g("staff_gap_hours")), _int(g("manager_gap_hours")), opens.get(d, 0), closes.get(d, 0),
                 *_cost(lc.days.get(d) if lc is not None else None),
                 _dec(g("cups"), 1), _dec(g("cpch"), 2), _bool(g("cpch_in_band")),
-                _dec(g("band_min_hours")) if store is not None and store.uses_cpch else None,
-                _dec(g("band_max_hours")) if store is not None and store.uses_cpch else None), strict=True)))
+                _dec(g("cups") / store.report_ceiling) if store is not None and store.uses_cpch and g("cups") is not None else None,
+                _dec(g("cups") / store.report_floor) if store is not None and store.uses_cpch and g("cups") is not None else None), strict=True)))
 
     slot_rows: list[dict] = []
     hourly_rows: list[dict] = []

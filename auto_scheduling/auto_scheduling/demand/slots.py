@@ -118,13 +118,13 @@ def daily_demand(demand: pd.DataFrame, store: StoreParams, issues: IssueLog) -> 
     g["floor_hours"] = store.min_staff_per_slot * g["n_slots"] * SLOT_H
     g["max_achievable_tcph"] = g["adtc"] / g["floor_hours"]
     achievable = g["volume"] / g["floor_hours"]
-    g["target_feasible"] = store.prod_floor <= achievable + 1e-9
+    g["target_feasible"] = store.report_floor <= achievable + 1e-9
     code = "CPCH_TARGET_INFEASIBLE" if cpch else "TCPH_TARGET_INFEASIBLE"
     unit = "cups" if cpch else "TC"
     for r in g[~g["target_feasible"]].itertuples():
         issues.warning(
             code,
-            f"{r.date} ({WEEKDAYS[r.date.weekday()]}): band floor {store.prod_floor:.2f} > max achievable {r.volume / r.floor_hours:.2f} "
+            f"{r.date} ({WEEKDAYS[r.date.weekday()]}): band floor {store.report_floor:.2f} > max achievable {r.volume / r.floor_hours:.2f} "
             f"({unit} {r.volume:.0f} / floor {store.min_staff_per_slot} people x {r.floor_hours:g}h); band cannot be met even with a perfect roster",
             date=r.date,
         )

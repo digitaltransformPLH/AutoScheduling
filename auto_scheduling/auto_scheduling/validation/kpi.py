@@ -64,7 +64,7 @@ def compute_kpi(coverage: pd.DataFrame, schedule: pd.DataFrame, daily: pd.DataFr
     tcph_in = wk_tcph is not None and store.tcph_target > 0 and store.tcph_floor - 1e-9 <= wk_tcph <= store.tcph_ceiling + 1e-9
     cups = float(daily["cups"].sum()) if "cups" in daily.columns else None
     wk_cpch = cups / tcph_hours if cups is not None and tcph_hours > 0 else None
-    cpch_in = wk_cpch is not None and store.uses_cpch and store.prod_floor - 1e-9 <= wk_cpch <= store.prod_ceiling + 1e-9
+    cpch_in = wk_cpch is not None and store.uses_cpch and store.report_floor - 1e-9 <= wk_cpch <= store.report_ceiling + 1e-9
     in_band = cpch_in if store.uses_cpch else (tcph_in if store.tcph_target > 0 else None)
 
     u_st, c_st, m_st = utilization_status(util), coverage_status(cov_pct), coverage_status(mgr_pct)

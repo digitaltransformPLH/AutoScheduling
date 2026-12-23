@@ -487,11 +487,12 @@ class GreedyScheduler:
                 any(set(self.covered(t)) & gaps for t in r.available_templates(e.employee_id, d, PT))
                 for e in self.regular_pt())
             hours_tcph = st.hours_tcph
-            if any_available and hours_tcph + cfg.pt_min_hours > dem.band_max_hours + 1e-6:
+            max_hours = dem.volume / self.store.report_floor
+            if any_available and hours_tcph + cfg.pt_min_hours > max_hours + 1e-6:
                 self.issues.warning(
                     "COVERAGE_SACRIFICED_FOR_TCPH_BAND",
-                    f"{lab}: {gap_hours:g} staff-hour gap left open at {slots} to keep {self.store.prod_name} >= {self.store.prod_floor:.2f} "
-                    f"(labor {hours_tcph:g}h, band max {dem.band_max_hours:.1f}h; a {cfg.pt_min_hours}h PT shift would breach it)",
+                    f"{lab}: {gap_hours:g} staff-hour gap left open at {slots} to keep {self.store.prod_name} >= {self.store.report_floor:.2f} "
+                    f"(labor {hours_tcph:g}h, band max {max_hours:.1f}h; a {cfg.pt_min_hours}h PT shift would breach it)",
                     date=d, slot=min(gaps))
             elif any_available:
                 self.issues.info("STAFF_GAP_NOT_WORTH_FILLING",
@@ -594,7 +595,13 @@ class GreedyScheduler:
             st = r.day_state(d)
             tot_vol += dem.volume
             tot_h += st.hours_tcph
-            if ds.tcph_out_of_band > 1e-9:
+            if store.uses_cpch and store.cpch_range:
+                lo, hi = store.cpch_range
+                if ds.tcph is not None and not lo - 1e-9 <= ds.tcph <= hi + 1e-9:
+                    self.issues.warning("CPCH_OUT_OF_RANGE",
+                                        f"{d:%d/%m}: CPCH ngày {ds.tcph:.2f} ngoài khoảng {lo:g}–{hi:g} (giờ công {st.hours_tcph:g}h, "
+                                        f"khoảng giờ {dem.volume / hi:.1f}–{dem.volume / lo:.1f}h)", date=d)
+            elif ds.tcph_out_of_band > 1e-9:
                 self.issues.warning(
                     code,
                     f"{d} ({WEEKDAYS[d.weekday()]}): daily {name} {ds.tcph if ds.tcph is not None else 0:.2f} outside "
@@ -603,11 +610,11 @@ class GreedyScheduler:
                     date=d)
         if tot_h > 0:
             wk = tot_vol / tot_h
-            if not (store.prod_floor - 1e-9 <= wk <= store.prod_ceiling + 1e-9):
-                self.issues.warning(code, f"weekly {name} {wk:.2f} outside [{store.prod_label}]")
-            rng = self.obj.prod_range
-            if rng is not None and not (rng[0] - 1e-9 <= wk <= rng[1] + 1e-9):
-                self.issues.warning("CPCH_OUT_OF_RANGE", f"CPCH tuần {wk:.2f} ngoài khoảng {rng[0]:g}–{rng[1]:g}")
+            if not (store.report_floor - 1e-9 <= wk <= store.report_ceiling + 1e-9):
+                if store.uses_cpch and store.cpch_range:
+                    self.issues.warning("CPCH_OUT_OF_RANGE", f"CPCH tuần {wk:.2f} ngoài khoảng {store.report_floor:g}–{store.report_ceiling:g}")
+                else:
+                    self.issues.warning(code, f"weekly {name} {wk:.2f} outside [{store.prod_label}]")
 
     def _fixed_hours(self, d: date) -> float:
         return sum(s.hours for s in self.r.shifts_on(d) if self.r.emps[s.employee_id].is_fixed and not s.is_paid_leave)
