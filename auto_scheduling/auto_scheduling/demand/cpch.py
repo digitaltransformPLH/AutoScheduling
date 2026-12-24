@@ -1,7 +1,8 @@
 """CPCH target from the store ISB, and cups in one 30-min slot (spec 001 R-05, R-06, R-13).
 
 ISB of one person = mean of the 6 stations (a missing station is level 1). ISB of the store = mean of the
-active Regular employees, including managers, excluding NSO / Training, Inactive and borrowed staff.
+active Regular and Training employees (Training since 24-Dec-2026: new staff of the store), including managers,
+excluding NSO, Inactive and borrowed staff.
 The store ISB is rounded half-up to 2 decimals before the target. A store with no such employee, or
 nobody assessed, is ISB 1.00 and CPCH 8.
 
@@ -35,7 +36,7 @@ class IsbPerson:
 
 
 def counts_for_isb(person: IsbPerson) -> bool:
-    return person.active and not person.borrowed and person.labor_group == "Regular"
+    return person.active and not person.borrowed and person.labor_group in ("Regular", "Training")
 
 
 def employee_isb(levels: dict[str, int] | None) -> float:

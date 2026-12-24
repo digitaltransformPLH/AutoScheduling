@@ -66,7 +66,7 @@ def _extra_employees(engine: Engine | None, ids: set[str], store: str) -> dict[s
         out[str(r.employee_id)] = Employee(
             employee_id=str(r.employee_id), store_id=store, name=r.name, position=r.position, position_display=disp,
             employment_type=et, labor_group=lg, is_manager=is_mgr, manager_rank=rank, can_act_as_manager=can_act,
-            is_fixed=et == "FT" or is_mgr, is_special_pt=et == "PT" and lg in ("Training", "NSO"),
+            is_fixed=et == "FT" or is_mgr, is_special_pt=et == "PT" and lg == "NSO",
             home_store=None if str(r.store_id) == store else str(r.store_id))
     return out
 

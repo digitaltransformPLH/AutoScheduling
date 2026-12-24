@@ -11,7 +11,7 @@ import { shiftStationPlans } from '../../lib/stations'
 import { Pill } from '../Pill'
 import { translate, useI18n } from '../../../../shared/i18n/I18nContext'
 
-// bar colour = group, same colours as the Roster tuần group headers (Manager / FT / PT / NSO Training / Hỗ trợ)
+// bar colour = group, same colours as the Roster tuần group headers (Manager / FT / PT / NSO / Hỗ trợ)
 const barClass = (r: RosterDay, store: string) => `tg-${groupOf(r, store)}`
 
 const TL_DESIGN_WIDTH = 1000
@@ -465,7 +465,7 @@ type T = (vi: string, params?: Record<string, string | number | null | undefined
 export function timelineSubtitle(day: DaySummary, roster: RosterDay[], t: T = (vi, p) => translate('vi', vi, p), method?: string | null) {
   const n = roster.filter((r) => r.workDate === day.workDate && r.dayType === 'Làm').length
   const parts = [`${t(day.weekday)} ${ddmm(day.workDate)}`, t('{n} người đi làm', { n }),
-    t('{h} giờ công', { h: fmt((day.regularHours ?? 0) + (day.trainingHours ?? 0) + (day.nsoHours ?? 0)) }), method === 'cpch' ? `CPCH ${fmt(day.cpch, 2)}` : `TCPH ${fmt(day.tcph, 2)}`]
+    t('{h} giờ công', { h: fmt(day.regularHours ?? 0) }), method === 'cpch' ? `CPCH ${fmt(day.cpch, 2)}` : `TCPH ${fmt(day.tcph, 2)}`]
   if (day.hoursWithoutManager) parts.push(t('{n} giờ không có quản lý', { n: day.hoursWithoutManager }))
   if (day.missingStaffHours) parts.push(t('thiếu {n} giờ-người', { n: day.missingStaffHours }))
   if (day.estLaborCost != null)

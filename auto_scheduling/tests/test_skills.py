@@ -1,4 +1,6 @@
 """Skill check from the Proficiency Chart [DECISION 30-Nov-2026]."""
+from dataclasses import replace
+
 from auto_scheduling.issues import IssueLog
 from auto_scheduling.optimizer.greedy import optimise
 from auto_scheduling.optimizer.preflight import build_templates
@@ -193,7 +195,8 @@ def test_station_gaps_unstaffed_counts_as_level1():
 
 def _run(cfg, prof):
     from auto_scheduling.validation.rules import validate_roster
-    swi, issues = make_swi(cfg, team_a())
+    swi, issues = make_swi(cfg, [replace(e, labor_group="NSO", is_special_pt=e.employment_type == "PT") if e.employee_id == "TR1" else e
+                                 for e in team_a()])     # 4 regular PT + 2 special ones, as before 24-Dec-2026
     swi.proficiency = prof
     r = optimise(swi, build_templates(swi.calendar, swi.shift_codes, cfg, issues), cfg, issues)
     validate_roster(r, swi.shift_codes, cfg, issues)

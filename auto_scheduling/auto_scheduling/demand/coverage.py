@@ -67,23 +67,24 @@ def evaluate_coverage(demand: pd.DataFrame, shifts: Iterable[Shift], calendar: S
 
 
 def daily_labor(shifts: Iterable[Shift]) -> pd.DataFrame:
-    """Paid labor hours per start date by labor group (AL excluded)."""
+    """Paid labor hours per start date (AL excluded): labor_reg = hours of the store (Regular + Training, the CPCH / TCPH base),
+    labor_train = the Training part of labor_reg, labor_nso = NSO, outside [DECISION 24-Dec-2026]."""
     rows = defaultdict(lambda: {"labor_reg": 0.0, "labor_train": 0.0, "labor_nso": 0.0})
     for sh in shifts:
         if sh.is_paid_leave:
             continue
-        col = {"Training": "labor_train", "NSO": "labor_nso"}.get(sh.labor_group, "labor_reg")
-        rows[sh.date][col] += sh.hours
+        rows[sh.date]["labor_nso" if sh.labor_group == "NSO" else "labor_reg"] += sh.hours
+        if sh.labor_group == "Training":
+            rows[sh.date]["labor_train"] += sh.hours
     return pd.DataFrame([{"date": d, **v} for d, v in rows.items()], columns=["date", "labor_reg", "labor_train", "labor_nso"])
 
 
 def daily_tcph(daily: pd.DataFrame, shifts: Iterable[Shift]) -> pd.DataFrame:
-    """daily (from demand.slots.daily_demand) + labor -> tcph (Regular hours only: NSO and Training excluded,
-    04-Dec-2026) and tcph_nso (all hours)."""
+    """daily (from demand.slots.daily_demand) + labor -> tcph (Regular + Training hours, NSO excluded) and tcph_nso (all hours)."""
     lab = daily_labor(shifts)
     out = daily.merge(lab, on="date", how="left").fillna({"labor_reg": 0.0, "labor_train": 0.0, "labor_nso": 0.0})
     tcph_hours = out["labor_reg"]
-    all_hours = tcph_hours + out["labor_train"] + out["labor_nso"]
+    all_hours = tcph_hours + out["labor_nso"]
     out["tcph"] = (out["adtc"] / tcph_hours).where(tcph_hours > 0)
     out["tcph_nso"] = (out["adtc"] / all_hours).where(all_hours > 0)
     return out

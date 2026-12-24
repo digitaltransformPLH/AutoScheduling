@@ -28,16 +28,18 @@ from ..config import SLOT_H
 from .roster import DayDemand, DayState, Roster
 from .skill import SkillScorer
 
+# trainee_gap [DECISION 24-Dec-2026, Thanh]: per hour of a Training employee in a slot that stays short of people. Below gap_lin, so
+# a trainee still fills a gap nobody else can, but an experienced employee is worth more there.
 BAND_FIRST = {"band": 1e8, "manager_gap": 1e6, "skill_lv1": 1e5, "skill_lv2": 3e4, "close_gap": 1e4, "center": 1e4,
               "staff_gap": 1e3, "overtime": 1e3, "evening_gap": 250, "overstaff": 25, "imbalance": 25, "unused": 10,
-              "short_pt": 2}
+              "short_pt": 2, "trainee_gap": 250}
 # Coverage first [DECISION 18-Dec-2026, Thanh]: one flat rule for every slot, no peak / off-peak, no squares:
 # 1 person missing costs as much as 3 spare people (gap_lin = 3 x over_lin, per people-hour vs the required headcount;
 # 1:3 chosen over 1:2 on the 9 pilot stores, week 21-Dec-2026: -22 gap hours, +23 spare hours).
 # The older coverage terms (staff_gap^2, peak_gap, evening_gap, imbalance, overstaff, excess_sq) are 0 here, kept in BAND_FIRST.
 COVERAGE_FIRST = {"band": 0, "manager_gap": 1e8, "skill_lv1": 1e5, "skill_lv2": 3e4, "close_gap": 1e6, "center": 0,
                   "staff_gap": 0, "overtime": 1e3, "evening_gap": 0, "overstaff": 0, "imbalance": 0, "unused": 10,
-                  "short_pt": 2, "peak_gap": 0, "range": 1e10, "gap_lin": 3e4, "over_lin": 1e4}
+                  "short_pt": 2, "peak_gap": 0, "range": 1e10, "gap_lin": 3e4, "over_lin": 1e4, "trainee_gap": 1e4}
 
 
 def weights(priority: str) -> dict[str, float]:
@@ -69,6 +71,7 @@ class DayScore:
     excess: float = 0.0         # people-hours above the required headcount
     skill: float = 0.0          # weighted skill term (already in total)
     excess_sq: float = 0.0      # sum of (people above required)^2 x SLOT_H
+    trainee_gap: float = 0.0    # hours of Training people in slots below the required headcount
     out_of_range: float = 0.0   # CPCH distance outside Config [cpch_min, cpch_max] (coverage first)
 
 
@@ -83,7 +86,7 @@ def day_score(dem: DayDemand, st: DayState, store, w: dict[str, float], evening_
         center = abs(tcph - (target + ceiling) / 2)
     else:
         tcph, out, center = None, ceiling, ceiling     # no labor at all: far outside the band
-    mg = sg = pg = eg = excess = 0
+    mg = sg = pg = eg = excess = tg = 0
     over = 0.0
     esq = 0.0
     m_req = m_cov = e_req = e_cov = 0
@@ -92,6 +95,8 @@ def day_score(dem: DayDemand, st: DayState, store, w: dict[str, float], evening_
         sch = st.staff.get(h, 0)
         gap = max(0, req - sch)
         sg += gap
+        if gap:
+            tg += st.trainees.get(h, 0)
         excess += max(0, sch - req)
         esq += max(0, sch - req) ** 2
         if h in dem.peak:
@@ -108,6 +113,7 @@ def day_score(dem: DayDemand, st: DayState, store, w: dict[str, float], evening_
             mg += 1
     # slot counts -> people-hours / hours
     sg, pg, eg, excess, mg, over = sg * SLOT_H, pg * SLOT_H, eg * SLOT_H, excess * SLOT_H, mg * SLOT_H, over * SLOT_H
+    tg *= SLOT_H
     m_ratio = m_cov / m_req if m_req else 1.0
     e_ratio = e_cov / e_req if e_req else 1.0
     esq *= SLOT_H
@@ -121,9 +127,10 @@ def day_score(dem: DayDemand, st: DayState, store, w: dict[str, float], evening_
              + w["center"] * center ** 2 + w["staff_gap"] * sg ** 2 + w.get("peak_gap", 0) * pg ** 2
              + w["evening_gap"] * eg + w["overstaff"] * over + w["imbalance"] * imbalance + w["short_pt"] * st.short_pt
              + w.get("excess_sq", 0) * esq + w.get("range", 0) * rout ** 2
-             + w.get("gap_lin", 0) * sg + w.get("over_lin", 0) * excess)
+             + w.get("gap_lin", 0) * sg + w.get("over_lin", 0) * excess
+             + w.get("trainee_gap", 0) * tg)
     return DayScore(tcph, out, center, mg, sg, pg, eg, over, open_gap, close_gap, imbalance, st.short_pt, total, excess, sk, esq,
-                    rout)
+                    tg, rout)
 
 
 class Objective:

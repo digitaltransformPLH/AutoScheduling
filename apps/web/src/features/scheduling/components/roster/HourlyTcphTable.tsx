@@ -1,7 +1,7 @@
 // Hour x day table (like Palexy "Fcst / Act"): TC, giờ công, TCPH; colour = people scheduled vs needed (engine coverage).
 // Giờ công = minutes actually worked inside the hour by Regular staff (from the saved roster: a 07:30 start counts 0,5h
 // in the 7h row, before-open / after-close hours get their own rows), so a day's total = the roster's TCPH hours
-// (DaySummary.regularHours). NSO / Training hours are outside TCPH and only shown in the tooltip.
+// (DaySummary.regularHours). NSO hours are outside TCPH and only shown in the tooltip.
 import { Button, Segmented, Tooltip } from 'antd'
 import { useMemo, useState, type ReactNode } from 'react'
 import type { BoardDay, DaySummary, HourCoverage, RosterDay, ScheduleWeek, SlotCoverage } from '../../api/client'
@@ -79,7 +79,7 @@ export function HourlyTcphTable({ week, dates, weekdays, hourly, slotRows = [], 
       const s0 = toMin(r.startTime)
       let e0 = toMin(r.endTime)
       if (e0 <= s0) e0 += 24 * 60
-      const nso = r.laborGroup === 'NSO' || r.laborGroup === 'Training'
+      const nso = r.laborGroup === 'NSO'
       for (let w = Math.floor(s0 / step) * step; w < e0; w += step) {
         const mins = Math.min(e0, w + step) - Math.max(s0, w)
         if (mins <= 0) continue
@@ -116,7 +116,7 @@ export function HourlyTcphTable({ week, dates, weekdays, hourly, slotRows = [], 
     return { slots, cell }
   }, [hourly, slotRows, halfHour, step, roster, actualHourly, useAct, week.tcphTarget, isCpch, cpchLo, cpchHi])
 
-  const isReg = (r: RosterDay) => r.dayType === 'Làm' && !!r.startTime && r.laborGroup !== 'NSO' && r.laborGroup !== 'Training'
+  const isReg = (r: RosterDay) => r.dayType === 'Làm' && !!r.startTime && r.laborGroup !== 'NSO'
   const headOfDay = (d: string) => new Set(roster.filter((r) => r.workDate === d && isReg(r)).map((r) => r.employeeId)).size
   const headOfWeek = new Set(roster.filter(isReg).map((r) => r.employeeId)).size
   const totals = (d: string) => {
@@ -166,8 +166,8 @@ export function HourlyTcphTable({ week, dates, weekdays, hourly, slotRows = [], 
         <div>
           <div className="card-title">{isCpch ? t('TC · Cup · giờ công · CPCH theo giờ') : t('TC · giờ công · TCPH theo giờ')}</div>
           <div className="card-sub">
-            {isCpch ? t('Cup = số ly dự báo (TC × cup per TC) · WH = giờ làm thực tế trong khung giờ (không gồm NSO Training) · HC = số người xếp · CPCH = Cup ÷ WH',
-              {}) : t('Giờ công = giờ làm thực tế trong khung giờ (ca bắt đầu :30 tính 0,5h, gồm trước mở / sau đóng cửa, không gồm NSO Training) · tổng ngày = giờ công TCPH của roster · màu = người xếp so với người cần (cần = TC ÷ TCPH target {v}, làm tròn, tối thiểu 2)', { v: fmt(week.tcphTarget, 2) })}
+            {isCpch ? t('Cup = số ly dự báo (TC × cup per TC) · WH = giờ làm thực tế trong khung giờ (không gồm NSO) · HC = số người xếp · CPCH = Cup ÷ WH',
+              {}) : t('Giờ công = giờ làm thực tế trong khung giờ (ca bắt đầu :30 tính 0,5h, gồm trước mở / sau đóng cửa, không gồm NSO) · tổng ngày = giờ công TCPH của roster · màu = người xếp so với người cần (cần = TC ÷ TCPH target {v}, làm tròn, tối thiểu 2)', { v: fmt(week.tcphTarget, 2) })}
           </div>
         </div>
         <div className="legend">
@@ -221,7 +221,7 @@ export function HourlyTcphTable({ week, dates, weekdays, hourly, slotRows = [], 
                     // before open / after close (or closed day): only worked hours, no TC / need
                     if (!c.hours && !c.nsoHours) return <td key={d} colSpan={N} className="rb-hclosed" />
                     const tipOut = `${t(weekdays[d])} ${ddmm(d)} ${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')} · ${t('ngoài giờ mở cửa')} · `
-                      + `${t('giờ công {h}h', { h: fmt(c.hours, 1) })}${c.nsoHours ? ` · ${t('+ {h}h NSO Training (ngoài TCPH)', { h: fmt(c.nsoHours, 1) })}` : ''}`
+                      + `${t('giờ công {h}h', { h: fmt(c.hours, 1) })}${c.nsoHours ? ` · ${t('+ {h}h NSO (ngoài giờ công)', { h: fmt(c.nsoHours, 1) })}` : ''}`
                     return (
                       <Tooltip key={d} title={tipOut}>
                         <td className="rb-h3 rb-hout" colSpan={N}>
@@ -233,7 +233,7 @@ export function HourlyTcphTable({ week, dates, weekdays, hourly, slotRows = [], 
                   const tip = `${t(weekdays[d])} ${ddmm(d)} ${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')} · ${t('cần {n}', { n: c.need })}`
                     + `${useAct ? ` ${t('(theo TC thực tế)')}` : ''}, `
                     + `${t('xếp {n}', { n: c.staff })} · ${t(c.status)} · ${t('giờ công {h}h', { h: fmt(c.hours, 1) })}`
-                    + `${c.nsoHours ? ` · ${t('+ {h}h NSO Training (ngoài TCPH)', { h: fmt(c.nsoHours, 1) })}` : ''}`
+                    + `${c.nsoHours ? ` · ${t('+ {h}h NSO (ngoài giờ công)', { h: fmt(c.nsoHours, 1) })}` : ''}`
                     + `${c.h.skillNote ? ` · ${c.h.skillNote}` : ''}`
                     + `${isCpch && c.cpch != null && cpchTarget != null ? ` · CPCH ${fmt(c.cpch, 2)} / target ${fmt(cpchTarget, 2)}` : ''}`
                   if (isCpch) {

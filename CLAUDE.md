@@ -32,13 +32,17 @@ User: Thanh (OPS, Phúc Long). Trả lời bằng tiếng Việt, giữ thuật 
   `ops_store_config.tcph_target` giữ giá trị cũ, dòng mới = 0 và view đọc 0 là không có.
 - Band TCPH tuần = target × [0.95, 1.05] (`Config.tcph_band_pct`, toàn chuỗi; .NET `Scheduling:TcphBandPct` phải cùng giá trị).
   `ops_store_config.tcph_ceiling_mult` không còn dùng (bỏ khỏi trang Cấu hình cửa hàng 04/12). Số người cần mỗi giờ vẫn tính theo target.
-- Giờ TCPH = chỉ giờ Regular (04/12): nhóm "NSO Training" (labor_group NSO + Training) ngoài TCPH, ghi vào NsoHours; NSO / Training
-  được xếp ca 4h hướng tới 5 ngày / 20h. .NET cho chọn labor group Regular / Training / NSO (`EmployeeCatalog.LaborGroups`).
+- Giờ công (CPCH / TCPH) = Regular + Training; NSO ở ngoài (24/12, thay rule 04/12). NSO: giờ không tính cho store, card riêng "Giờ công NSO" (`NsoHours`),
+  PT NSO ca 4h hướng tới 5 ngày / 20h, vẫn đếm là người đứng ca. Training = nhân viên mới của store: tính giờ công, ISB / target, số người cần, luật ca như FT / PT;
+  chỉ hạn chế (mềm) xếp vào slot thiếu người (`trainee_gap`, `_swap_trainees`, `trainee_share` chia ca PT Training lên mức bình quân PT). Quản lý Training vẫn không làm MOD (H12).
+  `ScheduleDailySummary.RegularHours` đã gồm Training, `TrainingHours` là phần trong đó: không cộng 2 cột. .NET cho chọn labor group Regular / Training / NSO (`EmployeeCatalog.LaborGroups`).
 - Trước giờ mở / sau giờ đóng cửa theo store (mặc định 30 phút, trang Cấu hình cửa hàng): bảng `sched.store_open_buffer`
   (migration 0017, vì `ops_store_config` thuộc EF) → `vw_engine_store.before_open_min / after_close_min`; store 24h = 0.
   Chỉ bội số 30 phút (mã ca :00 / :30). Ngày đóng cửa hằng tuần cùng bảng, cột `ClosedWeekdays` "1,…,7" (1 = T2, 7 = CN,
   migration 0018) → `closed_weekdays`; ngày đóng = không xếp ca, OFF "Store đóng cửa" (vd 2171 đóng CN).
 - Store 0001 ("Sample Store 0001", seed EF) bị ẩn khỏi mọi trang: EF `HasQueryFilter` trên Store + `vw_engine_store WHERE Code <> '0001'`.
+- Lịch bận nhiều khung giờ (24/12, migration 0039): 1 NV được nhiều dòng trong 1 ngày (06:00–11:00 + 16:00–22:00), không trùng giờ, ngày AL đứng riêng
+  (`BusySlotRules`, dùng cho cả import và nhập tay). Index DB hết UNIQUE nhưng EF model giữ `IsUnique` để khớp snapshot (không thêm EF migration).
 - File Excel lịch bận (22/12): cột Ngày ghi "Thứ 2" … "Chủ nhật" (import vẫn nhận Monday / T2), dropdown nhân viên đang làm + người mượn,
   Plant, Ngày, giờ 30 phút / 23:59 / AL.
 - Lịch bận: engine chỉ đọc đăng ký của đúng tuần xếp lịch; không đăng ký = rảnh cả ngày / cả tuần (không lấy tuần khác).
@@ -60,7 +64,7 @@ User: Thanh (OPS, Phúc Long). Trả lời bằng tiếng Việt, giữ thuật 
   từ điển tiếng Anh `apps/web/src/shared/i18n/en/*.ts` (khóa = câu tiếng Việt, thiếu → hiện tiếng Việt). Dữ liệu từ DB / engine
   (loại ngày, lý do OFF, thông báo vi phạm) giữ tiếng Việt; chỉ nhãn ngắn cố định mới dịch khi hiển thị.
 - UI tiếng Việt: app "Auto Scheduling"; trang "Lịch làm việc" (nút "Download lịch làm việc" = File 2), kỹ năng (Proficiency) ở trang "Nhân viên",
-  tab "Đi hỗ trợ" (secondment) ở Nhân viên, "Lịch sử xếp lịch". Giữ nhóm Manager / FT / PT / NSO Training / Hỗ trợ, TCPH / TC / MOD.
+  tab "Đi hỗ trợ" (secondment) ở Nhân viên, "Lịch sử xếp lịch". Giữ nhóm Manager / FT / PT / NSO / Hỗ trợ, TCPH / TC / MOD.
 - Sửa ca tay (trang "Lịch làm việc"): "Lưu tạm" giữ ở trình duyệt → "Xác nhận" gửi cả lô `POST schedules/{store}/{week}/shifts`
   (`dryRun` = chỉ kiểm tra, `edit.apply_edits` + `check_roster`: H01–H17, skill, thiếu người, TCPH ngày/tuần; vi phạm mới so với
   lịch đang lưu) → user "Lưu xuống hệ thống" (vi phạm không chặn lưu) → ghi 1 lần, IsManual + `schedule_edit_log`.
@@ -114,6 +118,8 @@ User: Thanh (OPS, Phúc Long). Trả lời bằng tiếng Việt, giữ thuật 
   giờ lịch / thực tế / target (ly thực ÷ 10..÷ 8), CPCH, COL % vs 12% và COL SAP 12 tháng trước của store, % ca SM sửa (set / off theo NV-ngày ÷ ca Làm;
   'update' tính riêng), giờ +/− do sửa (lần sửa đầu OldValue → lần cuối NewValue), sửa trong ngày, lý do; lịch đúng hạn = tạo trước hết thứ Sáu tuần trước.
 - Baseline CPCH / giờ công (migration 0026, `inputs/baseline.py`): Σ ly ÷ Σ giờ chấm công của tối đa 3 kỳ lương (26 → 25) trước tuần, lưu `ScheduleWeeks.Baseline*`.
+- Sự kiện ngày (Noel, Tết Dương lịch, double day): `day_type` / `event_key` của forecast 30 phút (`vw_store_day_event`, migration 0040; bảng giờ `dbo.forecast_tc_hourly`
+  dừng ở 20/12, không đọc nữa), tên tiếng Việt ở `EVENT_LABELS` (`lib/rosterBoard.ts`).
 - Khuyến mãi (10/12): `sync-promotions` đọc SAGE `dbo.zlo_raw_promotion` (`SCHED_SAGE_CONN` trong `.env`, chỉ đọc) → `sched.promotion` (migration 0027, cột `Detail`
   = tặng gì / combo mấy ly / giá, 0028) → `vw_promotion_day`; popup ngày hiện theo kênh (Dine in / App-Web / Grab / Be / Zalo / Xanh / Shopee), nhóm Mua tặng /
   Merchandise kèm nước / Combo / Giảm giá / Giảm giá món. Backtest: uplift lên cup per TC yếu, không đưa vào engine.
@@ -123,11 +129,17 @@ User: Thanh (OPS, Phúc Long). Trả lời bằng tiếng Việt, giữ thuật 
   * Đi hỗ trợ: store gốc tạo / sửa → `Status = Pending` (chờ store nhận); store nhận (Employee.Manage + quyền store nhận) chấp nhận
     → Active, hoặc từ chối → Rejected. Luôn chờ store nhận duyệt, kể cả người tạo có quyền store nhận (AM / OM / Admin tự duyệt ở trang Phê duyệt). Engine chỉ dùng Active
     (`INACTIVE_SECONDMENT` có pending); Pending không làm lịch "cũ". Log ai gửi / duyệt / lý do: `sched.secondment_decision`.
-  * Sửa ca tay (22/12): user không có `Planning.Analysis.View` (SM) lưu mà CPCH tuần sau sửa ngoài target 8–10 (`Config.cpch_min/max`)
-    và lệch khỏi khoảng nhiều hơn trước → không ghi, tạo `sched.schedule_edit_request` (Pending; yêu cầu mới cùng tuần thay yêu cầu cũ = Superseded). AM / OM
-    duyệt = chạy lại đúng các ca đó (EditedBy = SM), từ chối có lý do; SM rút được. Trong khoảng / AM tự sửa → lưu thẳng như cũ.
+  * Sửa ca tay: SM lưu thẳng, kể cả khi CPCH tuần ngoài 8–10 (bỏ bước AM duyệt sửa ca ngoài target 24/12, vì mọi lịch đều phải duyệt; bảng
+    `sched.schedule_edit_request` chỉ còn giữ yêu cầu cũ).
     Kiểm tra sửa ca (`edit.check_roster`) cũng so CPCH ngày / tuần với 8–10; TCPH chỉ còn cho lịch cũ tính theo TCPH.
     Thông báo chỉ trong app (badge refresh 60s), chưa có email.
+  * Duyệt lịch (24/12, migration 0039, `api/v1/approvals/schedules`): AM / OM (`Planning.Analysis.View`) duyệt / trả lại (bắt buộc lý do) mọi lịch từ tuần này
+    của store mình, dù có sửa ca hay không, đạt target hay không; duyệt nhiều lịch 1 lần ở tab "Duyệt lịch" hoặc từng lịch trên trang Lịch làm việc.
+    `sched.schedule_approval` + `vw_schedule_approval`: quyết định gắn với `VersionAt` (lần tạo / cập nhật / sửa ca cuối), lịch đổi sau đó → tự về Pending;
+    bảng có cùng chỉ số với card trang Lịch làm việc (giờ công / CPCH vs target, COL %, FT / PT, % dư / thiếu, giờ thiếu quản lý; tính trong SQL của
+    `ListSchedulesAsync`, sửa công thức card thì sửa cả đây). Chưa duyệt (Pending / Returned) thì khóa nút Download và API `file2` trả 409, mọi role, mọi tuần.
+- Trang "Hướng dẫn sử dụng" (24/12, `/guide`, mọi user): nội dung `apps/web/src/features/guide/guideContent.ts` + ảnh `guide/img/*.webp`, lấy từ file PowerPoint
+  hướng dẫn SM; đổi chức năng thì sửa file này (chỉ tiếng Việt). Mục lục dạng dropdown, mỗi lần chỉ hiện 1 phần (tìm kiếm thì hiện mọi phần khớp).
 - Skill (Proficiency Chart, 6 quầy, bảng `dbo.employee_proficiency` do migration 0006 tạo, SM import cùng file Nhân viên).
   Mỗi giờ: ≥ 6 người → đủ 6 quầy; < 6 → Cashier > Topping > Presenter; mỗi người 1 quầy (MOD tính),
   ưu tiên level 3 > 2 > 1, chưa đánh giá = level 1. Thiếu level 3: level 1 → WARNING `SKILL_GAP`, level 2 → INFO.
@@ -144,7 +156,7 @@ User: Thanh (OPS, Phúc Long). Trả lời bằng tiếng Việt, giữ thuật 
   bên trái, filter bên phải); tab Weekly (tên tab Weekly / Month to Week / Year to Week; tuần này 2 cột: Dự báo = forecast + lịch cả tuần, Thực tế = cộng dồn các ngày đã có sales
   kèm % so với dự báo cùng ngày, chỉ cho Sales / TC / Số ly; từ Giờ công trở xuống tuần này chỉ hiện Dự báo (ô Thực tế để trống); W+1, W+2 cột Dự báo so với dự báo tuần này;
   W+2 trống khi chưa có forecast; không gợi ý giờ bù), MTW (tuần của kỳ lương 26 → 25, chọn kỳ T{tháng}/{năm}, bấm tuần xổ bảng từng NV
-  (cột Mã NV / Họ tên / Nhóm / Chức vụ / Loại HĐ / Store gốc, Giờ trên lịch = giờ ca `weekWorkHours`, chấm công: làm / nghỉ có lương / OT / trả lương) từ `working-time`; bảng giờ trả lương từng NV cả kỳ chia 5 nhóm như trang Lịch (Manager / FT / PT / NSO Training / Hỗ trợ),
+  (cột Mã NV / Họ tên / Nhóm / Chức vụ / Loại HĐ / Store gốc, Giờ trên lịch = giờ ca `weekWorkHours`, chấm công: làm / nghỉ có lương / OT / trả lương) từ `working-time`; bảng giờ trả lương từng NV cả kỳ chia 5 nhóm như trang Lịch (Manager / FT / PT / NSO / Hỗ trợ),
   cột từng tuần (đậm = chấm công, thường = lịch, ~ = ước tính) + dự kiến cả kỳ = tuần đã qua chấm công, còn lại lịch, tuần trống theo bình quân ngày; PT dự kiến ≥ 90h gắn nhãn BHXH),
   YTW (từng kỳ lương, chọn năm lương, bấm kỳ xổ từng tuần). Giờ công = chấm công, ngày chưa có thì giờ Regular của lịch; CPCH / COL / lệch chỉ
   tính trên ngày có giờ công. CPCH target = lịch gần tuần nhất (store chưa có lịch → không có giờ target). Dự báo ngày không có lịch =
@@ -158,7 +170,7 @@ User: Thanh (OPS, Phúc Long). Trả lời bằng tiếng Việt, giữ thuật 
 - ADS (23/12, Average Daily Sales) = sales chưa VAT ÷ số ngày có sales > 0 (`sellDays`); nhiều store = chia cho store-ngày, tức bình quân 1 store 1 ngày. Có ở card, chart, bảng
   của Báo cáo, Báo cáo khu vực (`ads()` trong `lib/report.ts`, `AreaAggDto.SellDays`) và Báo cáo pilot (chỉ ngày có cả dự báo và thực tế). Trên chart ADS là 1 line trong chart có sẵn (không thêm khung / chart mới); Weekly của store chỉ vẽ ADS thực tế.
 - Target giờ công hiển thị (18/12): không theo ISB nữa, mọi store target = CPCH 8–10 → giờ target = số ly ÷ 10 đến số ly ÷ 8;
-  chỉ phần ngoài khoảng mới là lệch (trang Báo cáo, card + góc bảng Lịch làm việc). Engine vẫn tính số người cần mỗi slot theo CPCH ISB.
+  chỉ phần ngoài khoảng mới là lệch (trang Báo cáo, card + góc bảng Lịch làm việc). Engine vẫn tính số người cần mỗi slot theo CPCH ISB. Card, góc bảng Lịch làm việc và bảng Duyệt lịch (24/12): "target" = CPCH theo ISB của cửa hàng (vd 9,92, ISB 2,92) và giờ = ly ÷ target đó, "khoảng chấp nhận" = 8–10; chỉ ngoài khoảng mới báo đỏ.
 - Tab "Báo cáo khác" (3 báo cáo cũ) đã bỏ 22/12. Trang "Tổng quan" đã bỏ 03/12, URL `/scheduling` chuyển về Lịch làm việc.
   "Báo cáo khu vực" (23/12, `GET /api/v1/sched/area?week=&segments=from:to,…&plan=`, OM/AM từ `sched.vw_store_org`): cùng chỉ số và kỳ với trang Báo cáo
   (Weekly: tuần này / W+1 / W+2, MTW, YTW), mọi store của user: 7 card (sales, TC, ly, giờ công, CPCH, COL %, lịch đã xếp / tổng store), `PeriodChart`,
@@ -176,7 +188,7 @@ User: Thanh (OPS, Phúc Long). Trả lời bằng tiếng Việt, giữ thuật 
 
 ## Commands (từ gốc repo, PowerShell)
 - Python: `.venv\Scripts\python` (3.13). Cài: `.venv\Scripts\python -m pip install -e auto_scheduling -e services/api`
-- DB: `.env` trỏ **10.235.64.126** (`AutoScheduling`, từ 30/11; .125 cũ không dùng nữa). Migrate: `.venv\Scripts\python -m alembic -c db/alembic.ini upgrade head` (head 0038)
+- DB: `.env` trỏ **10.235.64.126** (`AutoScheduling`, từ 30/11; .125 cũ không dùng nữa). Migrate: `.venv\Scripts\python -m alembic -c db/alembic.ini upgrade head` (head 0040)
 - Back-test (A lịch SM / A2 chấm công / B engine + forecast / C engine + TC thực tế, xem `auto_scheduling/BACKTEST.md`):
   `load-actuals --tc … --file2 … --attendance …` → `sched.actual_tc_hourly` / `sched.actual_roster`; `backtest --stores … --weeks 2026-10-26:2026-11-23`
   → `reports/backtest_*.xlsx` (engine chạy trong bộ nhớ, không ghi Schedule*); `backtest-template` = file mẫu điền TC thực tế.
@@ -193,7 +205,7 @@ egister-actuals-sync.ps1`
 - Nạp input: `cd auto_scheduling; ..\.venv\Scripts\python -m auto_scheduling load-inputs --stores 2189,2030 --week 2026-11-16 --tcph 2189=5.75,2184=6.08,2030=5.64`
 - Chạy engine → DB: `..\.venv\Scripts\python -m auto_scheduling run --stores 2189,2184,2030 --week 2026-11-09`
 - .NET SDK 10: `$env:USERPROFILE\.dotnet\dotnet.exe` (cài user-local, không có trong PATH). Build: `& "$env:USERPROFILE\.dotnet\dotnet.exe" build apps/api/WorkforcePlanning.Api.csproj`
-- Deploy .NET (IIS): DB đích phải ở Alembic head (0038) trước; `Scheduling:EngineRoot` = thư mục chứa
+- Deploy .NET (IIS): DB đích phải ở Alembic head (0040) trước; `Scheduling:EngineRoot` = thư mục chứa
   `auto_scheduling/auto_scheduling/service.py` (bản publish không có engine), `Scheduling:PythonExecutable` = python đã cài
   `auto_scheduling` deps; app pool phải đăng nhập được DB (engine dùng cùng connection string). Python không chạy được → run "failed" kèm lý do.
 - Web .NET: `cd apps/web; npm ci; npm run build` (ra `apps/api/wwwroot`, commit cùng code). Dev: `npm run dev`.

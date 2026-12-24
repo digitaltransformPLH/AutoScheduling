@@ -85,6 +85,8 @@ public class WorkforcePlanningDbContext : DbContext
             e.ToTable("employee_availability_slot");
             e.HasKey(x => x.Id);
             e.Property(x => x.PlantCode).HasMaxLength(10).IsRequired();
+            // not unique in the DB since Alembic 0039 (several busy rows per day); IsUnique stays here only so that the
+            // EF model still matches its snapshot (no EF migration)
             e.HasIndex(x => new { x.PlantCode, x.EmployeeNumber, x.WorkDate }).IsUnique();
             e.HasIndex(x => new { x.PlantCode, x.WeekStartMonday });
             e.HasOne(x => x.Employee)

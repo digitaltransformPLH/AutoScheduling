@@ -36,12 +36,13 @@ class DayState:
     acting: dict[int, int]              # Barista Trainer non-Training
     openers: int = 0
     closers: int = 0
-    hours_reg: float = 0.0
-    hours_train: float = 0.0
+    hours_reg: float = 0.0               # Regular + Training
+    hours_train: float = 0.0             # the Training part of hours_reg
     hours_nso: float = 0.0
     short_pt: int = 0
     n_shifts: int = 0
     people: dict[int, list[str]] = field(default_factory=dict)    # slot -> employees on the floor (skill term)
+    trainees: dict[int, int] = field(default_factory=lambda: defaultdict(int))   # slot -> Training people on the floor
     # memo of the objective on this snapshot (a cached state is replaced on every roster change, so it never goes stale)
     score: tuple | None = field(default=None, compare=False, repr=False)   # (objective, DayScore)
     skill: tuple | None = field(default=None, compare=False, repr=False)   # (scorer, (lv1, lv2))
@@ -50,12 +51,12 @@ class DayState:
         """Shallow copy for a hypothetical move: count dicts copied, people lists copied on write (_apply)."""
         return DayState(staff=defaultdict(int, self.staff), mod=defaultdict(int, self.mod), acting=defaultdict(int, self.acting),
                         openers=self.openers, closers=self.closers, hours_reg=self.hours_reg, hours_train=self.hours_train,
-                        hours_nso=self.hours_nso, short_pt=self.short_pt, n_shifts=self.n_shifts, people=dict(self.people))
+                        hours_nso=self.hours_nso, short_pt=self.short_pt, n_shifts=self.n_shifts, people=dict(self.people),
+                        trainees=defaultdict(int, self.trainees))
 
     @property
     def hours_tcph(self) -> float:
-        """Hours that count for TCPH: Regular only; NSO and Training (UI group "NSO Training") are outside
-        [DECISION 04-Dec-2026, was Regular + Training]."""
+        """Hours that count for TCPH: Regular + Training; NSO is outside [DECISION 24-Dec-2026]."""
         return self.hours_reg
 
     def scheduled_manager(self, h: int) -> int:
@@ -299,6 +300,8 @@ class Roster:
             else:
                 lst.remove(eid)
             st.people[h] = lst
+            if sh.labor_group == "Training":
+                st.trainees[h] += sign
             if counts_mod:
                 st.mod[h] += sign
             elif counts_acting:
@@ -310,12 +313,12 @@ class Roster:
             if self.cal.is_closer(sh.start_min, sh.end_min):
                 st.closers += sign
             hrs = sign * sh.hours
-            if sh.labor_group == "Training":
-                st.hours_train += hrs
-            elif sh.labor_group == "NSO":
+            if sh.labor_group == "NSO":
                 st.hours_nso += hrs
             else:
                 st.hours_reg += hrs
+                if sh.labor_group == "Training":
+                    st.hours_train += hrs
             emp = self.emps.get(eid)
             if emp is not None and not emp.is_fixed and sh.hours <= self.cfg.pt_min_hours:
                 st.short_pt += sign

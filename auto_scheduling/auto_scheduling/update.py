@@ -6,7 +6,7 @@
     and its day is "affected" (also: a leave / secondment day that no longer applies, a new employee who can work);
   * days that are not affected keep every stored shift (locked);
   * affected days (from today on) are re-planned by the engine's greedy steps (manager open / close + MOD, skill, FT
-    windows, PT open / close, PT gap fill, efficiency, H13 floor, NSO / Training PT) around what the SM decided:
+    windows, PT open / close, PT gap fill, efficiency, H13 floor, NSO PT) around what the SM decided:
     manual shifts stay (locked), the weekly OFF of FT / managers and manual OFF stay.
 The user sees the list of changed shifts and the rule check (dry run) before saving; every changed shift goes to
 sched.schedule_edit_log (Action = update). Saving also marks the schedule as made now, which clears the
@@ -143,7 +143,7 @@ def repair_roster(res: RunResult, stored: dict[tuple[str, date], StoredDay], cfg
 
     # FT / manager new to this store-week: no weekly OFF, the days before they started count as it [DECISION 07-Dec-2026]
 
-    # NSO / Training PT: only the ones whose shifts were re-planned (else step 13 tops every one up to 20h again)
+    # NSO PT: only the ones whose shifts were re-planned (else step 13 tops every one up to 20h again)
     replanned = {eid for (eid, d), x in items if d in affected and _span(x)}
     specials = [e for e in g.special_pt() if e.employee_id in replanned or e.employee_id not in seen]
     all_dates = r.open_dates
@@ -158,6 +158,7 @@ def repair_roster(res: RunResult, stored: dict[tuple[str, date], StoredDay], cfg
             g.step4_pt_open_close()
             g.step5_pt_gap_fill()
             g.step7_efficiency_pass()
+            g.trainee_share()
             g.step12_floor_repair()
             g.special_pt = lambda: specials          # type: ignore[method-assign]
             g.step13_special_pt()

@@ -24,7 +24,7 @@ type Props = {
 }
 
 const GROUP_EDGE: [string, string][] = [
-  ['Manager', '#035F1D'], ['FT', '#185FA5'], ['PT', '#B4561F'], ['NSO Training', '#5F5E5A'], ['Hỗ trợ', '#534AB7'],
+  ['Manager', '#035F1D'], ['FT', '#185FA5'], ['PT', '#B4561F'], ['NSO', '#5F5E5A'], ['Hỗ trợ', '#534AB7'],
 ]
 
 export function DayTimelineCard({ week, days, day, roster, hourly, slots = [], skills = [], promotions = [], onSelect, onClose, edit, draftCount = 0, onConfirm, onDiscard }: Props) {

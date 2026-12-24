@@ -20,7 +20,7 @@ def make_emp(emp_id, position, emp_type="FT", group="Regular", store_id="T001") 
     disp, is_mgr, rank, can_act = classify_position(position)
     return Employee(employee_id=emp_id, store_id=store_id, name=f"Emp {emp_id}", position=position, position_display=disp,
                     employment_type=emp_type, labor_group=group, is_manager=is_mgr, manager_rank=rank, can_act_as_manager=can_act,
-                    is_fixed=emp_type == "FT" or is_mgr, is_special_pt=emp_type == "PT" and group in ("Training", "NSO"))
+                    is_fixed=emp_type == "FT" or is_mgr, is_special_pt=emp_type == "PT" and group == "NSO")
 
 
 def team_a() -> list[Employee]:
@@ -232,12 +232,71 @@ def test_store_closed_sunday(cfg):
 
 
 def test_special_pt_never_above_weekly_max_in_small_team(cfg):
-    """H06: a short-staffed store makes the open/close and floor steps reach for NSO / Training PT; they still stay
+    """H06: a short-staffed store makes the open/close and floor steps reach for NSO PT; they still stay
     <= special_pt_weekly_max (20h). Regression: the template team of 6 gave them 24h."""
     emps = [make_emp("SM", "Store Manager"), make_emp("SS", "Shift Supervisor"), make_emp("BT", "Barista Trainer"),
             make_emp("PT1", "Crew member", "PT"), make_emp("TR1", "Crew member", "PT", "Training"),
             make_emp("NSO1", "Crew member", "PT", "NSO")]
     swi, r, issues = run(cfg, emps, tc=40.0)
-    for e in ("TR1", "NSO1"):
-        assert r.weekly_hours(e) <= cfg.special_pt_weekly_max
+    assert r.weekly_hours("NSO1") <= cfg.special_pt_weekly_max
     assert not [i for i in issues if i.code == "INVALID_SPECIAL_LABOR_PT_SHIFT_LENGTH"]
+
+
+def test_training_counts_like_regular(cfg):
+    """Training = normal staff of the store: hours in the TCPH / CPCH base, 4-8h shifts; NSO outside [24-Dec-2026]."""
+    _, r, issues = run(cfg, team_a(), tc=30.0)
+    st = [r.day_state(d) for d in r.open_dates]
+    paid = {e: r.weekly_hours(e) for e in r.emps}
+    assert sum(x.hours_train for x in st) == paid["TR1"] > 0
+    al = sum(8 for e in r.al for _ in r.al[e])
+    assert sum(x.hours_tcph for x in st) == sum(h for e, h in paid.items() if e != "NSO1") - al
+    assert sum(x.hours_nso for x in st) == paid["NSO1"]
+    assert not r.emps["TR1"].is_special_pt and r.emps["NSO1"].is_special_pt
+
+
+def test_trainee_gets_a_share_outside_short_slots(cfg):
+    """A new PT with the lowest skill still works close to the average PT hours, never in a slot below its headcount."""
+    from auto_scheduling.validation.skills import STATIONS
+    cfg = cfg.with_overrides(tcph_priority="coverage_first")
+    swi, issues = make_swi(cfg, team_a(), tc=30.0)
+    swi.proficiency = {e.employee_id: {s: 1 if e.is_trainee else 3 for s in STATIONS} for e in team_a()}
+    r = optimise(swi, build_templates(swi.calendar, swi.shift_codes, cfg, issues), cfg, issues)
+    pts = [r.weekly_hours(f"PT{i}") for i in range(1, 5)]
+    assert min(20, sum(pts) / 4) - 8 <= r.weekly_hours("TR1")
+    assert not [i for i in issues if i.severity == "CRITICAL"]
+
+
+def test_trainee_swapped_out_of_short_slots(cfg):
+    """Same headcount, same hours: the trainee takes the window with enough people, the experienced PT the short one."""
+    from auto_scheduling.optimizer.greedy import GreedyScheduler
+
+    emps = [e for e in team_a() if e.employee_id in ("PT1", "TR1")]
+    cfg = cfg.with_overrides(tcph_priority="coverage_first")
+    swi, issues = make_swi(cfg, emps)
+    g = GreedyScheduler(swi, build_templates(swi.calendar, swi.shift_codes, cfg, issues), cfg, issues)
+    d = WEEK
+    dem = g.demand[d]
+    for h in dem.slots:
+        dem.required[h] = 1 if h < 15 * 60 else 3
+    g.r.add("PT1", d, 8 * 60, 12 * 60)
+    g.r.add("TR1", d, 17 * 60, 21 * 60)
+    before = g.obj.day(d)
+    g._swap_trainees()
+    after = g.obj.day(d)
+    assert before.trainee_gap == 4 and after.trainee_gap == 0 and after.staff_gap == before.staff_gap
+    assert g.r.shift_of("TR1", d).start_min == 8 * 60 and g.r.shift_of("PT1", d).start_min == 17 * 60
+
+
+def test_two_busy_rows_on_one_day(cfg):
+    """06:00-11:00 and 16:00-22:00 on one day: both rows count, only the 11:00-16:00 window is left [REQUEST 24-Dec-2026]."""
+    busy = [(e, "Wed", *w) for e in ("PT1", "PT2", "PT3", "FT1") for w in (("06:00", "11:00"), ("16:00", "22:00"))]
+    _, r, _ = run(cfg, team_a(), busy, tc=60.0)
+    wed = WEEK + timedelta(days=2)
+    assert len(r.busy[("PT1", 2)]) == 2
+    for e in ("PT1", "PT2", "PT3"):
+        assert r.busy_conflict(e, wed, 10 * 60, 14 * 60) and r.busy_conflict(e, wed, 13 * 60, 17 * 60)
+        assert not r.busy_conflict(e, wed, 11 * 60, 16 * 60)
+        assert not r.busy_blocks_all_shifts(e, wed)                              # 5h free: a PT can still work
+        s = r.shift_of(e, wed)
+        assert s is None or (s.start_min >= 11 * 60 and s.end_min <= 16 * 60)
+    assert r.shift_of("FT1", wed) is None and r.off_reason("FT1", wed) == "BUSY"  # no 8h window left

@@ -23,7 +23,7 @@ function grid(v: PriorityVariant) {
     c.cups = s.cups == null || c.cups === null ? null : c.cups + s.cups
   }
   for (const r of v.shifts ?? []) {
-    if (r.group === 'NSO' || r.group === 'Training') continue
+    if (r.group === 'NSO') continue
     const s0 = toMin(r.start)
     let e0 = toMin(r.end)
     if (e0 <= s0) e0 += 24 * 60

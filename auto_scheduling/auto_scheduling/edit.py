@@ -289,7 +289,7 @@ def check_roster(swi, r: Roster, cfg: Config) -> tuple[list[dict], dict]:
                         "key": ("staff_gap", d), "metric": gap})
         tcph = _num(x.get("tcph"))
         if not store.uses_cpch and tcph is not None and store.tcph_target > 0 and not x.get("tcph_in_band"):
-            hrs = _num(x.get("labor_reg")) or 0                      # TCPH hours: Regular only
+            hrs = _num(x.get("labor_reg")) or 0                      # Regular + Training (NSO outside)
             lo, hi = _num(x.get("tcph_band_min_hours")), _num(x.get("tcph_band_max_hours"))
             if lo is None:
                 lo, hi = _num(x.get("band_min_hours")), _num(x.get("band_max_hours"))

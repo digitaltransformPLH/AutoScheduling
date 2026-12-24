@@ -165,8 +165,8 @@ def build_payload(res, cfg, created_by: str | None = None, now: datetime | None 
     if daily is not None and len(daily):
         open_days = daily[daily["status"] == "OPEN"]
         forecast_tc = open_days["adtc"].sum()
-        labor = open_days["labor_reg"].sum()                                   # TCPH hours (Regular)
-        nso = open_days["labor_train"].sum() + open_days["labor_nso"].sum()    # NSO Training: outside TCPH
+        labor = open_days["labor_reg"].sum()                                   # CPCH hours (Regular + Training)
+        nso = open_days["labor_nso"].sum()                                     # NSO: outside CPCH
         if "cups" in open_days.columns:
             cups_total = float(open_days["cups"].sum())
 

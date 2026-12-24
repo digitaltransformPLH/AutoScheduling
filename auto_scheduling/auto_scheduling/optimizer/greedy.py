@@ -18,7 +18,10 @@ Steps (numbers follow 6.4; busy / AL / secondment days are fixed before step 1 b
  10 evening repair is part of the objective (S08 terms) and of steps 5 / 7
  11 weekly PT fairness swaps (S07), never one that opens a skill gap
  12 hard repair: >= min_staff every slot (H13)
- 13 special PT (Training / NSO) 4h shifts toward 5 days / 20h (S09)
+ 13 special PT (NSO) 4h shifts toward 5 days / 20h (S09)
+    Training [DECISION 24-Dec-2026]: normal FT / PT in every step, but last in line for open / close / floor shifts and
+    for slots that stay short, and step 7b swaps their window with an experienced colleague when they stand in a short slot;
+    before step 11 a Training PT takes over shifts of other PT up to the average PT hours, never in a short slot
  14 validation runs in `validation.rules` after this module
 
 30-min grid [DECISION 09-Dec-2026, spec 001 R-17]: demand, coverage and every step work on 30-min slots keyed by start
@@ -91,11 +94,19 @@ class GreedyScheduler:
         return self._emps(lambda e: e.is_special_pt)
 
     def special_has_room(self, emp: Employee) -> bool:
-        """H06: NSO / Training PT take one more 4h shift only while under special_pt_weekly_max (20h)."""
+        """H06: NSO PT take one more 4h shift only while under special_pt_weekly_max (20h)."""
         return self.r.weekly_hours(emp.employee_id) + self.cfg.special_pt_hours <= self.cfg.special_pt_weekly_max + 1e-9
 
     def by_hours(self, emps: list[Employee]) -> list[Employee]:
         return sorted(emps, key=lambda e: (self.r.weekly_hours(e.employee_id), e.employee_id))
+
+    def experienced_first(self, emps: list[Employee]) -> list[Employee]:
+        """Same order, Training people last."""
+        return sorted(emps, key=lambda e: e.is_trainee)
+
+    def _trainee_gap(self, d: date, extra=None, without=None) -> float:
+        """Change of the hours of Training people in short-staffed slots."""
+        return self.obj.day(d, extra, without).trainee_gap - self.obj.day(d).trainee_gap
 
     def covered(self, t: Template) -> list[int]:
         """Operating slots of the shift's start date (slot start minutes)."""
@@ -151,6 +162,7 @@ class GreedyScheduler:
         self.step7_efficiency_pass()
         self.step8_rebalance()
         self.step9_band_report()
+        self.trainee_share()
         self.step11_pt_fairness()
         self.step12_floor_repair()
         self.step13_special_pt()
@@ -394,7 +406,7 @@ class GreedyScheduler:
         r, cal = self.r, self.cal
         st = r.day_state(d)
         specials = [e for e in self.by_hours(self.special_pt()) if self.special_has_room(e)]     # H06
-        for kind, emps in ((PT, self.by_hours(self.regular_pt())), (SPECIAL, specials)):
+        for kind, emps in ((PT, self.experienced_first(self.by_hours(self.regular_pt()))), (SPECIAL, specials)):
             tpls = [t for t in self.templates.of_kind(kind)
                     if (side == "OPEN" and cal.is_opener(t.start_min)) or (side == "CLOSE" and cal.is_closer(t.start_min, t.end_min))]
             for emp in emps:
@@ -441,10 +453,12 @@ class GreedyScheduler:
                     if best is None:
                         continue
                     t = best[1]
-                    key = (-self._skill_gain(d, eid, t.start_min, t.end_min), idx)
+                    # a trainee who would stand in a slot that stays short: only when nobody else can take it
+                    short = emp.is_trainee and self._trainee_gap(d, [r.make_shift(eid, d, t.start_min, t.end_min)]) > 1e-9
+                    key = (short, -self._skill_gain(d, eid, t.start_min, t.end_min), idx)
                     if pick is None or key < pick[0]:
                         pick = (key, eid, t)
-                    if self.skill is None:
+                    if self.skill is None and not short:
                         break
                 if pick is not None:
                     _, eid, t = pick
@@ -554,6 +568,7 @@ class GreedyScheduler:
             before = sorted((k, s.start_min, s.end_min) for k, s in r.shifts.items())
             self._improve_fixed_windows()
             self._relocate_pt_shifts()
+            self._swap_trainees()
             self.step7_efficiency_pass()
             if sorted((k, s.start_min, s.end_min) for k, s in r.shifts.items()) == before:
                 break
@@ -582,6 +597,43 @@ class GreedyScheduler:
                     break
                 _, eid, t = best
                 r.replace(eid, d, t.start_min, t.end_min)
+
+    def _swap_trainees(self) -> None:
+        """A trainee in a slot that stays short swaps the whole window with an experienced colleague of the same kind
+        (FT with FT, PT with PT) on the same day when the daily objective improves; headcount and hours do not change."""
+        r, obj = self.r, self.obj
+        for d in r.open_dates:
+            for _ in range(20):
+                if obj.day(d).trainee_gap <= 1e-9:
+                    break
+                old_st, day = r.day_state(d), r.shifts_on(d)
+                free = [s for s in day if not r.is_locked(s.employee_id, d) and not s.is_paid_leave]
+                best = None
+                for a in free:
+                    ea = r.emps[a.employee_id]
+                    if not ea.is_trainee or ea.is_manager:
+                        continue
+                    for b in free:
+                        eb = r.emps[b.employee_id]
+                        if (eb.is_trainee or eb.is_special_pt or eb.is_fixed != ea.is_fixed or eb.can_act_as_manager
+                                or (a.start_min, a.end_min) == (b.start_min, b.end_min)):
+                            continue
+                        if not (r.available(ea.employee_id, d, b.start_min, b.end_min, ignore_existing=True)
+                                and r.available(eb.employee_id, d, a.start_min, a.end_min, ignore_existing=True)):
+                            continue
+                        extra = [r.make_shift(ea.employee_id, d, b.start_min, b.end_min),
+                                 r.make_shift(eb.employee_id, d, a.start_min, a.end_min)]
+                        without = {(ea.employee_id, d), (eb.employee_id, d)}
+                        if not self._hard_ok(old_st, r.day_state(d, extra, without)):
+                            continue
+                        delta = obj.delta(d, extra, without)
+                        if delta < -1e-6 and self._better(delta, best):
+                            best = (delta, a, b)
+                if best is None:
+                    break
+                _, a, b = best
+                r.replace(a.employee_id, d, b.start_min, b.end_min)
+                r.replace(b.employee_id, d, a.start_min, a.end_min)
 
     # ------------------------------------------------------------------ step 8-9
     def step9_band_report(self) -> None:
@@ -619,6 +671,49 @@ class GreedyScheduler:
     def _fixed_hours(self, d: date) -> float:
         return sum(s.hours for s in self.r.shifts_on(d) if self.r.emps[s.employee_id].is_fixed and not s.is_paid_leave)
 
+    # ------------------------------------------------------------------ Training PT get their share
+    def trainee_share(self) -> None:
+        """The PT with the best skill is picked first (steps S, 5), so a new employee (level 1) may end with no shift. Each
+        Training PT takes over whole shifts of other PT up to the average weekly PT hours (max special_pt_weekly_max),
+        smallest skill loss first, never a shift with a short-staffed slot: headcount and hours do not change
+        [DECISION 24-Dec-2026, Thanh: Training is scheduled like normal staff, only kept out of short slots]."""
+        r, obj = self.r, self.obj
+        pts = [e for e in self.regular_pt() if not e.is_borrowed]
+        trainees = [e for e in pts if e.is_trainee and not e.can_act_as_manager]
+        if not trainees or len(trainees) == len(pts):
+            return
+        target = min(self.cfg.special_pt_weekly_max, sum(r.weekly_hours(e.employee_id) for e in pts) / len(pts))
+        for _ in range(7 * len(trainees)):
+            moved = False
+            for emp in self.by_hours(trainees):
+                eid = emp.employee_id
+                mine = r.weekly_hours(eid)
+                best = None
+                for sh in r.all_shifts():
+                    donor, d = r.emps[sh.employee_id], sh.date
+                    if (d not in r.open_dates or sh.is_paid_leave or donor.is_fixed or donor.is_special_pt or donor.is_trainee
+                            or donor.is_borrowed or donor.can_act_as_manager or r.is_locked(sh.employee_id, d)):
+                        continue
+                    if mine + sh.hours > target + 2 or r.weekly_hours(sh.employee_id) - sh.hours < mine:
+                        continue
+                    if not r.available(eid, d, sh.start_min, sh.end_min):
+                        continue
+                    extra, without = [r.make_shift(eid, d, sh.start_min, sh.end_min)], {(sh.employee_id, d)}
+                    if self._trainee_gap(d, extra, without) > 1e-9:
+                        continue
+                    others = sum(r.day_state(d).trainees.get(h, 0) for _, h in self.cal.covered_slots(sh.start_min, sh.end_min))
+                    key = (obj.skill_delta(d, extra, without), others, -r.weekly_hours(sh.employee_id))
+                    if best is None or key < best[0]:
+                        best = (key, sh)
+                if best is not None:
+                    sh = best[1]
+                    tags = {t for t in sh.tags if t != "LOCKED"}
+                    r.remove(sh.employee_id, sh.date)
+                    r.add(eid, sh.date, sh.start_min, sh.end_min, tags)
+                    moved = True
+            if not moved:
+                break
+
     # ------------------------------------------------------------------ step 11
     def step11_pt_fairness(self) -> None:
         r = self.r
@@ -640,6 +735,9 @@ class GreedyScheduler:
                     if self.skill is not None and self.obj.skill_delta(
                             sh.date, [r.make_shift(lo, sh.date, sh.start_min, sh.end_min)], {(hi, sh.date)}) > 1e-6:
                         continue                                    # the swap would open a skill gap
+                    if r.emps[lo].is_trainee and self._trainee_gap(
+                            sh.date, [r.make_shift(lo, sh.date, sh.start_min, sh.end_min)], {(hi, sh.date)}) > 1e-9:
+                        continue                                    # would put a trainee in a short-staffed slot
                     tags = {t for t in sh.tags if t != "LOCKED"}
                     r.remove(hi, sh.date)
                     r.add(lo, sh.date, sh.start_min, sh.end_min, tags)
@@ -659,7 +757,7 @@ class GreedyScheduler:
                     break
                 best = None
                 specials = [e for e in self.by_hours(self.special_pt()) if self.special_has_room(e)]  # H06
-                for emp in self.by_hours(self.regular_pt()) + specials:
+                for emp in self.experienced_first(self.by_hours(self.regular_pt())) + specials:
                     eid = emp.employee_id
                     for t in r.available_templates(eid, d):
                         cov = set(self.covered(t)) & under
@@ -694,7 +792,7 @@ class GreedyScheduler:
                     delta = obj.delta(d, extra=[r.make_shift(eid, d, t.start_min, t.end_min)])
                     if best is None or delta < best[0]:
                         best = (delta, t)
-                if best is not None:                # NSO / Training are outside TCPH: always toward the target
+                if best is not None:                # NSO is outside CPCH / TCPH: always toward the target
                     r.add(eid, d, best[1].start_min, best[1].end_min)
                     days += 1
             if days < cfg.special_pt_days_target:

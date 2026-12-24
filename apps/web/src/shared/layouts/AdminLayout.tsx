@@ -63,7 +63,7 @@ export function AdminLayout() {
     hasPermission(PermissionCodes.PublishSchedule)
   const approvals = useApprovalSummary(showApprovals)
   const a = approvals.data
-  const approvalCount = a ? (a.canApproveSecondments ? a.secondments : 0) + (a.canApproveScheduleEdits ? a.scheduleEdits : 0) : 0
+  const approvalCount = a ? (a.canApproveSecondments ? a.secondments : 0) + a.schedules : 0
 
   return (
     <div className="admin-shell">
@@ -154,6 +154,12 @@ export function AdminLayout() {
               {t('Báo cáo pilot')}
             </NavLink>
           )}
+        </AdminNavSection>
+
+        <AdminNavSection title={t('Trợ giúp')} show>
+          <NavLink to="/guide" className={navClass}>
+            {t('Hướng dẫn sử dụng')}
+          </NavLink>
         </AdminNavSection>
       </aside>
 

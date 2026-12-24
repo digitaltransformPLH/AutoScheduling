@@ -1,55 +1,52 @@
-// "Phê duyệt": secondments waiting for the receiving store, shift edits (TCPH outside the band) waiting for an AM / OM.
+// "Phê duyệt": schedules waiting for an AM / OM, secondments waiting for the receiving store.
 import { useQuery } from '@tanstack/react-query'
 import { apiFetch } from '../../shared/api/http'
 import type { EmployeeSecondmentListItemDto } from '../../shared/api/types'
-import type { ShiftEditBatchResult } from '../scheduling/api/client'
 
 export type ApprovalSummary = {
   secondments: number
-  scheduleEdits: number
-  myRequests: number
+  /** AM / OM: schedules waiting for approval; SM: schedules sent back */
+  schedules: number
   canApproveSecondments: boolean
-  canApproveScheduleEdits: boolean
+  canApproveSchedules: boolean
 }
 
-export type ScheduleEditRequestItem = {
-  employeeId: string
-  employeeName: string
-  workDate: string
-  oldValue: string
-  newValue: string
-  note?: string | null
-  /** reason the SM chose (sched.edit_reason label) */
-  reasonLabel?: string | null
-}
-
-export type ScheduleEditRequest = {
-  id: number
+/** A stored schedule and its approval (sched.vw_schedule_approval). */
+export type ScheduleApproval = {
   storeCode: string
   storeName?: string | null
   weekStart: string
-  status: 'Pending' | 'Approved' | 'Rejected' | 'Superseded' | 'Cancelled' | string
-  editCount: number
-  tcphTarget?: number | null
-  tcphMin?: number | null
-  tcphMax?: number | null
-  tcphBefore?: number | null
-  tcphAfter?: number | null
-  laborHoursBefore?: number | null
-  laborHoursAfter?: number | null
-  demandMethod?: string | null
-  cpchTarget?: number | null
-  cpchMin?: number | null
-  cpchMax?: number | null
-  cpchBefore?: number | null
-  cpchAfter?: number | null
-  requestNote?: string | null
-  requestedBy: string
-  requestedAt: string
+  status: 'Pending' | 'Approved' | 'Returned' | string
+  /** version of the schedule the decision is about */
+  versionAt: string
+  createdAt: string
+  createdBy?: string | null
+  laborHours?: number | null
+  cpch?: number | null
+  errorCount: number
+  warningCount: number
+  manualShifts: number
+  isStale: boolean
+  lastDecision?: string | null
   decidedBy?: string | null
   decidedAt?: string | null
   decisionNote?: string | null
-  edits: ScheduleEditRequestItem[]
+  // week numbers, same as the cards of Lịch làm việc
+  demandMethod?: string | null
+  /** the store's own CPCH target = 8 + (ISB - 1) */
+  cpchTarget?: number | null
+  storeIsb?: number | null
+  regularHours?: number | null
+  nsoHours?: number | null
+  forecastCups?: number | null
+  colPct?: number | null
+  ftHours?: number | null
+  ptHours?: number | null
+  overHours?: number | null
+  overPct?: number | null
+  underHours?: number | null
+  underPct?: number | null
+  hoursWithoutManager?: number | null
 }
 
 const post = <T,>(path: string, note?: string) =>
@@ -60,16 +57,17 @@ export const listPendingSecondments = () => apiFetch<EmployeeSecondmentListItemD
 export const approveSecondment = (id: number, note?: string) => post<EmployeeSecondmentListItemDto>(`/approvals/secondments/${id}/approve`, note)
 export const rejectSecondment = (id: number, note?: string) => post<EmployeeSecondmentListItemDto>(`/approvals/secondments/${id}/reject`, note)
 
-export function listScheduleEdits(q: { status?: string; store?: string; week?: string } = {}) {
-  const p = new URLSearchParams()
-  if (q.status) p.set('status', q.status)
-  if (q.store) p.set('store', q.store)
-  if (q.week) p.set('week', q.week)
-  return apiFetch<ScheduleEditRequest[]>(`/approvals/schedule-edits${p.size ? `?${p}` : ''}`)
+export function listScheduleApprovals(q: { status?: string; store?: string; week?: string } = {}) {
+  const p = new URLSearchParams(Object.entries(q).filter((x): x is [string, string] => !!x[1]))
+  return apiFetch<ScheduleApproval[]>(`/approvals/schedules${p.size ? `?${p}` : ''}`)
 }
-export const approveScheduleEdit = (id: number, note?: string) => post<ShiftEditBatchResult>(`/approvals/schedule-edits/${id}/approve`, note)
-export const rejectScheduleEdit = (id: number, note?: string) => post<ScheduleEditRequest>(`/approvals/schedule-edits/${id}/reject`, note)
-export const cancelScheduleEdit = (id: number) => post<ScheduleEditRequest>(`/approvals/schedule-edits/${id}/cancel`)
+const decideSchedules = (action: 'approve' | 'return') => (items: ScheduleApproval[], note?: string) =>
+  apiFetch<{ done: number; failed?: string[] }>(`/approvals/schedules/${action}`, {
+    method: 'POST',
+    body: JSON.stringify({ items: items.map(({ storeCode, weekStart, versionAt }) => ({ storeCode, weekStart, versionAt })), note: note?.trim() || null }),
+  })
+export const approveSchedules = decideSchedules('approve')
+export const returnSchedules = decideSchedules('return')
 
 /** Sidebar badge: refreshed every minute (no push notification). */
 export function useApprovalSummary(enabled = true) {
@@ -83,10 +81,8 @@ export const SECONDMENT_STATUS: Record<string, { label: string; color: string }>
   Cancelled: { label: 'Đã hủy', color: 'default' },
 }
 
-export const EDIT_STATUS: Record<string, { label: string; color: string }> = {
+export const SCHEDULE_STATUS: Record<string, { label: string; color: string }> = {
   Pending: { label: 'Chờ AM duyệt', color: 'orange' },
   Approved: { label: 'Đã duyệt', color: 'green' },
-  Rejected: { label: 'Từ chối', color: 'red' },
-  Superseded: { label: 'Thay bằng yêu cầu mới', color: 'default' },
-  Cancelled: { label: 'Đã rút', color: 'default' },
+  Returned: { label: 'AM trả lại', color: 'red' },
 }

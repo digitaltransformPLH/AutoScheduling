@@ -59,7 +59,7 @@ def compute_kpi(coverage: pd.DataFrame, schedule: pd.DataFrame, daily: pd.DataFr
     cov = float((coverage[["required_staff", "scheduled_staff"]].min(axis=1)).sum())
     cov_pct = 100.0 * cov / req if req else 100.0
     mgr_pct = 100.0 * float((coverage["scheduled_manager"] >= 1).mean()) if len(coverage) else 100.0
-    tcph_hours = float(daily["labor_reg"].sum()) if len(daily) else 0.0          # Regular only (NSO / Training outside)
+    tcph_hours = float(daily["labor_reg"].sum()) if len(daily) else 0.0          # Regular + Training (NSO outside)
     wk_tcph = float(daily["adtc"].sum()) / tcph_hours if tcph_hours > 0 else None
     tcph_in = wk_tcph is not None and store.tcph_target > 0 and store.tcph_floor - 1e-9 <= wk_tcph <= store.tcph_ceiling + 1e-9
     cups = float(daily["cups"].sum()) if "cups" in daily.columns else None

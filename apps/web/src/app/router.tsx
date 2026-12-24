@@ -6,6 +6,7 @@ import { LoginPage } from '../features/auth/LoginPage'
 import { ProtectedRoute } from '../features/auth/ProtectedRoute'
 import { ApprovalsPage } from '../features/approvals/ApprovalsPage'
 import { RequireAnyPermission, RequirePermission } from '../features/auth/RequirePermission'
+import { GuidePage } from '../features/guide/GuidePage'
 import { HomePage } from '../features/home/HomePage'
 import { UsersPage } from '../features/users/UsersPage'
 import { RolesPage } from '../features/roles/RolesPage'
@@ -69,6 +70,14 @@ export function AppRouter() {
                 <RequirePermission permission={PermissionCodes.StoreManage}>
                   <StoresPage />
                 </RequirePermission>
+              }
+            />
+            <Route
+              path="/guide"
+              element={
+                <SchedulingShell>
+                  <GuidePage />
+                </SchedulingShell>
               }
             />
             <Route

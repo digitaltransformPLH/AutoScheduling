@@ -1,5 +1,3 @@
-using System.Globalization;
-using System.Text.Json;
 using Dapper;
 using Microsoft.Data.SqlClient;
 using Microsoft.Extensions.Configuration;
@@ -9,14 +7,12 @@ using WorkforcePlanning.Application.Interfaces;
 namespace WorkforcePlanning.Infrastructure.Services;
 
 /// <summary>
-/// Shift edit requests waiting for an AM / OM (sched.schedule_edit_request, migration 0020) [DECISION 07-Dec-2026, Thanh]:
-/// a SM's manual edits whose week CPCH ends outside the target range (8-10) and moves away from it are
-/// stored here instead of being written; the approver applies them (same engine call as a direct save) or rejects them.
-/// A new request of the same store-week supersedes the older pending one.
+/// Approval of the stored schedules by an AM / OM (sched.vw_schedule_approval, migration 0039) [REQUEST 24-Dec-2026, Thanh].
+/// It replaced the approval of shift edits outside the CPCH target (sched.schedule_edit_request, migration 0020): a SM's
+/// edits are saved at once and put the schedule back to Pending.
 /// </summary>
 public class ScheduleApprovalService : IScheduleApprovalService
 {
-    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
     private readonly string _connectionString;
 
     public ScheduleApprovalService(IConfiguration configuration)
@@ -27,61 +23,7 @@ public class ScheduleApprovalService : IScheduleApprovalService
 
     private SqlConnection Connect() => new(_connectionString);
 
-    /// <summary>Week CPCH after the edits outside the target range (engine Config cpch_min..cpch_max = 8-10) and further
-    /// from it than before (an edit that brings the week back towards the range needs no approval).</summary>
-    public bool NeedsApproval(ShiftCheckSummaryDto? before, ShiftCheckSummaryDto? after)
-    {
-        if (after?.Cpch is not { } c || after.CpchMin is not { } lo || after.CpchMax is not { } hi) return false;
-        double Off(double v) => Math.Max(0, Math.Max(lo - v, v - hi));
-        return Off(c) > Off(before?.Cpch ?? (lo + hi) / 2) + 1e-6;
-    }
-
-    public async Task<int> CreateAsync(
-        string storeCode,
-        DateOnly weekStart,
-        IReadOnlyList<ShiftEditRequest> edits,
-        ShiftCheckSummaryDto? before,
-        ShiftCheckSummaryDto? after,
-        string? note,
-        string requestedBy,
-        CancellationToken cancellationToken = default)
-    {
-        await using var conn = Connect();
-        await conn.OpenAsync(cancellationToken);
-        await using var tx = (SqlTransaction)await conn.BeginTransactionAsync(cancellationToken);
-        var now = VietnamNow();
-        await conn.ExecuteAsync(new CommandDefinition(
-            """
-            UPDATE sched.schedule_edit_request SET Status = N'Superseded', DecidedBy = @by, DecidedAt = @now,
-                   DecisionNote = N'Thay bằng yêu cầu mới của cùng tuần'
-            WHERE StoreCode = @s AND WeekStart = @w AND Status = N'Pending'
-            """,
-            new { s = storeCode, w = weekStart.ToDateTime(TimeOnly.MinValue), by = requestedBy, now }, tx,
-            cancellationToken: cancellationToken));
-        var id = await conn.ExecuteScalarAsync<int>(new CommandDefinition(
-            """
-            INSERT INTO sched.schedule_edit_request (StoreCode, WeekStart, Status, EditsJson, EditCount, TcphTarget, TcphMin,
-                TcphMax, TcphBefore, TcphAfter, LaborHoursBefore, LaborHoursAfter, RequestNote, RequestedBy, RequestedAt,
-                DemandMethod, CpchTarget, CpchMin, CpchMax, CpchBefore, CpchAfter)
-            OUTPUT INSERTED.Id
-            VALUES (@s, @w, N'Pending', @json, @n, @target, @lo, @hi, @tb, @ta, @hb, @ha, @note, @by, @now,
-                @method, @ct, @clo, @chi, @cb, @ca)
-            """,
-            new
-            {
-                s = storeCode, w = weekStart.ToDateTime(TimeOnly.MinValue), json = JsonSerializer.Serialize(edits, Json),
-                n = edits.Count, target = after?.TcphTarget, lo = after?.TcphMin, hi = after?.TcphMax, tb = before?.Tcph,
-                ta = after?.Tcph, hb = before?.LaborHours, ha = after?.LaborHours,
-                note = string.IsNullOrWhiteSpace(note) ? null : note.Trim()[..Math.Min(note.Trim().Length, 500)],
-                by = requestedBy, now,
-                method = string.Equals(after?.Method, "cpch", StringComparison.OrdinalIgnoreCase) ? "cpch" : "tcph",
-                ct = after?.CpchTarget, clo = after?.CpchMin, chi = after?.CpchMax, cb = before?.Cpch, ca = after?.Cpch
-            }, tx, cancellationToken: cancellationToken));
-        await tx.CommitAsync(cancellationToken);
-        return id;
-    }
-
-    public async Task<IReadOnlyList<ScheduleEditRequestDto>> ListAsync(
+    public async Task<IReadOnlyList<ScheduleApprovalDto>> ListSchedulesAsync(
         IReadOnlyCollection<string>? stores,
         string? status,
         string? storeCode,
@@ -90,142 +32,81 @@ public class ScheduleApprovalService : IScheduleApprovalService
     {
         if (stores is { Count: 0 }) return [];
         var sql = """
-            SELECT TOP 200 r.*, s.Name AS StoreName FROM sched.schedule_edit_request r
-            LEFT JOIN dbo.dim_store s ON s.Code = r.StoreCode
+            SELECT a.StoreCode, s.Name AS StoreName, CONVERT(CHAR(10), a.WeekStart, 23) AS WeekStart, a.Status,
+                   CONVERT(CHAR(19), a.VersionAt, 126) AS VersionAt, CONVERT(CHAR(16), a.CreatedAt, 120) AS CreatedAt, a.CreatedBy,
+                   CAST(a.LaborHours AS FLOAT) AS LaborHours, CAST(a.WeeklyCpch AS FLOAT) AS Cpch, a.ErrorCount, a.WarningCount,
+                   a.ManualShifts, CAST(CASE WHEN st.StoreCode IS NULL THEN 0 ELSE 1 END AS BIT) AS IsStale,
+                   a.LastDecision, a.DecidedBy, CONVERT(CHAR(16), a.DecidedAt, 120) AS DecidedAt, a.DecisionNote,
+                   w.DemandMethod, CAST(w.CpchTarget AS FLOAT) AS CpchTarget, CAST(w.StoreIsb AS FLOAT) AS StoreIsb, CAST(w.LaborHours AS FLOAT) AS RegularHours, CAST(w.NsoHours AS FLOAT) AS NsoHours,
+                   CAST(w.ForecastCups AS FLOAT) AS ForecastCups, CAST(w.EstLaborCostPct AS FLOAT) AS ColPct,
+                   CAST(r.FtHours AS FLOAT) AS FtHours, CAST(r.PtHours AS FLOAT) AS PtHours,
+                   g.OverHours, g.OverHours / NULLIF(g.StaffHours, 0) * 100 AS OverPct,
+                   g.UnderHours, g.UnderHours / NULLIF(g.NeedHours, 0) * 100 AS UnderPct,
+                   m.HoursWithoutManager
+            FROM sched.vw_schedule_approval a
+            JOIN sched.vw_schedule_week w ON w.StoreCode = a.StoreCode AND w.WeekStart = a.WeekStart
+            LEFT JOIN dbo.dim_store s ON s.Code = a.StoreCode
+            LEFT JOIN sched.vw_schedule_stale st ON st.StoreCode = a.StoreCode AND st.WeekStart = a.WeekStart
+            -- same formulas as the cards of Lịch làm việc (BoardSummary.tsx, staffingGap in rosterBoard.ts)
+            OUTER APPLY (SELECT SUM(CASE WHEN x.EmploymentType = N'FT' THEN x.Hours ELSE 0 END) AS FtHours,
+                                SUM(CASE WHEN x.EmploymentType = N'FT' THEN 0 ELSE x.Hours END) AS PtHours
+                         FROM sched.vw_schedule_roster x
+                         WHERE x.StoreCode = a.StoreCode AND x.WeekStart = a.WeekStart AND x.DayType = N'Làm' AND x.LaborGroup <> N'NSO') r
+            OUTER APPLY (SELECT SUM(x.ScheduledStaff) * 0.5E0 AS StaffHours, SUM(x.NeededStaff) * 0.5E0 AS NeedHours,
+                                SUM(CASE WHEN x.ScheduledStaff > x.NeededStaff THEN x.ScheduledStaff - x.NeededStaff ELSE 0 END) * 0.5E0 AS OverHours,
+                                SUM(CASE WHEN x.NeededStaff > x.ScheduledStaff THEN x.NeededStaff - x.ScheduledStaff ELSE 0 END) * 0.5E0 AS UnderHours
+                         FROM sched.vw_schedule_slot x WHERE x.StoreCode = a.StoreCode AND x.WeekStart = a.WeekStart) g
+            OUTER APPLY (SELECT CAST(SUM(x.HoursWithoutManager) AS FLOAT) AS HoursWithoutManager FROM sched.vw_schedule_daily x
+                         WHERE x.StoreCode = a.StoreCode AND x.WeekStart = a.WeekStart) m
             WHERE 1 = 1
             """;
-        if (stores is not null) sql += " AND r.StoreCode IN @stores";
-        if (!string.IsNullOrWhiteSpace(status)) sql += " AND r.Status = @status";
-        if (!string.IsNullOrWhiteSpace(storeCode)) sql += " AND r.StoreCode = @store";
-        if (weekStart is not null) sql += " AND r.WeekStart = @week";
-        sql += " ORDER BY CASE WHEN r.Status = N'Pending' THEN 0 ELSE 1 END, r.RequestedAt DESC";
+        sql += weekStart is null ? " AND a.WeekEnd >= @today" : " AND a.WeekStart = @week";
+        if (stores is not null) sql += " AND a.StoreCode IN @stores";
+        if (!string.IsNullOrWhiteSpace(status)) sql += " AND a.Status = @status";
+        if (!string.IsNullOrWhiteSpace(storeCode)) sql += " AND a.StoreCode = @store";
+        sql += " ORDER BY CASE a.Status WHEN N'Pending' THEN 0 WHEN N'Returned' THEN 1 ELSE 2 END, a.WeekStart, a.StoreCode";
         await using var conn = Connect();
-        await conn.OpenAsync(cancellationToken);
-        var rows = (await conn.QueryAsync(new CommandDefinition(sql, new
+        return (await conn.QueryAsync<ScheduleApprovalDto>(new CommandDefinition(sql, new
         {
-            stores, status = status?.Trim(), store = storeCode?.Trim(), week = weekStart?.ToDateTime(TimeOnly.MinValue)
+            stores, status = status?.Trim(), store = storeCode?.Trim(), week = weekStart?.ToDateTime(TimeOnly.MinValue),
+            today = VietnamNow().Date
         }, cancellationToken: cancellationToken))).ToList();
-        return await MapAsync(conn, rows, cancellationToken);
     }
 
-    public async Task<ScheduleEditRequestDto?> GetAsync(int id, CancellationToken cancellationToken = default)
-    {
-        await using var conn = Connect();
-        await conn.OpenAsync(cancellationToken);
-        var rows = (await conn.QueryAsync(new CommandDefinition(
-            """
-            SELECT r.*, s.Name AS StoreName FROM sched.schedule_edit_request r
-            LEFT JOIN dbo.dim_store s ON s.Code = r.StoreCode WHERE r.Id = @id
-            """, new { id }, cancellationToken: cancellationToken))).ToList();
-        return (await MapAsync(conn, rows, cancellationToken)).FirstOrDefault();
-    }
-
-    public async Task<IReadOnlyList<ShiftEditRequest>> GetEditsAsync(int id, CancellationToken cancellationToken = default)
-    {
-        await using var conn = Connect();
-        await conn.OpenAsync(cancellationToken);
-        var json = await conn.ExecuteScalarAsync<string?>(new CommandDefinition(
-            "SELECT EditsJson FROM sched.schedule_edit_request WHERE Id = @id", new { id }, cancellationToken: cancellationToken));
-        return json is null ? [] : JsonSerializer.Deserialize<List<ShiftEditRequest>>(json, Json) ?? [];
-    }
-
-    public async Task<bool> DecideAsync(int id, string status, string decidedBy, string? note, CancellationToken cancellationToken = default)
-    {
-        await using var conn = Connect();
-        await conn.OpenAsync(cancellationToken);
-        var n = await conn.ExecuteAsync(new CommandDefinition(
-            """
-            UPDATE sched.schedule_edit_request SET Status = @st, DecidedBy = @by, DecidedAt = @now, DecisionNote = @note
-            WHERE Id = @id AND Status = N'Pending'
-            """,
-            new { id, st = status, by = decidedBy, now = VietnamNow(), note = string.IsNullOrWhiteSpace(note) ? null : note.Trim() },
-            cancellationToken: cancellationToken));
-        return n == 1;
-    }
-
-    public async Task<int> CountPendingAsync(IReadOnlyCollection<string>? stores, string? requestedBy, CancellationToken cancellationToken = default)
+    public async Task<int> CountSchedulesAsync(IReadOnlyCollection<string>? stores, string status, CancellationToken cancellationToken = default)
     {
         if (stores is { Count: 0 }) return 0;
-        var sql = "SELECT COUNT(*) FROM sched.schedule_edit_request WHERE Status = N'Pending'";
+        var sql = "SELECT COUNT(*) FROM sched.vw_schedule_approval WHERE Status = @status AND WeekEnd >= @today";
         if (stores is not null) sql += " AND StoreCode IN @stores";
-        if (requestedBy is not null) sql += " AND RequestedBy = @by";
         await using var conn = Connect();
-        await conn.OpenAsync(cancellationToken);
-        return await conn.ExecuteScalarAsync<int>(new CommandDefinition(sql, new { stores, by = requestedBy }, cancellationToken: cancellationToken));
+        return await conn.ExecuteScalarAsync<int>(new CommandDefinition(sql, new { stores, status, today = VietnamNow().Date },
+            cancellationToken: cancellationToken));
+    }
+
+    public async Task<bool> DecideScheduleAsync(
+        string storeCode,
+        DateOnly weekStart,
+        DateTime versionAt,
+        string status,
+        string decidedBy,
+        string? note,
+        CancellationToken cancellationToken = default)
+    {
+        var text = note?.Trim();
+        await using var conn = Connect();
+        return await conn.ExecuteAsync(new CommandDefinition(
+            """
+            INSERT INTO sched.schedule_approval (StoreCode, WeekStart, VersionAt, Status, Note, DecidedBy, DecidedAt)
+            SELECT StoreCode, WeekStart, VersionAt, @status, @note, @by, @now FROM sched.vw_schedule_approval
+            WHERE StoreCode = @store AND WeekStart = @week AND VersionAt = @version
+            """,
+            new
+            {
+                store = storeCode, week = weekStart.ToDateTime(TimeOnly.MinValue), version = versionAt, status, by = decidedBy, now = VietnamNow(),
+                note = string.IsNullOrEmpty(text) ? null : text[..Math.Min(text.Length, 500)]
+            }, cancellationToken: cancellationToken)) == 1;
     }
 
     // ------------------------------------------------------------------ helpers
     private static DateTime VietnamNow() => DateTime.UtcNow.AddHours(7).Date.AddSeconds((int)DateTime.UtcNow.AddHours(7).TimeOfDay.TotalSeconds);
-
-    private static async Task<List<ScheduleEditRequestDto>> MapAsync(SqlConnection conn, List<dynamic> rows, CancellationToken ct)
-    {
-        var list = new List<ScheduleEditRequestDto>();
-        var reasons = (await conn.QueryAsync<(string Code, string Label)>(new CommandDefinition(
-                "SELECT Code, Label FROM sched.edit_reason", cancellationToken: ct)))
-            .ToDictionary(x => x.Code, x => x.Label, StringComparer.OrdinalIgnoreCase);
-        foreach (var r in rows)
-        {
-            var edits = JsonSerializer.Deserialize<List<ShiftEditRequest>>((string)r.EditsJson, Json) ?? [];
-            DateTime week = r.WeekStart;
-            var ids = edits.Select(e => e.EmployeeId).Distinct().ToList();
-            var names = ids.Count == 0 ? new Dictionary<string, string>() : (await conn.QueryAsync<(string Id, string Name)>(new CommandDefinition(
-                    "SELECT CAST(EmployeeNumber AS NVARCHAR(20)) AS Id, FullName AS Name FROM dbo.dim_employee WHERE CAST(EmployeeNumber AS NVARCHAR(20)) IN @ids",
-                    new { ids }, cancellationToken: ct)))
-                .GroupBy(x => x.Id).ToDictionary(g => g.Key, g => g.First().Name);
-            var stored = ids.Count == 0 ? new Dictionary<(string, DateTime), string>() : (await conn.QueryAsync<(string EmployeeId, DateTime WorkDate, string DayType, TimeSpan? StartTime, TimeSpan? EndTime, string? OffReason)>(
-                    new CommandDefinition(
-                        "SELECT EmployeeId, WorkDate, DayType, StartTime, EndTime, OffReason FROM sched.ScheduleRoster WHERE StoreCode = @s AND WeekStart = @w AND EmployeeId IN @ids",
-                        new { s = (string)r.StoreCode, w = week, ids }, cancellationToken: ct)))
-                .ToDictionary(x => (x.EmployeeId, x.WorkDate.Date), x => x.StartTime is { } s && x.EndTime is { } e
-                    ? $"{s:hh\\:mm}-{e:hh\\:mm}" : x.OffReason ?? x.DayType);
-            list.Add(new ScheduleEditRequestDto
-            {
-                Id = r.Id,
-                StoreCode = r.StoreCode,
-                StoreName = r.StoreName,
-                WeekStart = week.ToString("yyyy-MM-dd"),
-                Status = r.Status,
-                EditCount = r.EditCount,
-                TcphTarget = ToDouble(r.TcphTarget),
-                TcphMin = ToDouble(r.TcphMin),
-                TcphMax = ToDouble(r.TcphMax),
-                TcphBefore = ToDouble(r.TcphBefore),
-                TcphAfter = ToDouble(r.TcphAfter),
-                LaborHoursBefore = ToDouble(r.LaborHoursBefore),
-                LaborHoursAfter = ToDouble(r.LaborHoursAfter),
-                DemandMethod = MethodOr((object?)r.DemandMethod),
-                CpchTarget = ToDouble(r.CpchTarget),
-                CpchMin = ToDouble(r.CpchMin),
-                CpchMax = ToDouble(r.CpchMax),
-                CpchBefore = ToDouble(r.CpchBefore),
-                CpchAfter = ToDouble(r.CpchAfter),
-                RequestNote = r.RequestNote,
-                RequestedBy = r.RequestedBy,
-                RequestedAt = ((DateTime)r.RequestedAt).ToString("yyyy-MM-dd HH:mm"),
-                DecidedBy = r.DecidedBy,
-                DecidedAt = r.DecidedAt is DateTime d ? d.ToString("yyyy-MM-dd HH:mm") : null,
-                DecisionNote = r.DecisionNote,
-                Edits = edits.Select(e => new ScheduleEditRequestItemDto
-                {
-                    EmployeeId = e.EmployeeId,
-                    EmployeeName = names.GetValueOrDefault(e.EmployeeId, e.EmployeeId),
-                    WorkDate = e.WorkDate,
-                    OldValue = DateTime.TryParseExact(e.WorkDate, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var wd)
-                        ? stored.GetValueOrDefault((e.EmployeeId, wd.Date), "—") : "—",
-                    NewValue = string.Equals(e.Action, "set", StringComparison.OrdinalIgnoreCase) ? $"{e.StartTime}-{e.EndTime}" : "OFF (Chỉnh tay)",
-                    Note = e.Note,
-                    ReasonLabel = e.ReasonCode is { } rc ? reasons.GetValueOrDefault(rc, rc) : null
-                }).OrderBy(e => e.WorkDate).ThenBy(e => e.EmployeeName).ToList()
-            });
-        }
-        return list;
-    }
-
-    private static double? ToDouble(object? v) => v is null ? null : Convert.ToDouble(v, CultureInfo.InvariantCulture);
-
-    private static string MethodOr(object? v)
-    {
-        var text = v is null or DBNull ? null : Convert.ToString(v, CultureInfo.InvariantCulture);
-        return string.IsNullOrWhiteSpace(text) ? "tcph" : text.Trim().ToLowerInvariant();
-    }
 }

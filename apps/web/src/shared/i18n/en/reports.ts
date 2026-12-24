@@ -112,7 +112,7 @@ export const REPORTS: Record<string, string> = {
   'Tuần đang chọn: {a}/7 ngày đã có số thực tế, các ngày còn lại là dự báo. Giờ target = số ly ÷ CPCH target {c}.': 'Selected week: {a}/7 days have actuals, the other days are forecast. Target hours = cups ÷ CPCH target {c}.',
   'Số ly ÷ giờ công (ngày có giờ công)': 'Cups ÷ labor hours (days with hours)',
   'Tính trên {a}/{n} ngày có giờ công': 'On {a}/{n} days with hours',
-  'Lịch: giờ Regular (như card CPCH, không gồm NSO / Training). Chấm công: toàn bộ giờ làm thực tế': 'Schedule: Regular hours (as the CPCH card, without NSO / Training). Attendance: all worked hours',
+  'Lịch: giờ công như card CPCH (gồm Training, không gồm NSO). Chấm công: toàn bộ giờ làm thực tế': 'Schedule: hours as on the CPCH card (incl. Training, excl. NSO). Attendance: all worked hours',
   'Số thực tế': 'Actuals',
   '{a}/{n} ngày': '{a}/{n} days',
   'Kỳ lương tháng {m}/{y}: {a} – {b}, cộng dồn đến {c}': 'Payroll month {m}/{y}: {a} – {b}, to date {c}',

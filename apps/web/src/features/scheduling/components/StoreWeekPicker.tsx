@@ -1,8 +1,10 @@
 // Store + week selectors shared by the pages (state on the URL), plus "Tạo lịch" (engine run) and File 2 export.
 import { DownloadOutlined, ThunderboltOutlined } from '@ant-design/icons'
+import { useQuery } from '@tanstack/react-query'
 import { Alert, App, Button, Progress, Select, Space, Spin, Tooltip } from 'antd'
 import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react'
 import { fileUrl, type PlanPriority } from '../api/client'
+import { listScheduleApprovals } from '../../approvals/api'
 import { useAuth } from '../../auth/AuthContext'
 import { PermissionCodes } from '../../../shared/api/types'
 import { useI18n } from '../../../shared/i18n/I18nContext'
@@ -91,6 +93,19 @@ export function StoreWeekPicker({ showActions = true, showWeek = true, readyOnly
   const first = firstPlanningWeek()
   const pastWeek = !!week && !backTest && week < first
   const hasSchedule = !!current
+  // no download until an AM / OM approved the current version (the API refuses it too); same query as ScheduleApprovalBar
+  const approval = useQuery({
+    queryKey: ['sched', 'approval', store, week],
+    queryFn: () => listScheduleApprovals({ store: store!, week: week! }),
+    enabled: showActions && hasSchedule && !!store && !!week,
+    refetchInterval: 60_000,
+  })
+  const approved = approval.data?.[0]?.status === 'Approved'
+  const download = async () => {
+    const r = await approval.refetch()   // the schedule may have changed since the page was loaded
+    if (r.data?.[0]?.status === 'Approved') window.location.href = fileUrl(`/schedules/${store}/${week}/file2`)
+    else message.warning(t('Lịch chưa được AM / OM duyệt nên chưa tải được'))
+  }
   // inputs the engine needs (same rule as sched.vw_store_list.ReadyToSchedule, plus the forecast)
   const storeItem = stores.data?.find((s) => s.storeCode === store)
   const missing = storeItem
@@ -167,10 +182,11 @@ export function StoreWeekPicker({ showActions = true, showWeek = true, readyOnly
               </Tooltip>
             )}
             {/* a <button> (not href/<a>) so it lines up with "Tạo lại lịch" */}
-            <Button icon={<DownloadOutlined />} disabled={!hasSchedule}
-              onClick={() => { window.location.href = fileUrl(`/schedules/${store}/${week}/file2`) }}>
-              {t('Download lịch làm việc')}
-            </Button>
+            <Tooltip title={hasSchedule && approval.data && !approved ? t('Lịch chưa được AM / OM duyệt nên chưa tải được') : ''}>
+              <Button icon={<DownloadOutlined />} disabled={!hasSchedule || !approved} onClick={download}>
+                {t('Download lịch làm việc')}
+              </Button>
+            </Tooltip>
             {extra}
           </Space>
         </div>

@@ -147,7 +147,7 @@ function DayHead({ date, wd, s, b, week, isToday }: {
   const fc = s?.forecastTc ?? null
   const act = b?.actualTc ?? null
   const diff = fc && act !== null ? (act - fc) / fc : null
-  const hours = s?.regularHours ?? 0                    // TCPH hours: Regular only (NSO / Training outside)
+  const hours = s?.regularHours ?? 0                    // Regular + Training (NSO outside)
   const isCpch = week.demandMethod === 'cpch'
   return (
     <div className={`rb-dayhd ${isToday ? 'today' : ''}`}>
@@ -189,6 +189,8 @@ export function BoardTable(p: Props) {
   const [drag, setDrag] = useState<Spot | null>(null)
   const [over, setOver] = useState<string | null>(null)
   const isCpch = week.demandMethod === 'cpch'
+  // the store's own CPCH target from its ISB
+  const own = isCpch && week.storeIsb != null && week.cpchTarget ? week.cpchTarget : null
   // labor hours allowed by the band of the method in use (CPCH: cups ÷ target ±5%; TCPH: TC ÷ target ±5%)
   const bandMin = dates.reduce((a, d) => a + ((isCpch ? p.daySummary[d]?.cpchHoursMin : p.daySummary[d]?.targetHoursMin) ?? 0), 0)
   const bandMax = dates.reduce((a, d) => a + ((isCpch ? p.daySummary[d]?.cpchHoursMax : p.daySummary[d]?.targetHoursMax) ?? 0), 0)
@@ -285,9 +287,10 @@ export function BoardTable(p: Props) {
                   </span>
                   <span className="rb-kpi-sub">
                     {isCpch
-                      ? t('Target {a}–{b}', { a: 8, b: 10 })
+                      ? (own != null ? <span className="rb-own">{t('Target {c} (ISB {d})', { c: fmt(own, 2), d: fmt(week.storeIsb, 2) })}</span> : t('Target {a}–{b}', { a: 8, b: 10 }))
                       : t('Target {v} ({a}–{b})', { v: fmt(week.tcphTarget, 2), a: fmt(week.tcphMin, 2), b: fmt(week.tcphMax, 2) })}
                   </span>
+                  {own != null && <span className="rb-kpi-sub">{t('Chấp nhận {a}–{b}', { a: 8, b: 10 })}</span>}
                 </div>
                 <div>
                   <label>{t('Giờ công')}</label>
@@ -296,11 +299,12 @@ export function BoardTable(p: Props) {
                   </span>
                   <span className="rb-kpi-sub">
                     {isCpch
-                      ? (week.forecastCups ? t('Target {a}–{b}h', { a: fmt(week.forecastCups / 10, 0), b: fmt(week.forecastCups / 8, 0) }) : '')
+                      ? (own != null && week.forecastCups ? <span className="rb-own">{t('Target {h}h', { h: fmt(week.forecastCups / own, 0) })}</span> : week.forecastCups ? t('Target {a}–{b}h', { a: fmt(week.forecastCups / 10, 0), b: fmt(week.forecastCups / 8, 0) }) : '')
                       : <span className={`rb-band ${inBand ? 'ok' : 'warn'}`}>
                           {inBand ? <CheckOutlined /> : <ExclamationOutlined />} {t('WH cho phép {a}–{b}h', { a: fmt(bandMin, 0), b: fmt(bandMax, 0) })}
                         </span>}
                   </span>
+                  {own != null && !!week.forecastCups && <span className="rb-kpi-sub">{t('Chấp nhận {a}–{b}h', { a: fmt(week.forecastCups / 10, 0), b: fmt(week.forecastCups / 8, 0) })}</span>}
                 </div>
               </div>
               <div className="rb-corner-foot">

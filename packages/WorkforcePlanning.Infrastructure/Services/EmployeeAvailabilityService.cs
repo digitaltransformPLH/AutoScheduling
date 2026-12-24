@@ -67,6 +67,7 @@ public class EmployeeAvailabilityService : IEmployeeAvailabilityService
         var rows = await q
             .OrderBy(s => s.WorkDate)
             .ThenBy(s => s.EmployeeNumber)
+            .ThenBy(s => s.BusyFrom)
             .Skip((page - 1) * pageSize)
             .Take(pageSize)
             .ToListAsync(cancellationToken);
@@ -93,13 +94,7 @@ public class EmployeeAvailabilityService : IEmployeeAvailabilityService
         var weekStart = WeekCalendar.SnapToMonday(anchorDate);
         var entity = await BuildEntityAsync(weekStart, request, cancellationToken);
 
-        var exists = await _db.EmployeeAvailabilitySlots.AnyAsync(
-            s => s.PlantCode == entity.PlantCode
-                && s.EmployeeNumber == entity.EmployeeNumber
-                && s.WorkDate == entity.WorkDate,
-            cancellationToken);
-        if (exists)
-            throw new ArgumentException("Đã có lịch bận cho nhân viên trong ngày này.");
+        await EnsureNoOverlapAsync(entity, null, cancellationToken);
 
         _db.EmployeeAvailabilitySlots.Add(entity);
         await _db.SaveChangesAsync(cancellationToken);
@@ -125,6 +120,7 @@ public class EmployeeAvailabilityService : IEmployeeAvailabilityService
         if (entity is null) return null;
 
         var updated = await BuildEntityAsync(weekStart, request, cancellationToken);
+        await EnsureNoOverlapAsync(updated, id, cancellationToken);
         entity.PlantCode = updated.PlantCode;
         entity.EmployeeNumber = updated.EmployeeNumber;
         entity.EmployeeId = updated.EmployeeId;
@@ -253,6 +249,16 @@ public class EmployeeAvailabilityService : IEmployeeAvailabilityService
         }
 
         return home.Concat(borrowed).OrderBy(p => p.FullName).ThenBy(p => p.EmployeeNumber).ToList();
+    }
+
+    /// <summary>One employee may have several busy rows on a day, as long as their hours do not overlap.</summary>
+    private async Task EnsureNoOverlapAsync(EmployeeAvailabilitySlot slot, int? exceptId, CancellationToken cancellationToken)
+    {
+        var sameDay = await _db.EmployeeAvailabilitySlots.AsNoTracking()
+            .Where(s => s.PlantCode == slot.PlantCode && s.EmployeeNumber == slot.EmployeeNumber && s.WorkDate == slot.WorkDate && s.Id != (exceptId ?? 0))
+            .ToListAsync(cancellationToken);
+        if (sameDay.Select(o => BusySlotRules.Conflict(slot, o)).FirstOrDefault(m => m is not null) is { } message)
+            throw new ArgumentException(message);
     }
 
     private async Task<EmployeeAvailabilitySlot> BuildEntityAsync(

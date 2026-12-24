@@ -32,6 +32,13 @@ def test_store_2019_isb_rounds_before_the_target():
     assert employee_isb(None) == 1.0
 
 
+def test_isb_counts_training():
+    """Training = new employee of the store: in the ISB (not assessed = level 1), so the target follows [24-Dec-2026]."""
+    reg = [IsbPerson("Regular", _levels(3, 3, 3, 3, 3, 3))] * 3
+    assert store_isb(reg) == 3.0 and store_isb([*reg, IsbPerson("NSO", None)]) == 3.0
+    assert store_isb([*reg, IsbPerson("Training", None)]) == 2.5
+
+
 def test_ac19_ac20_cpch_band():
     """Week cups 4000 at target 9.5 -> hours 401.0–443.2. A day of 200 cups on 30 slots cannot reach the floor."""
     from datetime import date

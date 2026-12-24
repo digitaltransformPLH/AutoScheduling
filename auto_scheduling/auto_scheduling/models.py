@@ -101,7 +101,7 @@ class Employee:
     manager_rank: int | None    # SM=1, ASM=2, SS=3
     can_act_as_manager: bool    # Barista Trainer (fallback MOD only)
     is_fixed: bool              # FT or manager -> 8h shifts + weekly OFF rule
-    is_special_pt: bool         # PT in Training / NSO
+    is_special_pt: bool         # PT of NSO (4h shifts, 20h/week). Training = normal staff [24-Dec-2026]
     # secondment: employee borrowed from another store; only works here on these weekdays and the
     # weekly OFF / 6-day / 48h rules belong to the home store (None = own employee)
     home_store: str | None = None
@@ -111,6 +111,12 @@ class Employee:
     def counts_as_mod(self) -> bool:
         """Manager-group, not Training (SPEC 4.1)."""
         return self.is_manager and self.labor_group != "Training"
+
+    @property
+    def is_trainee(self) -> bool:
+        """New employee of the store: counts like Regular (hours, CPCH, headcount, ISB), kept out of short-staffed slots
+        when somebody else can stand there [DECISION 24-Dec-2026, Thanh]."""
+        return self.labor_group == "Training"
 
     @property
     def is_borrowed(self) -> bool:

@@ -12,13 +12,14 @@ import { CPCH_MAX, CPCH_MIN } from '../../lib/report'
 
 type Props = { week: ScheduleWeek; days: DaySummary[]; board: BoardDay[]; hourly: HourCoverage[]; slots?: SlotCoverage[]; rows: BoardRow[] }
 
-/** FT / PT theo hình thức làm việc (FT gồm quản lý); gồm NSO Training và người mượn (giờ công tính cho store này). */
+/** FT / PT theo hình thức làm việc (FT gồm quản lý); gồm Training và người mượn (giờ công tính cho store này).
+ *  Giờ NSO không cộng vào đây, có card riêng [DECISION 24-Dec-2026]. */
 function byType(rows: BoardRow[]) {
   const x = { ft: { n: 0, h: 0, mgr: 0, nso: 0, support: 0 }, pt: { n: 0, h: 0, mgr: 0, nso: 0, support: 0 } }
   for (const r of rows) {
     const k = r.type === 'FT' ? x.ft : x.pt
     k.n += 1
-    k.h += r.weekHours
+    if (r.group !== 'nso') k.h += r.weekHours
     if (r.group === 'manager') k.mgr += 1
     if (r.group === 'nso') k.nso += 1
     if (r.group === 'support') k.support += 1
@@ -30,7 +31,7 @@ export function BoardSummary({ week, days, board, hourly, slots, rows }: Props) 
   const { t } = useI18n()
   const ty = byType(rows)
   const mix = (k: { mgr: number; nso: number; support: number }) =>
-    [k.mgr && t('{n} quản lý', { n: k.mgr }), k.nso && t('{n} NSO Training', { n: k.nso }), k.support && t('{n} người hỗ trợ', { n: k.support })]
+    [k.mgr && t('{n} quản lý', { n: k.mgr }), k.nso && t('{n} NSO', { n: k.nso }), k.support && t('{n} người hỗ trợ', { n: k.support })]
       .filter(Boolean).join(', ')
   const totalH = ty.ft.h + ty.pt.h
   const act = board.some((b) => b.actualTc !== null && b.actualTc !== undefined)
@@ -72,33 +73,39 @@ export function BoardSummary({ week, days, board, hourly, slots, rows }: Props) 
     { label: 'Cup per TC Dine in / Delivery (forecast)', value: ch.tcIn > 0 && ch.tcDel > 0 ? `${fmt(ch.cupsIn / ch.tcIn, 2)} / ${fmt(ch.cupsDel / ch.tcDel, 2)}` : '—',
       tip: t('Số ly ÷ TC dự báo theo kênh (cả tuần)') },
   ]
-  // giờ công / CPCH: lịch / target. Regular hours only (NSO Training is outside CPCH); target = CPCH 8-10 for every store
-  // (not the ISB target, decision 18-Dec-2026): target hours = forecast cups / 10 .. forecast cups / 8
+  // giờ công / CPCH: lịch / target. Regular + Training hours (NSO has its own card, outside CPCH); target = the store's CPCH by ISB,
+  // 8-10 = acceptable range for every store (24-Dec-2026), only outside the range is red: cups / 10 .. cups / 8 hours
   const nso = week.nsoHours ?? 0
-  const regH = week.laborHours == null ? null : week.laborHours - nso
+  const regH = week.laborHours   // the engine already leaves NSO out of LaborHours
   const tMin = cpch && week.forecastCups ? week.forecastCups / CPCH_MAX : null
   const tMax = cpch && week.forecastCups ? week.forecastCups / CPCH_MIN : null
+  // no ISB on the schedule -> the range is shown as before
+  const own = cpch && week.storeIsb != null && week.cpchTarget ? week.cpchTarget : null
+  const ownHours = own && week.forecastCups ? week.forecastCups / own : null
   const hoursOut = regH != null && tMin != null && tMax != null && (regH < tMin - 1e-9 || regH > tMax + 1e-9)
   const hoursCard: Card = cpch
     ? {
         label: 'Giờ công lịch / target',
-        value: <><span className={hoursOut ? 'rb-sum-out' : ''}>{fmt(regH, 0)}h</span><span className="rb-sum-alt"> / {tMin == null ? '—' : `${fmt(tMin, 0)}–${fmt(tMax, 0)}h`}</span></>,
+        value: <><span className={hoursOut ? 'rb-sum-out' : ''}>{fmt(regH, 0)}h</span><span className="rb-sum-alt"> / {ownHours != null ? `${fmt(ownHours, 0)}h` : tMin == null ? '—' : `${fmt(tMin, 0)}–${fmt(tMax, 0)}h`}</span></>,
+        sub: ownHours == null ? undefined : t('Khoảng chấp nhận {a}–{b}h', { a: fmt(tMin, 0), b: fmt(tMax, 0) }),
         tip: <>
-          <div>{t('Giờ công theo lịch (Regular): {h}h', { h: fmt(regH, 0) })}</div>
-          <div>{t('Giờ công target = số ly dự báo ÷ 10 đến ÷ 8 (CPCH 8–10) = {a}–{b}h', { a: fmt(tMin, 0), b: fmt(tMax, 0) })}</div>
-          {nso > 0 && <div>{t('Tổng {t}h gồm {h}h NSO Training (ngoài CPCH)', { t: fmt(week.laborHours, 0), h: fmt(nso, 0) })}</div>}
+          <div>{t('Giờ công theo lịch: {h}h (gồm Training, không gồm NSO)', { h: fmt(regH, 0) })}</div>
+          <div>{t('Khoảng chấp nhận = số ly dự báo ÷ 10 đến ÷ 8 (CPCH 8–10) = {a}–{b}h', { a: fmt(tMin, 0), b: fmt(tMax, 0) })}</div>
+          {ownHours != null && <div>{t('Giờ công target = số ly dự báo ÷ CPCH target {c} = {h}h', { c: fmt(own, 2), h: fmt(ownHours, 0) })}</div>}
         </>,
       }
-    : { label: 'Giờ công', value: `${fmt(week.laborHours, 0)}h`, tip: t('Gồm {h}h NSO', { h: fmt(nso, 0) }) }
+    : { label: 'Giờ công', value: `${fmt(week.laborHours, 0)}h`, tip: t('Giờ công theo lịch: {h}h (gồm Training, không gồm NSO)', { h: fmt(week.laborHours, 0) }) }
   const inRange = week.weeklyCpch != null && week.weeklyCpch >= CPCH_MIN - 1e-9 && week.weeklyCpch <= CPCH_MAX + 1e-9
   const labor: Card[] = [
     hoursCard,
+    { label: 'Giờ công NSO', value: week.isPreview ? '—' : `${fmt(nso, 0)}h`, tip: t('Giờ làm của nhân viên NSO, không tính vào giờ công và CPCH của cửa hàng') },
     ...(cpch ? [{
       label: 'CPCH lịch / target',
-      value: <><span className={week.weeklyCpch != null && !inRange ? 'rb-sum-out' : ''}>{fmt(week.weeklyCpch, 2)}</span><span className="rb-sum-alt"> / {fmt(CPCH_MIN, 0)}–{fmt(CPCH_MAX, 0)}</span></>,
+      value: <><span className={week.weeklyCpch != null && !inRange ? 'rb-sum-out' : ''}>{fmt(week.weeklyCpch, 2)}</span><span className="rb-sum-alt"> / {own != null ? fmt(own, 2) : `${CPCH_MIN}–${CPCH_MAX}`}</span></>,
+      sub: own == null ? undefined : t('Target theo ISB {d} · khoảng chấp nhận {a}–{b}', { d: fmt(week.storeIsb, 2), a: CPCH_MIN, b: CPCH_MAX }),
       tip: <>
-        <div>{t('CPCH theo lịch = số ly dự báo ÷ giờ công Regular')}</div>
-        <div>{t('Target: CPCH {a}–{b} cho mọi store', { a: fmt(CPCH_MIN, 0), b: fmt(CPCH_MAX, 0) })}</div>
+        <div>{t('CPCH theo lịch = số ly dự báo ÷ giờ công (không gồm NSO)')}</div>
+        <div>{t('Khoảng chấp nhận: CPCH {a}–{b} cho mọi store', { a: fmt(CPCH_MIN, 0), b: fmt(CPCH_MAX, 0) })}</div>
         {week.cpchTarget != null && <div>{t('Engine tính số người cần mỗi slot theo CPCH {c} (ISB {d})', { c: fmt(week.cpchTarget, 2), d: fmt(week.storeIsb, 2) })}</div>}
       </>,
     }] : [{
@@ -135,7 +142,7 @@ export function BoardSummary({ week, days, board, hourly, slots, rows }: Props) 
       label: 'Giờ công FT / PT',
       value: `${fmt(ty.ft.h, 0)}h / ${fmt(ty.pt.h, 0)}h`,
       tip: totalH > 0
-        ? t('FT {a}% · PT {b}% giờ làm theo lịch (gồm NSO Training và người hỗ trợ, không gồm phép)', {
+        ? t('FT {a}% · PT {b}% giờ làm theo lịch (gồm Training và người hỗ trợ, không gồm NSO và phép)', {
             a: fmt((ty.ft.h / totalH) * 100, 0), b: fmt((ty.pt.h / totalH) * 100, 0) })
         : t('Chưa có giờ làm'),
     },

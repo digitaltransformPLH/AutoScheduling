@@ -267,13 +267,14 @@ def test_ac24_staff_gap_is_people_hours(cal_07_22):
     assert day["required_hours"] == pytest.approx(0.5 * (3 * 2 + 2 * 28))
 
 
-def test_daily_tcph_excludes_nso_training_and_al():
-    """TCPH hours = Regular only: NSO and Training outside (04-Dec-2026), AL never counts."""
+def test_daily_tcph_counts_training_not_nso_and_al():
+    """TCPH / CPCH hours = Regular + Training; NSO outside (24-Dec-2026), AL never counts."""
     daily = pd.DataFrame({"date": [WEEK], "adtc": [160.0]})
     shifts = [_shift("A", start=420, end=900), _shift("B", group="Training", start=420, end=900),
               _shift("C", group="NSO", start=420, end=660), _shift("D", start=420, end=900, al=True)]
     r = daily_tcph(daily, shifts).iloc[0]
-    assert r["tcph"] == pytest.approx(160 / 8) and r["tcph_nso"] == pytest.approx(160 / 20)
+    assert r["tcph"] == pytest.approx(160 / 16) and r["tcph_nso"] == pytest.approx(160 / 20)
+    assert (r["labor_reg"], r["labor_train"], r["labor_nso"]) == (16, 8, 4)      # labor_train is part of labor_reg
 
 
 def test_tcph_infeasible_warning():

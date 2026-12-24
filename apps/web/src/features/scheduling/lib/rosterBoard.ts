@@ -8,14 +8,14 @@ export const GROUPS: { key: GroupKey; label: string; hint: string }[] = [
   { key: 'manager', label: 'Manager', hint: 'Store Manager / Shift Supervisor' },
   { key: 'ft', label: 'FT', hint: 'Nhân viên toàn thời gian' },
   { key: 'pt', label: 'PT', hint: 'Nhân viên bán thời gian' },
-  { key: 'nso', label: 'NSO Training', hint: 'Nhân viên NSO / đang đào tạo' },
+  { key: 'nso', label: 'NSO', hint: 'Nhân viên của cửa hàng sắp mở, giờ công không tính cho store này' },
   { key: 'support', label: 'Hỗ trợ', hint: 'Nhân viên store khác đến hỗ trợ (giờ công tính cho store này)' },
 ]
 
-/** Nhóm của nhân viên: người mượn từ store khác -> Support; NSO/Training -> NSO; quản lý; FT; PT. */
+/** Nhóm của nhân viên: người mượn từ store khác -> Support; NSO; quản lý; FT; PT. Training = nhân viên mới của store, nằm trong quản lý / FT / PT. */
 export function groupOf(e: { position: string; employmentType: string; laborGroup: string; homeStore?: string | null }, store: string): GroupKey {
   if (e.homeStore && e.homeStore !== store) return 'support'
-  if (/^(NSO|Training)$/i.test(e.laborGroup)) return 'nso'
+  if (/^NSO$/i.test(e.laborGroup)) return 'nso'
   // chức danh tiếng Việt: file chấm công HR của người không còn trong danh sách nhân viên
   if (isManagerPos(e.position) || /^(Quản lý|Giám sát)/i.test(e.position)) return 'manager'
   return e.employmentType === 'FT' ? 'ft' : 'pt'
@@ -67,10 +67,13 @@ const EVENT_LABELS: Record<string, string> = {
   INTERNATIONAL_WOMENS_DAY: 'Quốc tế Phụ nữ',
   VALENTINE: 'Valentine',
   CHRISTMAS: 'Giáng sinh',
+  CHRISTMAS_EVE: 'Đêm Giáng sinh',
+  CHRISTMAS_DAY: 'Giáng sinh',
+  NEW_YEAR_EVE: 'Giao thừa Dương lịch',
   NEW_YEAR: 'Tết Dương lịch',
   TET: 'Tết Nguyên đán',
 }
-const DAYTYPE_LABELS: Record<string, string> = { MEGA: 'Double day', SOCIAL: 'Ngày lễ xã hội', HOLIDAY: 'Ngày lễ', TET: 'Tết' }
+const DAYTYPE_LABELS: Record<string, string> = { MEGA: 'Double day', SOCIAL: 'Ngày lễ xã hội', HOLIDAY: 'Ngày lễ', HOLIDAY_EVE: 'Trước ngày lễ', TET: 'Tết' }
 
 /** Sự kiện của ngày (holiday / double day ...) từ forecast; null = ngày thường. */
 export function eventLabel(dayType?: string | null, eventKey?: string | null): { label: string; tone: 'mega' | 'holiday' } | null {

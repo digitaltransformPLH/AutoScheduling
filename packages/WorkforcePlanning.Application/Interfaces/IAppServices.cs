@@ -380,29 +380,26 @@ public interface IProficiencyService
         CancellationToken cancellationToken = default);
 }
 
-/// <summary>Shift edit requests waiting for an AM / OM (TCPH outside the band after a SM's manual edits).</summary>
+/// <summary>Schedules waiting for an AM / OM (sched.vw_schedule_approval).</summary>
 public interface IScheduleApprovalService
 {
-    bool NeedsApproval(ShiftCheckSummaryDto? before, ShiftCheckSummaryDto? after);
-    Task<int> CreateAsync(
-        string storeCode,
-        DateOnly weekStart,
-        IReadOnlyList<ShiftEditRequest> edits,
-        ShiftCheckSummaryDto? before,
-        ShiftCheckSummaryDto? after,
-        string? note,
-        string requestedBy,
-        CancellationToken cancellationToken = default);
-    Task<IReadOnlyList<ScheduleEditRequestDto>> ListAsync(
+    /// <summary>Schedules with their approval; no week = schedules that end today or later.</summary>
+    Task<IReadOnlyList<ScheduleApprovalDto>> ListSchedulesAsync(
         IReadOnlyCollection<string>? stores,
         string? status,
         string? storeCode,
         DateOnly? weekStart,
         CancellationToken cancellationToken = default);
-    Task<ScheduleEditRequestDto?> GetAsync(int id, CancellationToken cancellationToken = default);
-    Task<IReadOnlyList<ShiftEditRequest>> GetEditsAsync(int id, CancellationToken cancellationToken = default);
-    Task<bool> DecideAsync(int id, string status, string decidedBy, string? note, CancellationToken cancellationToken = default);
-    Task<int> CountPendingAsync(IReadOnlyCollection<string>? stores, string? requestedBy, CancellationToken cancellationToken = default);
+    Task<int> CountSchedulesAsync(IReadOnlyCollection<string>? stores, string status, CancellationToken cancellationToken = default);
+    /// <summary>Approved / Returned for the version the approver saw; false = the schedule changed or is gone.</summary>
+    Task<bool> DecideScheduleAsync(
+        string storeCode,
+        DateOnly weekStart,
+        DateTime versionAt,
+        string status,
+        string decidedBy,
+        string? note,
+        CancellationToken cancellationToken = default);
 }
 
 /// <summary>Chain-wide demand method (sched.demand_method_setting). Applies to the next "Tạo lịch" only.</summary>

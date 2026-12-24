@@ -148,7 +148,7 @@ def load_employees(source: Source, issues: IssueLog, store_id: str | None = None
             employment_type=emp_type, labor_group=group,
             is_manager=is_mgr, manager_rank=rank, can_act_as_manager=can_act,
             is_fixed=emp_type == "FT" or is_mgr,
-            is_special_pt=emp_type == "PT" and group in ("Training", "NSO"),
+            is_special_pt=emp_type == "PT" and group == "NSO",
         ))
 
     stores = {store_id} if store_id is not None else {e.store_id for e in out}

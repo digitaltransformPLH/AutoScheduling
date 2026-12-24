@@ -249,9 +249,6 @@ export type ShiftCheckSummary = {
 export type ShiftEditBatchResult = {
   ok: boolean
   saved: boolean
-  /** not written: TCPH after the edits is outside the band, sent to an AM / OM */
-  pendingApproval?: boolean
-  approvalRequestId?: number | null
   message: string
   edits: number
   violations: ShiftViolation[]
@@ -390,7 +387,6 @@ export type PilotWeek = {
   sameDayEdits: number
   reasons: PilotReasonCount[]
   pendingRequests: number
-  requests: number
 }
 export type PilotStore = {
   storeCode: string

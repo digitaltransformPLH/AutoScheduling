@@ -173,7 +173,7 @@ def _shift_diff(r60: pd.DataFrame, r30: pd.DataFrame) -> pd.DataFrame:
 def _labor(r: pd.DataFrame) -> pd.DataFrame:
     if r.empty:
         return pd.DataFrame(columns=["store_id", "week_start", "reg_h", "nso_train_h", "ft_h", "pt_h"])
-    x = r.assign(reg=r["hours"].where(r["labor_group"] == "Regular", 0.0), other=r["hours"].where(r["labor_group"] != "Regular", 0.0),
+    x = r.assign(reg=r["hours"].where(r["labor_group"] != "NSO", 0.0), other=r["hours"].where(r["labor_group"] == "NSO", 0.0),
                  ft=r["hours"].where(r["is_fixed"], 0.0), pt=r["hours"].where(~r["is_fixed"].astype(bool), 0.0))
     return x.groupby(["store_id", "week_start"], as_index=False).agg(reg_h=("reg", "sum"), nso_train_h=("other", "sum"),
                                                                     ft_h=("ft", "sum"), pt_h=("pt", "sum"))

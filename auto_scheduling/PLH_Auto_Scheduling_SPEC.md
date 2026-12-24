@@ -55,6 +55,7 @@ dim_employee + busy (availability) ──┘            │
 | 12-Nov-2026 | `forecast_tc_hourly` is a DB table (system source), removed from the manual input list; `ops_input` renamed to **`ops_store_config`** | Sections 2, 2.1 |
 | 13-Nov-2026 | Slot status **OVERSTAFF only when scheduled > required_staff** (whole people); fractional overstaff stays an efficiency metric | Section 5.3 |
 | 13-Nov-2026 | **Use forecast only inside opening hours**; TC outside them is ignored (INFO for audit, no warning) | Section 5.1 |
+| 24-Dec-2026 | **Training = normal staff of the store**: hours in TCPH / CPCH, ISB and headcount, FT / PT shift rules; soft rule only: kept out of slots short of people (`trainee_gap`, window swap, share of PT hours). NSO hours stay outside the store. Replaces the row below for Training | Sections 5.2, 6 |
 | 04-Dec-2026 | **TCPH hours = Regular only**: NSO and Training (UI group "NSO Training") are outside TCPH, both placed toward 5 days / 20h (4h shifts) | Sections 5.2, 6 |
 | 04-Dec-2026 | Minutes before opening / after closing **per store** (default 30, "Cấu hình cửa hàng", `sched.store_open_buffer`); 24h stores 0 | Section 4.3 |
 | 04-Dec-2026 | No busy registration for the week = free all day, every day (busy data of another week is never reused outside back-test) | Section 2 |
@@ -115,7 +116,7 @@ FT_MAX_WEEKLY_HOURS = 48
 FT_WORK_DAYS_PER_WEEK = 6         # + exactly 1 OFF when store opens 7 days
 PT_MIN_HOURS, PT_MAX_HOURS = 4, 8 # whole hours only
 PT_REGULAR_WEEKLY_CAP = None      # [DECISION 05-Nov-2026] - HR/Legal to recheck
-SPECIAL_PT_HOURS = 4              # PT in Training/NSO: exactly 4h/day
+SPECIAL_PT_HOURS = 4              # PT in NSO: exactly 4h/day
 SPECIAL_PT_DAYS_TARGET = 5
 SPECIAL_PT_WEEKLY_MAX = 20
 MIN_STAFF_PER_SLOT = 2            # chain-wide [DECISION 05-Nov-2026]
@@ -140,7 +141,7 @@ All constants must live in one config module and be overridable per store via `o
 - `is_manager`: position matches Store Manager | Assistant Store Manager | Shift Supervisor | "quản lý" | "QL". Rank SM=1, ASM=2, SS=3.
 - `can_act_as_manager`: position contains "Barista Trainer". MOD **only** when no eligible manager exists.
 - `is_fixed` = employment_type == FT **or** is_manager → 8h shifts + weekly OFF rule.
-- `is_special_pt` = PT and labor_group in (Training, NSO).
+- `is_special_pt` = PT and labor_group = NSO (Training until 24-Dec-2026).
 - **MOD** = a manager-group employee on the floor in a slot (a role in the shift, not a position). Training-group managers never count as MOD.
 
 ### 4.2 Time model (per store, from `dim_store`)
@@ -246,7 +247,7 @@ TCPH_NSO_day = TC_day / hours_all
 | H03 | No overlap with any busy block of that weekday | EMPLOYEE_BUSY_CONFLICT |
 | H04 | FT and manager shift = exactly 8 consecutive hours | INVALID_FT_SHIFT_LENGTH / INVALID_MANAGER_SHIFT_LENGTH |
 | H05 | Regular PT shift = 4–8 whole hours | INVALID_PT_FRACTIONAL_SHIFT_LENGTH |
-| H06 | Special PT (Training/NSO) = exactly 4h/day, ≤ 20h/week | INVALID_SPECIAL_LABOR_PT_SHIFT_LENGTH |
+| H06 | Special PT (NSO) = exactly 4h/day, ≤ 20h/week | INVALID_SPECIAL_LABOR_PT_SHIFT_LENGTH |
 | H07 | FT/manager ≤ 48h/week | WEEKLY_HOUR_LIMIT |
 | H08 | Store open 7 days → each fixed employee has exactly 1 OFF + 6 working days; **AL (8 paid h) only on the 6 working days, never on the OFF**. Store open < 7 days → work every open day, max 6 | INVALID_FT_WEEKLY_RULE |
 | H09 | Each open day: openers ≥ open_staff, closers ≥ close_staff (MOD counts). Not applicable to 24h stores | INSUFFICIENT_OPENERS / INSUFFICIENT_CLOSERS |
@@ -315,7 +316,7 @@ Before step 1: run the pre-flight (6.0).
 10. Evening coverage repair (S08).
 11. Weekly PT fairness swaps (S07), never a swap that opens a skill gap.
 12. Hard repair: ≥ 2 staff every slot (H13).
-13. Fill special PT (Training/NSO) 4h shifts toward 5 days / 20h.
+13. Fill special PT (NSO) 4h shifts toward 5 days / 20h.
 14. Run validation (Section 8).
 
 Never modify locked manager shifts or FT shifts during steps 6–11. Steps 7–9 may cut PT hours to stay in the TCPH band, but never below H11 / H13.

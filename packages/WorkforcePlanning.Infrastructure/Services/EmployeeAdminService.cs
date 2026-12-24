@@ -23,9 +23,9 @@ public class EmployeeAdminService : IEmployeeAdminService
         _excel = new EmployeeExcelService(db, validator);
     }
 
-    /// <summary>List / Excel order inside a store: SM (Store Manager) > SS (Shift Supervisor) > FT > PT > NSO / Training.</summary>
+    /// <summary>List / Excel order inside a store: SM (Store Manager) > SS (Shift Supervisor) > FT > PT > NSO (Training stays with FT / PT).</summary>
     internal static readonly System.Linq.Expressions.Expression<Func<Employee, int>> RoleRank = e =>
-        e.LaborGroup == "NSO" || e.LaborGroup == "Training" ? 4
+        e.LaborGroup == "NSO" ? 4
         : e.Position.Contains("Manager") ? 0
         : e.Position.Contains("Supervisor") ? 1
         : e.EmploymentType == "FT" ? 2 : 3;
@@ -98,7 +98,7 @@ public class EmployeeAdminService : IEmployeeAdminService
         }
 
         var total = await q.CountAsync(cancellationToken);
-        // store, then SM > SS > FT > PT > NSO Training, then name
+        // store, then SM > SS > FT > PT > NSO, then name
         var rows = await q
             .OrderBy(e => e.PlantCode)
             .ThenBy(RoleRank)

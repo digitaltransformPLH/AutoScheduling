@@ -264,7 +264,7 @@ export function EmployeesPage() {
           </h1>
           <div className="sub">
             {mainTab === 'employees'
-              ? 'Một file Excel cho cả thông tin nhân viên và kỹ năng 6 quầy (Xuất Excel → sửa → Nhập Excel) · nghỉ việc chuyển Inactive · NSO / Training: ca 4h, ngoài TCPH · kỹ năng cập nhật trước ngày 15 hàng tháng'
+              ? 'Một file Excel cho cả thông tin nhân viên và kỹ năng 6 quầy (Xuất Excel → sửa → Nhập Excel) · nghỉ việc chuyển Inactive · NSO: ca 4h, không tính giờ công cho store · Training: nhân viên mới, tính như Regular · kỹ năng cập nhật trước ngày 15 hàng tháng'
               : 'Store gốc cho mượn → store nhận chấp nhận (trang Phê duyệt) thì điều động mới có hiệu lực · giờ công tính cho store nhận · đổi sau khi tạo lịch thì bấm Cập nhật lịch'}
           </div>
         </div>

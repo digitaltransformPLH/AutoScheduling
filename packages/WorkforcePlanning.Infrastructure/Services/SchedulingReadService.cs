@@ -352,7 +352,7 @@ public class SchedulingReadService : ISchedulingReadService
             + "WHERE store_id = @s AND forecast_date BETWEEN @d0 AND @d1",
             p, cancellationToken: cancellationToken))).ToList();
         var last = await conn.QueryFirstOrDefaultAsync(new CommandDefinition(
-            "SELECT TOP 1 CpchTarget FROM sched.ScheduleWeeks WHERE StoreCode = @s AND CpchTarget IS NOT NULL ORDER BY ABS(DATEDIFF(day, WeekStart, @w))",
+            "SELECT TOP 1 CpchTarget, StoreIsb FROM sched.ScheduleWeeks WHERE StoreCode = @s AND CpchTarget IS NOT NULL ORDER BY ABS(DATEDIFF(day, WeekStart, @w))",
             p, cancellationToken: cancellationToken));
         var target = SchedulingValueFormatter.ToDouble(last?.CpchTarget) ?? 8.0;
 
@@ -434,7 +434,7 @@ public class SchedulingReadService : ISchedulingReadService
         {
             var pos = (string?)e.Position ?? "";
             var grp = (string?)e.LaborGroup ?? "";
-            if (grp is "NSO" or "Training") return 3;
+            if (grp is "NSO") return 3;
             if (pos.Contains("Manager", StringComparison.OrdinalIgnoreCase) || pos.Contains("Supervisor", StringComparison.OrdinalIgnoreCase)) return 0;
             return (string?)e.EmploymentType == "FT" ? 1 : 2;
         }
@@ -461,7 +461,7 @@ public class SchedulingReadService : ISchedulingReadService
             StoreName = (string?)store.short_name, OpeningTime = open, ClosingTime = close,
             Status = "Chưa tạo lịch", IsPreview = true, DemandMethod = "cpch", PlanPriority = "coverage",
             ForecastTc = Math.Round(days.Sum(d => d.ForecastTc ?? 0), 1), ForecastCups = Math.Round(totalCups, 1),
-            CpchTarget = target, CpchMin = 8, CpchMax = 10, EmployeeCount = emps.Count
+            CpchTarget = target, StoreIsb = SchedulingValueFormatter.ToDouble(last?.StoreIsb), CpchMin = 8, CpchMax = 10, EmployeeCount = emps.Count
         };
         return new OverviewDto { Week = week, Days = days, Hourly = hourly, Roster = roster, Issues = new(), Slots = slots };
     }
@@ -704,7 +704,7 @@ public class SchedulingReadService : ISchedulingReadService
             .ToDictionary(r => Key(r.WeekStart));
         var band = (await conn.QueryAsync(new CommandDefinition(
             "SELECT WeekStart, SUM(TargetHoursMin) AS HMin, SUM(TargetHoursMax) AS HMax, SUM(RegularHours) AS Reg, SUM(TrainingHours) AS Train, "
-            // weekday (Mon-Fri) / weekend (Sat-Sun) TC and Regular hours -> TCPH split (NSO / Training outside TCPH; 1900-01-01 was a Monday)
+            // weekday (Mon-Fri) / weekend (Sat-Sun) TC and hours -> TCPH split (NSO outside, Training inside; 1900-01-01 was a Monday)
             + "SUM(CASE WHEN DATEDIFF(day, '19000101', WorkDate) % 7 < 5 THEN ForecastTc END) AS WdTc, "
             + "SUM(CASE WHEN DATEDIFF(day, '19000101', WorkDate) % 7 < 5 THEN ISNULL(RegularHours, 0) END) AS WdH, "
             + "SUM(CASE WHEN DATEDIFF(day, '19000101', WorkDate) % 7 >= 5 THEN ForecastTc END) AS WeTc, "
@@ -1445,7 +1445,7 @@ public class SchedulingReadService : ISchedulingReadService
             d.ForecastCups = D(r.ForecastCups);
             d.ForecastSales = D(r.EstRevenue);
             d.ScheduleRegularHours = D(r.RegularHours) ?? 0;
-            d.ScheduleHours = (D(r.RegularHours) ?? 0) + (D(r.TrainingHours) ?? 0) + (D(r.NsoHours) ?? 0);
+            d.ScheduleHours = (D(r.RegularHours) ?? 0) + (D(r.NsoHours) ?? 0);   // RegularHours includes Training
             d.ScheduleCost = D(r.EstLaborCost);
         }
 
@@ -1607,8 +1607,8 @@ public class SchedulingReadService : ISchedulingReadService
             "SELECT Id, StoreCode, WeekStart, WorkDate, EmployeeId, Action, OldValue, NewValue, ReasonCode, EditedAt FROM sched.schedule_edit_log "
             + "WHERE StoreCode IN @stores AND WeekStart BETWEEN @a AND @b ORDER BY Id", p, cancellationToken: cancellationToken))).ToList();
         var requests = (await conn.QueryAsync(new CommandDefinition(
-            "SELECT StoreCode, WeekStart, COUNT(*) AS N, SUM(CASE WHEN Status = N'Pending' THEN 1 ELSE 0 END) AS Pending "
-            + "FROM sched.schedule_edit_request WHERE StoreCode IN @stores AND WeekStart BETWEEN @a AND @b GROUP BY StoreCode, WeekStart",
+            "SELECT StoreCode, WeekStart FROM sched.vw_schedule_approval "
+            + "WHERE StoreCode IN @stores AND WeekStart BETWEEN @a AND @b AND Status = N'Pending'",
             p, cancellationToken: cancellationToken))).ToList();
         var sap = (await conn.QueryAsync(new CommandDefinition(
             "SELECT StoreCode, SUM(LaborCost) AS Cost, SUM(Revenue) AS Revenue FROM sched.sap_labor_cost_monthly "
@@ -1644,7 +1644,7 @@ public class SchedulingReadService : ISchedulingReadService
                     WorkShifts = (int?)work.FirstOrDefault(x => string.Equals(K(x.StoreCode, x.WeekStart), key, StringComparison.OrdinalIgnoreCase))?.N ?? 0
                 };
                 var rq = requests.FirstOrDefault(x => string.Equals(K(x.StoreCode, x.WeekStart), key, StringComparison.OrdinalIgnoreCase));
-                if (rq is not null) { wk.Requests = (int)rq.N; wk.PendingRequests = (int)rq.Pending; }
+                wk.PendingRequests = rq is null ? 0 : 1;
                 var rows = log.Where(x => string.Equals(K(x.StoreCode, x.WeekStart), key, StringComparison.OrdinalIgnoreCase)).ToList();
                 wk.UpdatedShifts = rows.Where(x => (string)x.Action == "update").Select(x => $"{x.EmployeeId}|{x.WorkDate:yyyy-MM-dd}").Distinct().Count();
                 // hand edits per employee-day: first OldValue = the shift before the SM touched it, last NewValue / reason = now

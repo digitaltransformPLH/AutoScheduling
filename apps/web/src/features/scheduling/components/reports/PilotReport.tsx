@@ -265,7 +265,7 @@ export function PilotReport({ thisMonday, t }: { thisMonday: string; t: T }) {
                 <Kpi label={t('% ca SM sửa')} value={ep === null ? '—' : `${fmt(ep, 1)}%`} cls={good(ep === null ? null : ep <= EDIT_MAX)}
                   note={e ? `${e.editedShifts}/${e.workShifts} ${t('ca')} · ${t('ngưỡng')} ≤ ${EDIT_MAX}%` : undefined} />
                 <Kpi label={t('Lịch đúng hạn')} value={e ? `${e.onTime}/${e.weeks}` : '—'} cls={good(e ? e.onTime === e.weeks : null)}
-                  note={e ? `${t('chờ AM duyệt')}: ${e.pendingRequests}` : undefined} tip={t('Store-tuần có lịch tạo trước hoặc trong thứ Sáu tuần trước (tạo lại lịch thì tính lần tạo cuối)')} />
+                  note={e ? `${t('chờ AM duyệt')}: ${e.pendingRequests} ${t('lịch')}` : undefined} tip={t('Store-tuần có lịch tạo trước hoặc trong thứ Sáu tuần trước (tạo lại lịch thì tính lần tạo cuối)')} />
               </div>
 
               <Table<Row> size="small" bordered pagination={false} rowKey="key" columns={columns} dataSource={rows}

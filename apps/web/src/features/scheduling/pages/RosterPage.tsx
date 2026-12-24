@@ -1,13 +1,12 @@
 // Roster tuần, laid out like Palexy "Lịch làm việc": week navigation, sticky per-day KPI header (TC dự báo / thực tế, TCPH,
-// giờ công, thời tiết, sự kiện), employees grouped Manager / FT / PT / NSO Training / Hỗ trợ, then hour x day TCPH.
+// giờ công, thời tiết, sự kiện), employees grouped Manager / FT / PT / NSO / Hỗ trợ, then hour x day TCPH.
 import { CheckOutlined, DeleteOutlined, EditOutlined, InfoCircleOutlined, LeftOutlined, RightOutlined, SyncOutlined, WarningOutlined } from '@ant-design/icons'
 import { Alert, App, Button, Empty, Popconfirm, Tooltip } from 'antd'
 import { useEffect, useMemo, useState } from 'react'
 import type { BoardDay, DaySummary, RosterDay, ShiftEditBatchResult, ShiftEditRequest } from '../api/client'
 import { useEditReasons, useEditShifts, useOverview, useRosterBoard, useUpdateSchedule } from '../api/hooks'
-import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { Link } from 'react-router-dom'
-import { listScheduleEdits } from '../../approvals/api'
+import { useQueryClient } from '@tanstack/react-query'
+import { ScheduleApprovalBar } from '../../approvals/ScheduleApprovalBar'
 import { BoardSummary } from '../components/roster/BoardSummary'
 import { type BoardRow, BoardTable } from '../components/roster/BoardTable'
 import { ConfirmEditsModal, type DraftChange } from '../components/roster/ConfirmEditsModal'
@@ -79,14 +78,8 @@ export function RosterPage() {
   const { hasPermission } = useAuth()
   const qc = useQueryClient()
   const canEditShift = hasPermission(PermissionCodes.PublishSchedule)
-  // AM / OM (Báo cáo khu vực) save directly; a SM's edits outside the TCPH band wait for them
-  const isEditApprover = hasPermission(PermissionCodes.PlanningAnalysisView)
-  const pendingQ = useQuery({
-    queryKey: ['approvals', 'edits', 'week', store, week],
-    queryFn: () => listScheduleEdits({ status: 'Pending', store: store!, week: week! }),
-    enabled: !!store && !!week && canEditShift,
-  })
-  const pending = pendingQ.data?.[0]
+  // AM / OM (Báo cáo khu vực) approve the schedule
+  const isApprover = hasPermission(PermissionCodes.PlanningAnalysisView)
   const canEditEmployee = hasPermission(PermissionCodes.EmployeeManage)
   const today = localIso()
   const thisMonday = addDays(today, -((new Date(`${today}T00:00:00Z`).getUTCDay() + 6) % 7))
@@ -225,10 +218,8 @@ export function RosterPage() {
   const save = () => {
     edits.mutate({ edits: [...drafts.values()], dryRun: false }, {
       onSuccess: (r) => {
-        if (r.pendingApproval) {
-          message.warning({ content: r.message, duration: 8 })
-          void qc.invalidateQueries({ queryKey: ['approvals'] })
-        } else message.success(r.message)
+        message.success(r.message)
+        void qc.invalidateQueries({ queryKey: ['approvals'] })   // the schedule waits for the AM / OM again
         setDrafts(new Map())
         setConfirm(null)
       },
@@ -268,16 +259,7 @@ export function RosterPage() {
         <>
           <BoardSummary week={w} days={ov.data.days} board={board.data?.days ?? []} hourly={ov.data.hourly} slots={ov.data.slots} rows={view.rows} />
 
-          {pending && (
-            <Alert type="warning" showIcon style={{ marginBottom: 10 }}
-              message={pending.demandMethod === 'cpch'
-                ? t('{n} ca sửa tay đang chờ AM duyệt (CPCH tuần sau khi sửa {a}, ngoài target {lo} – {hi})', {
-                  n: pending.editCount, a: pending.cpchAfter?.toFixed(2) ?? '—', lo: pending.cpchMin?.toFixed(2) ?? '—', hi: pending.cpchMax?.toFixed(2) ?? '—' })
-                : t('{n} ca sửa tay đang chờ AM duyệt (TCPH tuần sau khi sửa {a}, ngoài band {lo} – {hi})', {
-                  n: pending.editCount, a: pending.tcphAfter?.toFixed(2) ?? '—', lo: pending.tcphMin?.toFixed(2) ?? '—', hi: pending.tcphMax?.toFixed(2) ?? '—' })}
-              description={<>{t('Gửi bởi {by} lúc {at}. Lịch bên dưới chưa có các ca này.', { by: pending.requestedBy, at: pending.requestedAt })}{' '}
-                <Link to="/approvals">{t('Xem ở trang Phê duyệt')}</Link></>} />
-          )}
+          {!preview && <ScheduleApprovalBar store={w.storeCode} week={w.weekStart} canApprove={isApprover} hasDrafts={drafts.size > 0} />}
           <div className={`rb-banner ${w.isStale ? 'warn' : 'plain'}`}>
             {preview && (
               <span className="rb-preview">
@@ -383,21 +365,9 @@ export function RosterPage() {
 
           <ConfirmEditsModal open={!!confirm} onClose={() => setConfirm(null)} checking={!!confirm && !confirm.result && !confirm.error}
             saving={edits.isPending && !!confirm?.result} result={confirm?.result ?? null} error={confirm?.error} changes={changes}
-            onSave={save} onRemove={removeChange} onClear={clearDrafts} reasons={reasons} onReason={setReason}
-            needsApproval={!isEditApprover && needsApproval(confirm?.result ?? null)} />
+            onSave={save} onRemove={removeChange} onClear={clearDrafts} reasons={reasons} onReason={setReason} />
         </>
       )}
     </main>
   )
-}
-
-/** Same rule as the API (ScheduleApprovalService.NeedsApproval): week CPCH after the edits outside the target range
- * (8–10) and further from it than before -> the save becomes a request for an AM / OM. */
-function needsApproval(r: ShiftEditBatchResult | null) {
-  const a = r?.after
-  if (a?.cpch == null || a.cpchMin == null || a.cpchMax == null) return false
-  const lo = a.cpchMin
-  const hi = a.cpchMax
-  const off = (v: number) => Math.max(0, lo - v, v - hi)
-  return off(a.cpch) > off(r?.before?.cpch ?? (lo + hi) / 2) + 1e-6
 }

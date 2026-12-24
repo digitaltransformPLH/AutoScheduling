@@ -13,7 +13,7 @@ public static class EmployeeCatalog
 
     public static readonly string[] EmploymentTypes = ["FT", "PT"];
 
-    // NSO / Training = UI group "NSO Training": scheduled 4h shifts, outside TCPH [DECISION 04-Dec-2026]
+    // NSO = UI group "NSO": PT 4h shifts, hours outside the store. Training = new staff, counted like Regular [DECISION 24-Dec-2026]
     public static readonly string[] LaborGroups = ["Regular", "Training", "NSO"];
 
     public static readonly string[] Statuses = ["Active", "Inactive"];

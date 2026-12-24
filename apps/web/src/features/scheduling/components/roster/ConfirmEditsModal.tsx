@@ -32,8 +32,6 @@ type Props = {
   error?: string | null
   changes: DraftChange[]
   onSave: () => void
-  /** week CPCH after the edits is outside the target range: saving sends them to an AM / OM instead */
-  needsApproval?: boolean
   /** drop unsaved changes (one, or both days of a drag & drop); the rules are checked again */
   onRemove: (keys: string[]) => void
   /** drop every unsaved change */
@@ -91,8 +89,7 @@ export function Summary({ before, after }: { before?: ShiftCheckSummary | null; 
   )
 }
 
-export function ConfirmEditsModal({ open, onClose, checking, saving, result, error, changes, onSave, onRemove, onClear, needsApproval,
-  reasons, onReason }: Props) {
+export function ConfirmEditsModal({ open, onClose, checking, saving, result, error, changes, onSave, onRemove, onClear, reasons, onReason }: Props) {
   const { t } = useI18n()
   const rows = groupChanges(changes)
   const missing = rows.filter((g) => reasonMissing(g[0], reasons)).length
@@ -112,7 +109,7 @@ export function ConfirmEditsModal({ open, onClose, checking, saving, result, err
           <Space>
             <Button onClick={onClose} disabled={saving}>{t('Quay lại sửa')}</Button>
             <Button type="primary" danger={errs > 0} loading={saving} disabled={checking || !result || missing > 0} onClick={onSave}>
-              {needsApproval ? t('Gửi AM duyệt') : errs > 0 ? t('Vẫn lưu ({n} lỗi)', { n: errs }) : t('Lưu xuống hệ thống')}
+              {errs > 0 ? t('Vẫn lưu ({n} lỗi)', { n: errs }) : t('Lưu xuống hệ thống')}
             </Button>
           </Space>
         </Space>
@@ -123,12 +120,6 @@ export function ConfirmEditsModal({ open, onClose, checking, saving, result, err
         <Alert type="error" showIcon message={t('Không kiểm tra được thay đổi')} description={error} />
       ) : result && (
         <div className="ce-body">
-          {needsApproval && (
-            <Alert type="warning" showIcon style={{ marginBottom: 10 }}
-              message={t('CPCH tuần sau khi sửa {a} nằm ngoài target {lo} – {hi}: cần AM duyệt', {
-                a: result.after?.cpch?.toFixed(2) ?? '—', lo: result.after?.cpchMin?.toFixed(2) ?? '—', hi: result.after?.cpchMax?.toFixed(2) ?? '—' })}
-              description={t('Bấm "Gửi AM duyệt": lịch chỉ đổi khi AM / OM duyệt ở trang Phê duyệt.')} />
-          )}
           {errs > 0 ? (
             <Alert type="error" showIcon icon={<CloseCircleFilled />}
               message={warns ? t('Thay đổi tạo ra {e} lỗi và {w} cảnh báo mới', { e: errs, w: warns }) : t('Thay đổi tạo ra {e} lỗi mới', { e: errs })}

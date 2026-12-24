@@ -133,7 +133,7 @@ export function EmployeeAvailabilityPage() {
           </h1>
           <div className="sub">
             "Bận từ / Bận đến" là giờ bận · bận cả ngày (hoặc AL = nghỉ phép) thì không xếp ca · nhân viên không có dòng = rảnh cả tuần ·
-            file Excel để trống cả Bận từ và Bận đến = rảnh ngày đó
+            file Excel để trống cả Bận từ và Bận đến = rảnh ngày đó · 1 ngày bận 2 khung giờ (vd 06:00–11:00 và 16:00–22:00) = nhập 2 dòng
           </div>
         </div>
         <div className="filters">

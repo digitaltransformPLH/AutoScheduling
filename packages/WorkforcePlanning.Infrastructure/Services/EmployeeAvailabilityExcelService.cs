@@ -58,6 +58,7 @@ internal sealed class EmployeeAvailabilityExcelService
         var rows = await q
             .OrderBy(s => s.EmployeeNumber)
             .ThenBy(s => s.WorkDate)
+            .ThenBy(s => s.BusyFrom)
             .ToListAsync(cancellationToken);
 
         var plant = plantCode.Trim();
@@ -212,6 +213,12 @@ internal sealed class EmployeeAvailabilityExcelService
                     CreatedAt = now,
                     UpdatedAt = now
                 };
+                foreach (var (otherRow, other) in parsedSlots.Where(p => p.Slot.EmployeeNumber == employeeNumber
+                             && p.Slot.WorkDate == workDate && string.Equals(p.Slot.PlantCode, plantCode, StringComparison.OrdinalIgnoreCase)))
+                {
+                    if (BusySlotRules.Conflict(slot, other) is { } conflict)
+                        throw new ArgumentException($"{conflict} (dòng {otherRow})");
+                }
                 parsedSlots.Add((row, slot));
                 plantsInFile.Add(plantCode);
             }

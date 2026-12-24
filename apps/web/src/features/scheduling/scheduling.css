@@ -589,7 +589,8 @@ td.rp-cur-col { background: #F4F9EC; }
 .tl-pm-item td:first-child { padding-left: 30px; }
 
 .rb-sum .rb-sum-alt { font-size: 15px; color: var(--dark); font-weight: 700; }
-.rb-sum .rb-sum-out { color: #d4380d; }
+.rb-sum .rb-sum-out, .approval-out { color: #d4380d; }
+.approval-own, .rb-own { color: var(--brand) !important; font-weight: 700; }
 .rb-sum small { display: block; font-size: 11.5px; color: var(--muted); font-weight: 600; margin-top: 1px; }
 
 .pc-loading { display: flex; align-items: center; gap: 10px; padding: 24px 4px; color: var(--muted); }
@@ -713,3 +714,48 @@ td.rp-grp.tg-support { background: #EEEDFE !important; color: #3C3489; border-le
 .ar-tip { max-height: 320px; overflow: auto; font-size: 12px; }
 .ar-name { display: inline-block; max-width: 224px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: middle; }
 .ar-name.l2 { max-width: 184px; }
+
+/* ---- approval of the shown schedule (Lịch làm việc) + approve dialog */
+.rb-approval { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 10px 0; padding: 8px 12px; background: #fff;
+  border: 1px solid var(--line); border-radius: 8px; font-size: 13px; }
+.rb-approval.returned { background: var(--tint-pink); }
+.rb-approval .ant-tag { margin: 0; }
+.rb-approval-text { color: var(--text); }
+.rb-approval-actions { margin-left: auto; display: inline-flex; gap: 6px; }
+.approval-flags { margin: 0 0 10px; padding-left: 18px; color: var(--rust); }
+
+/* ---- Hướng dẫn sử dụng */
+.guide { display: grid; grid-template-columns: 250px minmax(0, 1fr); gap: 28px; align-items: start; }
+.guide-toc { position: sticky; top: 16px; max-height: calc(100vh - 32px); overflow-y: auto; scrollbar-width: thin; font-size: 13px; }
+.guide-menu { margin-bottom: 6px; border: 1px solid var(--line); border-radius: 8px; background: #fff; overflow: hidden; }
+.guide-menu > button { display: flex; justify-content: space-between; align-items: center; gap: 8px; width: 100%; padding: 10px 12px; border: 0; background: none; font: inherit; font-weight: 700; text-align: left; color: var(--dark); cursor: pointer; }
+.guide-menu > button:hover, .guide-menu > button:focus-visible, .guide-menu.open > button { background: var(--tint-green); }
+.guide-menu > button .anticon { font-size: 11px; transition: transform .15s; }
+.guide-menu.open > button .anticon { transform: rotate(180deg); }
+.guide-menu a:last-child { margin-bottom: 6px; }
+.guide-menu a.on { font-weight: 700; color: var(--dark); background: var(--tint-green); }
+.guide-toc a { display: block; margin: 2px 6px; padding: 6px 8px; border-radius: 6px; color: var(--text); text-decoration: none; }
+.guide-toc a:hover, .guide-toc a:focus-visible { background: var(--tint-green); }
+.guide-part { scroll-margin-top: 16px; }
+.guide-part > h2 { margin: 0 0 4px; font-size: 20px; font-weight: 800; color: var(--dark); }
+.guide-part + .guide-part { margin-top: 34px; }
+.guide-part > p { margin: 0 0 14px; color: var(--muted); }
+.guide-sec { scroll-margin-top: 16px; margin-bottom: 16px; }
+.guide-sec-head { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; margin-bottom: 12px; }
+.guide-sec h3 { margin: 0; font-size: 16px; font-weight: 700; color: var(--dark); }
+.guide-sec-body { display: grid; grid-template-columns: minmax(0, 1.7fr) minmax(250px, 1fr); gap: 20px; align-items: start; }
+.guide-sec-body.stack, .guide-sec-body.text { grid-template-columns: minmax(0, 1fr); }
+.guide-shots { display: flex; gap: 12px; align-items: flex-start; }
+.guide-shots > .ant-image { flex: 1 1 0; min-width: 0; }
+.guide-shots img { display: block; height: auto; border: 1px solid var(--line); border-radius: 6px; background: #fff; }
+.guide-steps { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+.stack .guide-steps, .text .guide-steps { grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 12px 20px; }
+.guide-steps li { display: grid; grid-template-columns: 24px minmax(0, 1fr); gap: 10px; }
+.guide-steps li.plain { grid-template-columns: minmax(0, 1fr); }
+.guide-num { width: 24px; height: 24px; border-radius: 50%; background: #D93025; color: #fff; font-size: 12.5px; font-weight: 700; display: grid; place-items: center; }
+.guide-steps b { display: block; color: var(--dark); }
+.guide-steps span.d { color: var(--text); font-size: 13.5px; line-height: 1.5; }
+.guide-tip { margin: 12px 0 0; padding: 8px 12px; border-radius: 6px; background: var(--tint-green); font-size: 13.5px; }
+.guide-tip.warn { background: var(--tint-pink); }
+@media (max-width: 1100px) { .guide-sec-body { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 820px) { .guide { grid-template-columns: minmax(0, 1fr); } .guide-toc { position: static; max-height: none; } .guide-shots { flex-direction: column; } }

@@ -233,7 +233,7 @@ function PeriodTable({ rows, t, expand }: { rows: PeriodRow[]; t: T; expand?: (r
     { title: 'TC', key: 'tc', align: 'right', render: (_, r) => fmt(r.a.tc) },
     { title: t('Số ly'), key: 'cups', align: 'right', render: (_, r) => fmt(r.a.cups) },
     {
-      title: <Tooltip title={t('Lịch: giờ Regular (như card CPCH, không gồm NSO / Training). Chấm công: toàn bộ giờ làm thực tế')}>{t('Giờ công')}</Tooltip>,
+      title: <Tooltip title={t('Lịch: giờ công như card CPCH (gồm Training, không gồm NSO). Chấm công: toàn bộ giờ làm thực tế')}>{t('Giờ công')}</Tooltip>,
       key: 'hours', align: 'right',
       render: (_, r) => (r.a.hours === null ? '—' : <span className="rp-hrs">{fmt(r.a.hours, 1)}h<SourceTag s={r.a.source} t={t} /></span>),
     },
@@ -348,7 +348,7 @@ function projectEmployee(r: WorkingTimeRow, store: string, weeks: { start: strin
 
 type EmpRow = { key: string; group?: { key: GroupKey; label: string; n: number; total: number; bhxh: number }; x?: EmpPeriod }
 
-/** Every employee of the store in the payroll period, in the 5 groups of the schedule (Manager / FT / PT / NSO Training /
+/** Every employee of the store in the payroll period, in the 5 groups of the schedule (Manager / FT / PT / NSO /
  *  Hỗ trợ): paid hours per week, projection for the whole period, BHXH flag for PT [DECISION 18-Dec-2026, Thanh]. */
 function PeriodEmployees({ store, month, t }: { store: string; month: string; t: T }) {
   const q = useWorkingTime(month, [store], store)

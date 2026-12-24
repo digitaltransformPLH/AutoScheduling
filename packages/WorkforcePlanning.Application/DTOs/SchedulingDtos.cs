@@ -116,6 +116,7 @@ public class DaySummaryDto
     public string Weekday { get; set; } = string.Empty;
     public string DayStatus { get; set; } = string.Empty;
     public double? ForecastTc { get; set; }
+    /// <summary>Hours of the store = Regular + Training (24-Dec-2026); TrainingHours is a part of it, NsoHours is outside.</summary>
     public double? RegularHours { get; set; }
     public double? TrainingHours { get; set; }
     public double? NsoHours { get; set; }
@@ -257,9 +258,6 @@ public class ShiftEditBatchResultDto
     public bool Ok { get; set; }
     /// <summary>True when the edits were written to the schedule (not a dry run).</summary>
     public bool Saved { get; set; }
-    /// <summary>Not written: TCPH after the edits is outside the band, the edits wait for an AM / OM.</summary>
-    public bool PendingApproval { get; set; }
-    public int? ApprovalRequestId { get; set; }
     public string Message { get; set; } = string.Empty;
     public int Edits { get; set; }
     /// <summary>Rule breaches after the edits (Vietnamese), new ones first.</summary>
@@ -782,7 +780,7 @@ public class WorkingTimeRowDto
     public string? EmployeeName { get; set; }
     public string? Position { get; set; }
     public string? EmploymentType { get; set; }
-    /// <summary>Employee rows: labor group (Regular / NSO / Training) and home store, for the Manager / FT / PT / NSO Training / Hỗ trợ groups.</summary>
+    /// <summary>Employee rows: labor group (Regular / NSO / Training) and home store, for the Manager / FT / PT / NSO / Hỗ trợ groups.</summary>
     public string? LaborGroup { get; set; }
     public string? HomeStore { get; set; }
     /// <summary>null = no schedule / no attendance for the store in the whole period.</summary>
@@ -866,9 +864,8 @@ public class PilotWeekDto
     /// <summary>Hand edits saved on the work day itself or later (last-minute changes).</summary>
     public int SameDayEdits { get; set; }
     public List<PilotReasonCountDto> Reasons { get; set; } = new();
-    /// <summary>SM edit requests waiting for an AM / OM (schedule_edit_request Pending) and all requests of the week.</summary>
+    /// <summary>1 = the schedule of the week still waits for the AM / OM (vw_schedule_approval).</summary>
     public int PendingRequests { get; set; }
-    public int Requests { get; set; }
 }
 
 public class PilotReasonCountDto

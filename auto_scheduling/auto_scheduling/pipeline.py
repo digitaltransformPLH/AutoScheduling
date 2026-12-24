@@ -324,7 +324,7 @@ def borrowed_employees(secondments, store_id: str, issues: IssueLog) -> list[Emp
         out.append(Employee(
             employee_id=s.employee_id, store_id=store_id, name=s.name, position=s.position, position_display=disp,
             employment_type=et, labor_group=lg, is_manager=is_mgr, manager_rank=rank, can_act_as_manager=can_act,
-            is_fixed=et == "FT" or is_mgr, is_special_pt=et == "PT" and lg in ("Training", "NSO"),
+            is_fixed=et == "FT" or is_mgr, is_special_pt=et == "PT" and lg == "NSO",
             home_store=s.home_store, borrowed_weekdays=frozenset(d.weekday() for d in s.dates),
         ))
         issues.info("SECONDMENT_IN", f"{s.employee_id} {s.name} (store {s.home_store}) works here on "

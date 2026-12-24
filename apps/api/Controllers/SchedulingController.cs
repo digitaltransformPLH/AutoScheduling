@@ -124,25 +124,6 @@ public class SchedulingController : ControllerBase
         var wk = ParseWeek(week);
         if (!request.DryRun && await MissingReasonAsync(request.Edits, cancellationToken) is { } why)
             return BadRequest(new { detail = why });
-        // SM: edits that leave the week CPCH outside the target range (and further from it) wait for an AM / OM
-        // (Báo cáo khu vực permission); inside the range they are saved as before. Approvers save directly.
-        if (!request.DryRun && !await _currentUser.HasPermissionAsync(PermissionCodes.PlanningAnalysisView, cancellationToken))
-        {
-            var check = await _runs.EditShiftsAsync(store, wk,
-                new ShiftEditBatchRequest { Edits = request.Edits, DryRun = true }, _currentUser.Email, cancellationToken);
-            if (!check.Ok) return Conflict(new { detail = check.Message });
-            if (_approvals.NeedsApproval(check.Before, check.After))
-            {
-                var id = await _approvals.CreateAsync(store, wk, request.Edits, check.Before, check.After, request.Note,
-                    _currentUser.Email, cancellationToken);
-                check.PendingApproval = true;
-                check.ApprovalRequestId = id;
-                check.Saved = false;
-                check.Message = $"CPCH tuần sau khi sửa {check.After!.Cpch:0.00} ngoài target {check.After.CpchMin:0.##}–{check.After.CpchMax:0.##}: "
-                                + $"đã gửi AM duyệt {request.Edits.Count} ca. Lịch chỉ đổi khi AM duyệt.";
-                return Ok(check);
-            }
-        }
         var result = await _runs.EditShiftsAsync(store, wk, request, _currentUser.Email, cancellationToken);
         return result.Ok ? Ok(result) : Conflict(new { detail = result.Message });
     }
@@ -337,6 +318,10 @@ public class SchedulingController : ControllerBase
         try
         {
             var wk = ParseWeek(week);
+            // [DECISION 24-Dec-2026, Thanh] no download until an AM / OM approved the current version of the schedule
+            var approval = (await _approvals.ListSchedulesAsync(null, null, store, wk, cancellationToken)).FirstOrDefault();
+            if (approval is not null && approval.Status != "Approved")
+                return Conflict(new { detail = "Lịch chưa được AM / OM duyệt nên chưa tải được. Duyệt lịch ở trang Lịch làm việc hoặc trang Phê duyệt." });
             var file = await _file2.ExportAsync(store, wk, cancellationToken);
             // rows to check (secondment day without the receiving store's roster ...), also listed in sheet "Cần kiểm tra"
             Response.Headers["X-File2-Warnings"] = file.Warnings.Count.ToString();
